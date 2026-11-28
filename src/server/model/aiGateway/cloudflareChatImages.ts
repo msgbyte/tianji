@@ -2,12 +2,14 @@ import {
   fetchAIGatewayUrl,
   fetchPublicAIGatewayImage,
 } from '../../utils/aiGatewayUrl.js';
+import { env } from '../../utils/env.js';
 
 const cloudflareWorkersAI =
   /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f\d]{32}\/ai\/v1\/?$/i;
 const imageLimit = 4 * 1024 * 1024;
 const requestLimit = 2 * imageLimit;
 let activeRequests = 0;
+const waitingRequests = new Set<() => void>();
 
 class ImageInputError extends Error {
   constructor(
@@ -16,6 +18,39 @@ class ImageInputError extends Error {
   ) {
     super(message);
   }
+}
+
+async function acquireImageSlot(signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (activeRequests < env.aiGatewayCfImageConcurrency) {
+    activeRequests++;
+    return;
+  }
+  if (waitingRequests.size >= 32) {
+    throw new ImageInputError(503, 'Chat image download queue is full.');
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const grant = () => {
+      cleanup();
+      resolve();
+    };
+    const abort = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new ImageInputError(503, 'Chat image download queue timed out.'));
+    }, 30_000);
+    function cleanup() {
+      waitingRequests.delete(grant);
+      signal.removeEventListener('abort', abort);
+      clearTimeout(timer);
+    }
+    waitingRequests.add(grant);
+    signal.addEventListener('abort', abort, { once: true });
+  });
 }
 
 async function downloadImage(url: URL, limit: number, signal: AbortSignal) {
@@ -101,11 +136,12 @@ export function getCloudflareChatImageRequest(
     }
   }
   if (!images.length) return;
-  if (activeRequests >= 4)
-    throw new ImageInputError(503, 'Chat image download capacity is busy.');
-  activeRequests++;
+  let hasSlot = false;
   return {
     async download(signal: AbortSignal, callerApiKey?: string) {
+      await acquireImageSlot(signal);
+      hasSlot = true;
+      signal.throwIfAborted();
       const controller = new AbortController();
       const timeout = AbortSignal.timeout(15_000);
       const downloadSignal = AbortSignal.any([
@@ -168,7 +204,11 @@ export function getCloudflareChatImageRequest(
       }
     },
     release() {
-      activeRequests--;
+      if (!hasSlot) return;
+      hasSlot = false;
+      const next = waitingRequests.values().next().value;
+      if (next) next();
+      else activeRequests--;
     },
   };
 }

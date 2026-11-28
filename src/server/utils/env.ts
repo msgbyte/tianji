@@ -13,6 +13,7 @@ const isDev = process.env.NODE_ENV === 'development' || !process.env.NODE_ENV;
 const configuredAuditLogRetentionDays = Number(
   process.env.AUDIT_LOG_RETENTION_DAYS
 );
+const cfImageConcurrency = Number(process.env.AI_GATEWAY_CF_IMAGE_CONCURRENCY);
 
 export const env = {
   isProd: process.env.NODE_ENV === 'production',
@@ -193,6 +194,10 @@ export const env = {
   ),
   registerAutoJoinWorkspaceId: process.env.REGISTER_AUTO_JOIN_WORKSPACE_ID, // dangerous, its will make user auto join workspace rather than create own after register.
   aiGatewayAllowPrivateUrl: checkEnvTrusty(process.env.AI_GATEWAY_ALLOW_PRIVATE_URL),
+  aiGatewayCfImageConcurrency:
+    Number.isSafeInteger(cfImageConcurrency) && cfImageConcurrency > 0
+      ? cfImageConcurrency
+      : 8,
   aiGatewayLogClearDays: Number(process.env.AIGATEWAY_LOG_CLEAR_DAYS) || 0,
   aiGatewayPayloadClearDays:
     Number(process.env.AIGATEWAY_PAYLOAD_CLEAR_DAYS) || 0,

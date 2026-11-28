@@ -152,15 +152,90 @@ test('enforces per-request image count and total byte limits', async () => {
   }
 });
 
-test('caps simultaneous conversions and releases capacity', () => {
-  const create = () => getCloudflareChatImageRequest(cf, messages(url))!;
-  const active = Array.from({ length: 4 }, create);
+function startImageRequest(index: number) {
+  const controller = new AbortController();
+  const request = getCloudflareChatImageRequest(
+    cf,
+    messages(url + '?' + index)
+  )!;
+  return {
+    controller,
+    download: request.download(controller.signal),
+    release: request.release,
+  };
+}
+
+function mockImageFetch() {
+  const fetch = vi.fn((_target: URL) =>
+    Promise.resolve(
+      new Response('abc', { headers: { 'content-type': 'image/png' } })
+    )
+  );
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+test('admits eight requests, then serves waiting clients in order and skips disconnects', async () => {
+  const fetch = mockImageFetch();
+  const active = Array.from({ length: 8 }, (_, i) => startImageRequest(i));
+  await Promise.all(active.map((request) => request.download));
+  const first = startImageRequest(8);
+  const cancelled = startImageRequest(9);
+  const last = startImageRequest(10);
   try {
-    expect(create).toThrow(expect.objectContaining({ status: 503 }));
-    expect(getCloudflareChatImageRequest(cf, messages(inline))).toBeUndefined();
-    active.pop()!.release();
-    active.push(create());
+    cancelled.controller.abort();
+    await expect(cancelled.download).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    cancelled.release();
+    expect(fetch).toHaveBeenCalledTimes(8);
+    active[0].release();
+    active[0].release();
+    await first.download;
+    expect(fetch.mock.calls.map(([target]) => target.search)).toEqual(
+      Array.from({ length: 9 }, (_, i) => '?' + i)
+    );
+    first.release();
+    await last.download;
+    expect(fetch.mock.calls.at(-1)![0].search).toBe('?10');
   } finally {
     active.forEach((request) => request.release());
+    first.release();
+    last.release();
+  }
+});
+
+test('bounds the waiting queue and frees expired entries without downloading', async () => {
+  vi.useFakeTimers();
+  const fetch = mockImageFetch();
+  const active = Array.from({ length: 8 }, (_, i) => startImageRequest(i));
+  try {
+    await Promise.all(active.map((request) => request.download));
+    const waiting = Array.from({ length: 32 }, (_, i) =>
+      startImageRequest(8 + i)
+    );
+    const expired = Promise.all(
+      waiting.map((request) =>
+        expect(request.download).rejects.toMatchObject({
+          status: 503,
+          message: expect.stringContaining('timed out'),
+        })
+      )
+    );
+    await expect(startImageRequest(40).download).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining('full'),
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expired;
+    expect(fetch).toHaveBeenCalledTimes(8);
+    const next = startImageRequest(41);
+    active[0].release();
+    await next.download;
+    next.release();
+    expect(fetch.mock.calls.at(-1)![0].search).toBe('?41');
+  } finally {
+    active.forEach((request) => request.release());
+    vi.useRealTimers();
   }
 });
