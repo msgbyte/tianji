@@ -9,6 +9,7 @@ import { env } from './env.js';
 import {
   CustomGatewayOpenAI,
   fetchAIGatewayUrl,
+  fetchPublicAIGatewayImage,
   lookupAIGatewayAddress,
   validateAIGatewayUrl,
 } from './aiGatewayUrl.js';
@@ -154,6 +155,40 @@ const transports = [
       }).models.list(),
   },
 ];
+
+test('chat image connections always require public addresses even for private-enabled gateways', async () => {
+  vi.spyOn(env, 'aiGatewayAllowPrivateUrl', 'get').mockReturnValue(true);
+  const lookup = vi.spyOn(resolver, 'lookup').mockResolvedValue([loopback]);
+  const signal = new AbortController().signal;
+  for (const value of [
+    'https://127.0.0.1/i',
+    'http://127.0.0.1/i',
+    'ftp://cdn.invalid/i',
+    'https://cdn.invalid:444/i',
+    'http://cdn.invalid:8080/i',
+    'https://user@cdn.invalid/i',
+  ]) {
+    expect(() => fetchPublicAIGatewayImage(new URL(value), signal)).toThrow();
+  }
+  await expect(
+    fetchPublicAIGatewayImage(new URL('https://images.invalid/i'), signal)
+  ).rejects.toMatchObject({
+    cause: { message: expect.stringContaining('public IP') },
+  });
+  expect(lookup).toHaveBeenCalledTimes(1);
+});
+
+test('fetches chat images without forwarding credentials or following redirects', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
+  const url = new URL('https://cdn.example.com/frame.webp');
+  const signal = new AbortController().signal;
+  await fetchPublicAIGatewayImage(url, signal);
+  expect(fetch).toHaveBeenCalledWith(url, {
+    dispatcher: expect.anything(),
+    redirect: 'error',
+    signal,
+  });
+});
 
 test.each(transports)(
   '$name rejects a DNS change between input validation and connection',

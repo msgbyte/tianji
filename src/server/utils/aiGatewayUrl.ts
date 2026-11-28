@@ -15,7 +15,7 @@ const globalIPv6 = ipaddr.IPv6.parseCIDR('2000::/3');
 const azurePlatformIPv4 = ipaddr.IPv4.parseCIDR('168.63.129.16/32');
 const awsInternalIPv6 = ipaddr.IPv6.parseCIDR('fd00:ec2::/32');
 
-function checkAddress(address: string) {
+function checkAddress(address: string, allowPrivate: boolean) {
   const ip = ipaddr.parse(address);
   const range = ip.range();
   if (
@@ -25,7 +25,7 @@ function checkAddress(address: string) {
     throw new Error(publicAddressRequired);
   }
   if (
-    env.aiGatewayAllowPrivateUrl &&
+    allowPrivate &&
     (range === 'private' || range === 'loopback' || range === 'uniqueLocal')
   ) {
     return;
@@ -51,7 +51,7 @@ export function parseAIGatewayUrl(value: string): URL {
   }
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   if (isIP(hostname)) {
-    checkAddress(hostname);
+    checkAddress(hostname, env.aiGatewayAllowPrivateUrl);
   } else if (
     !env.aiGatewayAllowPrivateUrl &&
     /(^|\.)localhost\.?$/i.test(hostname)
@@ -61,7 +61,10 @@ export function parseAIGatewayUrl(value: string): URL {
   return url;
 }
 
-async function resolveAddresses(hostname: string) {
+async function resolveAddresses(
+  hostname: string,
+  allowPrivate = env.aiGatewayAllowPrivateUrl
+) {
   let addresses: LookupAddress[];
   try {
     addresses = await dns.lookup(hostname, { all: true });
@@ -71,7 +74,7 @@ async function resolveAddresses(hostname: string) {
   if (!addresses.length) {
     throw new Error(publicAddressRequired);
   }
-  for (const { address } of addresses) checkAddress(address);
+  for (const { address } of addresses) checkAddress(address, allowPrivate);
   return addresses;
 }
 
@@ -81,38 +84,62 @@ export async function validateAIGatewayUrl(value: string) {
 }
 
 // Supply the checked addresses directly to the connecting socket, preserving the TLS hostname.
-export const lookupAIGatewayAddress: LookupFunction = (
-  host,
-  options,
-  callback
-) => {
-  resolveAddresses(host).then(
-    (addresses) => {
-      const rawFamily =
-        typeof options === 'number' ? options : options?.family;
-      const family =
-        rawFamily === 'IPv6' ? 6 : rawFamily === 'IPv4' ? 4 : rawFamily;
-      const all =
-        typeof options === 'object' && options !== null && Boolean(options.all);
-      const candidates = family
-        ? addresses.filter((entry) => entry.family === family)
-        : addresses;
-      if (!candidates.length) {
-        callback(
-          new Error(
-            'No matching address family for the custom model base URL.'
-          ),
-          ''
-        );
-      } else if (all) {
-        callback(null, candidates);
-      } else {
-        callback(null, candidates[0].address, candidates[0].family);
-      }
-    },
-    (error: Error) => callback(error, '')
-  );
-};
+function createLookup(allowPrivate?: boolean): LookupFunction {
+  return (host, options, callback) => {
+    resolveAddresses(host, allowPrivate).then(
+      (addresses) => {
+        const rawFamily =
+          typeof options === 'number' ? options : options?.family;
+        const family =
+          rawFamily === 'IPv6' ? 6 : rawFamily === 'IPv4' ? 4 : rawFamily;
+        const all =
+          typeof options === 'object' &&
+          options !== null &&
+          Boolean(options.all);
+        const candidates = family
+          ? addresses.filter((entry) => entry.family === family)
+          : addresses;
+        if (!candidates.length) {
+          callback(
+            new Error(
+              'No matching address family for the custom model base URL.'
+            ),
+            ''
+          );
+        } else if (all) {
+          callback(null, candidates);
+        } else {
+          callback(null, candidates[0].address, candidates[0].family);
+        }
+      },
+      (error: Error) => callback(error, '')
+    );
+  };
+}
+
+export const lookupAIGatewayAddress = createLookup();
+const imageDispatcher = new Agent({ connect: { lookup: createLookup(false) } });
+
+export function fetchPublicAIGatewayImage(url: URL, signal: AbortSignal) {
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.port
+  ) {
+    throw new Error(
+      'Image URL must use public HTTP or HTTPS on its default port without credentials.'
+    );
+  }
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  if (isIP(hostname)) checkAddress(hostname, false);
+  const options = {
+    signal,
+    dispatcher: imageDispatcher,
+    redirect: 'error' as const,
+  };
+  return fetch(url, options);
+}
 
 const dispatcher = new Agent({ connect: { lookup: lookupAIGatewayAddress } });
 
