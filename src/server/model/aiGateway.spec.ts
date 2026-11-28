@@ -64,6 +64,8 @@ vi.mock('./_client.js', () => ({
     aIGateway: {
       findUnique: vi.fn(),
     },
+    userApiKey: { findUnique: vi.fn(), update: vi.fn() },
+    workspacesOnUsers: { findFirst: vi.fn() },
     aIGatewayLogs: {
       create: vi.fn(),
       update: vi.fn(),
@@ -1216,6 +1218,228 @@ function streamResponse() {
   });
   return res;
 }
+
+describe('Cloudflare custom chat image compatibility', () => {
+  const url = 'https://cdn.example.com/frame.webp';
+  const cfAI =
+    'https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai';
+  const authUrl = cfAI + '/models/search?per_page=1';
+  const gateway = {
+    id: 'gateway1',
+    workspaceId: 'workspace1',
+    customModelBaseUrl: cfAI + '/v1',
+  };
+  const handler = buildOpenAIHandler({ isCustomRoute: true });
+  const messages = [
+    { role: 'user', content: [{ type: 'image_url', image_url: { url } }] },
+  ];
+  const request = (stream: boolean) => ({
+    params: { workspaceId: 'workspace1', gatewayId: 'gateway1' },
+    headers: { authorization: 'Bearer test' },
+    body: { model: 'test-model', messages, stream, max_tokens: 20000 },
+  });
+  const response = () =>
+    Object.assign(streamResponse(), {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    });
+  beforeEach(() => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue(gateway as any);
+    vi.mocked(prisma.aIGatewayLogs.create).mockResolvedValue({
+      id: 'log1',
+    } as any);
+    vi.mocked(prisma.aIGatewayLogs.update).mockResolvedValue({} as any);
+  });
+
+  test.each([true, false])(
+    'sends inline bytes and logs the original URL (stream=%s)',
+    async (stream) => {
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null))
+        .mockResolvedValueOnce(
+          new Response('abc', { headers: { 'content-type': 'image/webp' } })
+        );
+      vi.stubGlobal('fetch', fetch);
+      const result = {
+        choices: [],
+        usage: {
+          prompt_tokens: 4,
+          completion_tokens: 2,
+          total_tokens: 6,
+          cost: 0,
+        },
+      };
+      openAIChatCreateMock.mockResolvedValue(stream ? [result] : result);
+      const req = request(stream);
+      const res = response();
+      await handler(req as any, res as any, vi.fn());
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+        authUrl,
+        url,
+      ]);
+      expect(fetch.mock.calls[0][1]).toMatchObject({
+        headers: { Authorization: 'Bearer test' },
+        redirect: 'error',
+      });
+      expect(fetch.mock.calls[1][1].headers).toBeUndefined();
+      expect(openAIChatCreateMock).toHaveBeenCalledWith(
+        {
+          ...req.body,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'image_url',
+                  image_url: { url: 'data:image/webp;base64,YWJj' },
+                },
+              ],
+            },
+          ],
+        },
+        { signal: expect.any(AbortSignal) }
+      );
+      expect(
+        vi.mocked(prisma.aIGatewayLogs.create).mock.calls[0][0].data
+          .requestPayload
+      ).toEqual(req.body);
+      expect(messages[0].content[0].image_url.url).toBe(url);
+      if (stream) expect(res.writes).toContain('data: [DONE]\n\n');
+      else expect(res.json).toHaveBeenCalledWith(result);
+    }
+  );
+
+  test.each([401, 403])(
+    'rejects unauthorized provider keys before fetching any image (%s)',
+    async (status) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status }));
+      vi.stubGlobal('fetch', fetch);
+      const res = response();
+      await handler(request(true) as any, res as any, vi.fn());
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([authUrl]);
+      expect(res.status).toHaveBeenCalledWith(status);
+      expect(res.setHeader).not.toHaveBeenCalled();
+      expect(openAIChatCreateMock).not.toHaveBeenCalled();
+    }
+  );
+
+  test('downloads directly for an authenticated workspace member using a stored key', async () => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      ...gateway,
+      modelApiKey: 'stored',
+    } as any);
+    vi.mocked(prisma.userApiKey.findUnique).mockResolvedValue({
+      user: { id: 'user' },
+    } as any);
+    vi.mocked(prisma.userApiKey.update).mockResolvedValue({} as any);
+    vi.mocked(prisma.workspacesOnUsers.findFirst).mockResolvedValue({
+      userId: 'user',
+    } as any);
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response('abc', { headers: { 'content-type': 'image/webp' } })
+      );
+    vi.stubGlobal('fetch', fetch);
+    openAIChatCreateMock.mockResolvedValue({
+      choices: [],
+      usage: { prompt_tokens: 2, completion_tokens: 1, cost: 0 },
+    });
+    await handler(request(false) as any, response() as any, vi.fn());
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([url]);
+    expect(fetch.mock.calls[0][1].headers).toBeUndefined();
+    expect(openAIChatCreateMock).toHaveBeenCalledOnce();
+  });
+
+  test('keeps upstream errors that echo inline image data out of responses and logs', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null))
+        .mockResolvedValueOnce(
+          new Response('abc', { headers: { 'content-type': 'image/webp' } })
+        )
+    );
+    openAIChatCreateMock.mockRejectedValue(
+      Object.assign(new Error('Invalid data:image/webp;base64,YWJj'), {
+        status: 400,
+      })
+    );
+    const res = response();
+    await handler(request(false) as any, res as any, vi.fn());
+    expect(res.status).toHaveBeenCalledWith(400);
+    const message = 'Cloudflare chat completion failed (status 400).';
+    expect(res.json).toHaveBeenCalledWith({
+      error: { message, type: 'server_error' },
+    });
+    expect(logged).toHaveBeenCalledWith(
+      'OpenAI API error:',
+      new Error(message)
+    );
+    expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          responsePayload: { error: 'Error: ' + message },
+        }),
+      })
+    );
+  });
+
+  test('rejects oversized images before sending SSE headers', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null))
+        .mockResolvedValue(
+          new Response('x', {
+            headers: {
+              'content-type': 'image/png',
+              'content-length': '5000000',
+            },
+          })
+        )
+    );
+    const res = response();
+    await handler(request(true) as any, res as any, vi.fn());
+    expect(res.status).toHaveBeenCalledWith(413);
+    expect(res.setHeader).not.toHaveBeenCalled();
+    expect(openAIChatCreateMock).not.toHaveBeenCalled();
+  });
+
+  test('cancels downloads on disconnect and releases the request slot', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fetch = vi.fn((target, { signal }: RequestInit) =>
+      String(target) === authUrl
+        ? Promise.resolve(new Response(null))
+        : new Promise((_resolve, reject) => {
+            signal!.addEventListener('abort', () => reject(signal!.reason), {
+              once: true,
+            });
+          })
+    );
+    vi.stubGlobal('fetch', fetch);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const res = response();
+      const pending = handler(request(true) as any, res as any, vi.fn());
+      await vi.waitFor(() =>
+        expect(fetch).toHaveBeenCalledTimes((attempt + 1) * 2)
+      );
+      res.destroy();
+      await pending;
+      expect(res.json).not.toHaveBeenCalled();
+      expect(res.listenerCount('close')).toBe(0);
+    }
+    expect(openAIChatCreateMock).not.toHaveBeenCalled();
+  });
+});
 
 describe('stream heartbeat lifecycle', () => {
   test('uses exactly two LF bytes every 25 seconds without duplicate timers', () => {

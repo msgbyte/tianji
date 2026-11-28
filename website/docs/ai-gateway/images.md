@@ -19,3 +19,13 @@ Authentication follows the existing gateway rules: when a model API key is store
 JSON and multipart requests retain their body, query parameters, and multipart boundaries. Multipart files and responses are streamed without saving images to disk. Upstream status codes, response headers, and response bodies pass through without retries. Image requests do not apply the gateway's custom model name override.
 
 Image requests are direct passthrough calls. They do not create AI Gateway log entries, record payloads, calculate usage or cost, or trigger quota alerts. No database migration is required. Existing chat logging and pricing are unchanged.
+
+## Remote images in Cloudflare chat completions
+
+When the custom gateway points to `https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1`, Tianji automatically downloads remote `image_url` parts in chat completions and sends them to Cloudflare as Base64 data URLs. Callers can send image links from any public host without configuring the gateway. This works for streaming and non-streaming requests. Existing data URLs pass through, and gateway logs keep the original request.
+
+Supply a direct HTTP or HTTPS link on the default port that serves JPEG, PNG, WebP, or GIF. Tianji rejects private addresses, embedded credentials, and redirects. Image hosts receive no gateway credentials. Signed image URLs, including their query parameters, are part of the original request in the gateway log.
+
+When the gateway uses a caller-supplied Cloudflare token, Tianji checks the token against the account's Workers AI model catalog before downloading any images. Gateways with a stored key use the existing workspace member check.
+
+Tianji downloads one image at a time, up to 4 MiB per image, 8 MiB and eight images per request. The access check and all downloads share a 15-second timeout. Each server process admits up to four requests requiring conversion at once, including those waiting for the model. Requests over the size or image count limit receive HTTP 413. When all four slots are occupied, the gateway returns HTTP 503. The byte limits apply to downloaded images. The Base64 string and the SDK's serialized request body use additional memory.

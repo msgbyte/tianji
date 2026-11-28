@@ -11,6 +11,7 @@ import { get } from 'lodash-es';
 import { verifyUserApiKey } from '../model/user.js';
 import { getWorkspaceUser } from './workspace.js';
 import { checkQuotaAlert } from './aiGateway/quotaAlert.js';
+import { getCloudflareChatImageRequest } from './aiGateway/cloudflareChatImages.js';
 import { logger } from '../utils/logger.js';
 import { promAIGatewayRequestCounter } from '../utils/prometheus/client.js';
 
@@ -814,6 +815,10 @@ export function buildOpenAIHandler(
       })
     );
 
+    let imageRequest: ReturnType<typeof getCloudflareChatImageRequest>;
+    let imageController: AbortController | undefined;
+    let imagesPrepared = false;
+    const abortImages = () => imageController?.abort();
     try {
       const Client = customBaseUrl ? CustomGatewayOpenAI : OpenAI;
       const openai = new Client({
@@ -832,10 +837,18 @@ export function buildOpenAIHandler(
       promAIGatewayRequestCounter.inc({ modelProvider });
 
       // Create payload with custom model name if specified
-      const requestPayload = {
-        ...payload,
-        model: modelName,
-      };
+      const requestPayload = { ...payload, model: modelName };
+      imageRequest = getCloudflareChatImageRequest(customBaseUrl, messages);
+      if (imageRequest) {
+        imageController = new AbortController();
+        res.once('close', abortImages);
+        if (res.destroyed) abortImages();
+        requestPayload.messages = await imageRequest.download(
+          imageController.signal,
+          userId === null ? modelApiKey : undefined
+        );
+        imagesPrepared = true;
+      }
 
       // Handle stream response
       if (stream) {
@@ -845,10 +858,10 @@ export function buildOpenAIHandler(
         });
 
         try {
-          const stream = await openai.chat.completions.create({
-            ...requestPayload,
-            stream: true,
-          });
+          const stream = await openai.chat.completions.create(
+            { ...requestPayload, stream: true },
+            { signal: imageController?.signal }
+          );
 
           let ttft = -1;
           let usage: OpenAI.Completions.CompletionUsage = {
@@ -1084,10 +1097,10 @@ export function buildOpenAIHandler(
         }
       } else {
         // Handle normal response
-        const response = await openai.chat.completions.create({
-          ...requestPayload,
-          stream: false,
-        });
+        const response = await openai.chat.completions.create(
+          { ...requestPayload, stream: false },
+          { signal: imageController?.signal }
+        );
 
         const responseModelName = response.model ?? modelName;
         const openrouterProviderName = get(response, 'provider', '');
@@ -1171,13 +1184,22 @@ export function buildOpenAIHandler(
           );
         });
       }
-    } catch (error) {
-      // Handle API error
+    } catch (cause) {
+      const status = getAIGatewayErrorStatusCode(cause);
+      // Providers can echo the inlined request in an error body.
+      const error = imagesPrepared
+        ? new Error(
+            cause instanceof Error &&
+              cause.message.length <= 512 &&
+              !/;base64,/i.test(cause.message)
+              ? cause.message
+              : `Cloudflare chat completion failed (status ${status}).`
+          )
+        : cause;
       console.error('OpenAI API error:', error);
-      const status = getAIGatewayErrorStatusCode(error);
       if (res.headersSent) {
         writeAIGatewayStreamError(res, error);
-      } else {
+      } else if (!res.destroyed) {
         res.status(status).json({
           error: {
             message: error instanceof Error ? error.message : 'Unknown error',
@@ -1201,6 +1223,9 @@ export function buildOpenAIHandler(
           },
         });
       });
+    } finally {
+      if (imageController) res.off('close', abortImages);
+      imageRequest?.release();
     }
   };
 }
