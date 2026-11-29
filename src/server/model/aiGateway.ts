@@ -858,10 +858,19 @@ export function buildOpenAIHandler(
         });
 
         try {
+          const uploadOptions = {
+            signal: imageController?.signal,
+            streamImageUpload: Boolean(imageRequest),
+          };
           const stream = await openai.chat.completions.create(
             { ...requestPayload, stream: true },
-            { signal: imageController?.signal }
+            uploadOptions
           );
+          if (imageRequest) {
+            // Upstream has responded. Drop the inline images before reading the stream.
+            requestPayload.messages = messages;
+            imageRequest.release();
+          }
 
           let ttft = -1;
           let usage: OpenAI.Completions.CompletionUsage = {

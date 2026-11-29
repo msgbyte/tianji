@@ -30,6 +30,6 @@ When the gateway uses a caller-supplied Cloudflare token, Tianji checks the toke
 
 Within each request, Tianji downloads one image at a time, up to 4 MiB per image, 8 MiB and eight images per request. Requests over the size or image count limit receive HTTP 413. The access check and downloads share a 15-second timeout once a slot is available.
 
-Each server process handles eight requests requiring conversion concurrently by default, including those waiting for the model. Set `AI_GATEWAY_CF_IMAGE_CONCURRENCY` to a positive integer to tune this for the process's memory budget. Each active request can hold both Base64 data and the SDK's serialized request body.
+Each server process has eight slots for requests requiring conversion by default. A streaming request releases its slot when Cloudflare returns response headers and can continue streaming while the next request uploads its images. A non-streaming request holds its slot until the response completes. Set `AI_GATEWAY_CF_IMAGE_CONCURRENCY` to a positive integer to tune this for the process's memory budget. Each active upload can hold both Base64 data and the SDK's serialized request body.
 
 When all slots are busy, up to 32 more requests wait in arrival order for up to 30 seconds. Image downloads start only after admission. Disconnecting removes a waiting request. A full queue or an expired wait returns HTTP 503.

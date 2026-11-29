@@ -26,6 +26,7 @@ import {
   writeAIGatewayAnthropicStreamError,
 } from './aiGateway.js';
 import { aiGatewayRouter } from '../router/aiGateway.js';
+import { env } from '../utils/env.js';
 import { prisma } from './_client.js';
 import { checkQuotaAlert } from './aiGateway/quotaAlert.js';
 
@@ -1298,7 +1299,9 @@ describe('Cloudflare custom chat image compatibility', () => {
             },
           ],
         },
-        { signal: expect.any(AbortSignal) }
+        stream
+          ? { signal: expect.any(AbortSignal), streamImageUpload: true }
+          : { signal: expect.any(AbortSignal) }
       );
       expect(
         vi.mocked(prisma.aIGatewayLogs.create).mock.calls[0][0].data
@@ -1309,6 +1312,48 @@ describe('Cloudflare custom chat image compatibility', () => {
       else expect(res.json).toHaveBeenCalledWith(result);
     }
   );
+
+  test('admits the next image upload once upstream headers arrive while the first stream is open', async () => {
+    vi.spyOn(env, 'aiGatewayCfImageConcurrency', 'get').mockReturnValue(1);
+    const fetch = vi.fn(async (target: URL) =>
+      String(target) === authUrl
+        ? new Response(null)
+        : new Response('abc', { headers: { 'content-type': 'image/webp' } })
+    );
+    vi.stubGlobal('fetch', fetch);
+    const headers = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const chunk = {
+      choices: [],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost: 0 },
+    };
+    async function* firstStream() {
+      await finish.promise;
+      yield chunk;
+    }
+    openAIChatCreateMock
+      .mockImplementationOnce(() => headers.promise.then(firstStream))
+      .mockResolvedValueOnce([chunk]);
+    const first = response();
+    const send = (res: ReturnType<typeof response>) =>
+      handler(request(true) as any, res as any, vi.fn());
+    const firstRequest = send(first);
+    await vi.waitFor(() => expect(openAIChatCreateMock).toHaveBeenCalledOnce());
+    const second = response();
+    const secondRequest = send(second);
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      headers.resolve();
+      await vi.waitFor(() => expect(second.writableEnded).toBe(true));
+      expect(first.writableEnded).toBe(false);
+      expect(second.writes).toContain('data: [DONE]\n\n');
+    } finally {
+      headers.resolve();
+      finish.resolve();
+      await Promise.all([firstRequest, secondRequest]);
+    }
+  });
 
   test.each([401, 403])(
     'rejects unauthorized provider keys before fetching any image (%s)',

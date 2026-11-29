@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
+import { PassThrough } from 'node:stream';
 import ipaddr from 'ipaddr.js';
 import OpenAI from 'openai';
 import { Agent } from 'undici';
@@ -161,10 +162,20 @@ const httpsAgent = new https.Agent({
 
 export class CustomGatewayOpenAI extends OpenAI {
   protected override async prepareRequest(
-    request: object,
-    { url }: { url: string }
+    request: { body?: unknown },
+    {
+      url,
+      options,
+    }: {
+      url: string;
+      options: OpenAI.RequestOptions & { streamImageUpload?: boolean };
+    }
   ) {
     const target = parseAIGatewayUrl(url);
+    if (options.streamImageUpload && typeof request.body === 'string') {
+      // node-fetch retains string bodies while the SSE response is open. A drained stream releases its bytes.
+      request.body = new PassThrough().end(request.body);
+    }
     Object.assign(request, {
       agent: target.protocol === 'https:' ? httpsAgent : httpAgent,
       redirect: 'error',

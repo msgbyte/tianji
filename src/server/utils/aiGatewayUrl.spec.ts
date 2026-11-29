@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
 import { afterEach, expect, test, vi } from 'vitest';
 import { testAIGatewayCustomConnection } from '../model/aiGateway/connectivity.js';
 import { env } from './env.js';
@@ -229,6 +230,70 @@ test.each(transports)(
     }
   }
 );
+
+test('drains the serialized image upload on each SDK attempt and still reads the SSE response', async () => {
+  vi.spyOn(env, 'aiGatewayAllowPrivateUrl', 'get').mockReturnValue(true);
+  const uploads: { body: string; length?: string }[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    uploads.push({
+      body: Buffer.concat(chunks).toString(),
+      length: req.headers['content-length'],
+    });
+    if (uploads.length === 1) {
+      res.writeHead(503, { 'retry-after-ms': '1' }).end();
+    } else {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: {"id":"retried"}\n\ndata: [DONE]\n\n');
+    }
+  }).listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const client = new CustomGatewayOpenAI({
+      baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      apiKey: 'test',
+      maxRetries: 1,
+    });
+    const transport = vi.spyOn(client, 'fetchWithTimeout');
+    const payload = {
+      model: 'test',
+      stream: true,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Descripción' },
+            {
+              type: 'image_url',
+              image_url: { url: 'data:image/webp;base64,YWJj' },
+            },
+          ],
+        },
+      ],
+    } satisfies Parameters<typeof client.chat.completions.create>[0];
+    const options = {
+      signal: new AbortController().signal,
+      streamImageUpload: true,
+    };
+    const stream = await client.chat.completions.create(payload, options);
+    expect(uploads).toHaveLength(2);
+    for (const { body, length } of uploads) {
+      expect(JSON.parse(body)).toEqual(payload);
+      expect(Number(length)).toBe(Buffer.byteLength(body));
+    }
+    for (const [, init] of transport.mock.calls) {
+      expect(init?.body).toBeInstanceOf(Readable);
+      expect(init?.body).toMatchObject({ readableLength: 0 });
+    }
+    const ids = [];
+    for await (const chunk of stream) ids.push(chunk.id);
+    expect(ids).toEqual(['retried']);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
 
 test('the production connectivity probe rejects a previously stored loopback URL', async () => {
   await expect(
