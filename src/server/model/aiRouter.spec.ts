@@ -5,6 +5,7 @@ import * as quotaAlert from './aiGateway/quotaAlert.js';
 import { AIRouterLogsModelSchema } from '../prisma/zod/index.js';
 import {
   AI_ROUTER_PROTOCOLS,
+  AIRouterCircuitBreaker,
   applyAIRouterModelOverride,
   buildAIRouterAnthropicMessagesHandler,
   buildAIRouterOpenAIChatHandler,
@@ -16,6 +17,7 @@ import {
   isAIGatewayEligibleForAIRouter,
   isAIRouterNodeEligibleForProtocol,
   isAIRouterRetryableFailure,
+  resetAIRouterCircuitBreaker,
   resolveAIRouterGatewayHandlerConfig,
   resolveAIRouterResponsesWebSocketCandidates,
   runAIRouterAttempts,
@@ -28,6 +30,7 @@ import { prisma } from './_client.js';
 import { buildCursorResponseSchema } from '../utils/schema.js';
 
 afterEach(() => {
+  resetAIRouterCircuitBreaker();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -3157,5 +3160,433 @@ describe('AI Router orchestration', () => {
       gatewayId: 'gw-backup',
       logId: 'log-backup',
     });
+  });
+
+  test('skips tier 1 directly to tier 2 after consecutive retryable failures open the circuit, then recovers on half-open probe', async () => {
+    const circuitBreaker = new AIRouterCircuitBreaker();
+    let currentTime = 1_000;
+    let tier1ShouldSucceed = false;
+
+    const createTwoTierRouter = () => ({
+      id: 'router_cb_1',
+      tiers: [
+        {
+          id: 'tier_1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node_t1',
+              gatewayId: 'gw_t1',
+              provider: 'openai',
+              enabled: true,
+              order: 0,
+              weight: 100,
+              circuitFailureThreshold: 3,
+              circuitCooldownMs: 60_000,
+              gateway: { id: 'gw_t1', modelApiKey: 'sk-t1' },
+            },
+          ],
+        },
+        {
+          id: 'tier_2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node_t2',
+              gatewayId: 'gw_t2',
+              provider: 'openai',
+              enabled: true,
+              order: 0,
+              weight: 100,
+              circuitFailureThreshold: 3,
+              circuitCooldownMs: 60_000,
+              gateway: { id: 'gw_t2', modelApiKey: 'sk-t2' },
+            },
+          ],
+        },
+      ],
+    });
+
+    const runOnce = async () => {
+      const attempted: string[] = [];
+      const outcome = await runAIRouterAttempts({
+        workspaceId: 'ws_1',
+        routerId: 'router_cb_1',
+        protocol: AI_ROUTER_PROTOCOLS.OPENAI_CHAT,
+        requestPayload: { model: 'gpt-4o-mini', messages: [] },
+        circuitBreaker,
+        now: () => currentTime,
+        random: () => 0,
+        loadRouter: async () => createTwoTierRouter(),
+        createLog: async (data) => data,
+        executeAttempt: async ({ node }) => {
+          attempted.push(node.gatewayId);
+
+          if (node.gatewayId === 'gw_t1' && !tier1ShouldSucceed) {
+            return {
+              ok: false,
+              committed: false,
+              gatewayId: node.gatewayId,
+              statusCode: 503,
+              failure: {
+                message: 'tier 1 overloaded',
+                errorType: 'upstream',
+              },
+            };
+          }
+
+          return {
+            ok: true,
+            committed: true,
+            gatewayId: node.gatewayId,
+            statusCode: 200,
+          };
+        },
+      });
+
+      return { attempted, outcome };
+    };
+
+    // First 3 requests fail on tier 1 and fall over to tier 2.
+    for (let i = 0; i < 3; i += 1) {
+      currentTime += 1_000;
+      const { attempted, outcome } = await runOnce();
+      expect(attempted).toEqual(['gw_t1', 'gw_t2']);
+      expect(outcome.result?.gatewayId).toBe('gw_t2');
+    }
+
+    // 4th request during cooldown skips tier 1 completely and goes straight to tier 2.
+    currentTime += 10_000;
+    const duringCooldown = await runOnce();
+    expect(duringCooldown.attempted).toEqual(['gw_t2']);
+    expect(duringCooldown.outcome.attempts).toHaveLength(1);
+    expect(duringCooldown.outcome.result?.gatewayId).toBe('gw_t2');
+
+    // After cooldown expires (3_000 + 1_000 = 4_000 openedAt, cooldownUntil = 64_000),
+    // half-open probe fails and re-opens cooldown immediately.
+    currentTime = 64_000;
+    const failedProbe = await runOnce();
+    expect(failedProbe.attempted).toEqual(['gw_t1', 'gw_t2']);
+
+    currentTime = 70_000;
+    const afterFailedProbe = await runOnce();
+    expect(afterFailedProbe.attempted).toEqual(['gw_t2']);
+
+    // After the second cooldown expires (64_000 + 60_000 = 124_000),
+    // half-open probe succeeds and closes the circuit.
+    tier1ShouldSucceed = true;
+    currentTime = 124_000;
+    const recoveredProbe = await runOnce();
+    expect(recoveredProbe.attempted).toEqual(['gw_t1']);
+    expect(recoveredProbe.outcome.result?.gatewayId).toBe('gw_t1');
+
+    // Subsequent requests keep using tier 1.
+    currentTime = 125_000;
+    const afterRecovery = await runOnce();
+    expect(afterRecovery.attempted).toEqual(['gw_t1']);
+  });
+
+  test('routes concurrent requests to tier 2 while a single half-open probe is in flight on tier 1', async () => {
+    const circuitBreaker = new AIRouterCircuitBreaker();
+    let currentTime = 1_000;
+    let releaseProbeAttempt!: () => void;
+    const probeStarted = new Promise<void>((resolve) => {
+      releaseProbeAttempt = resolve;
+    });
+    let finishProbe!: (result: {
+      ok: boolean;
+      committed: boolean;
+      gatewayId: string;
+      statusCode: number;
+    }) => void;
+
+    const router = {
+      id: 'router_probe_1',
+      tiers: [
+        {
+          id: 'tier_1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node_t1',
+              gatewayId: 'gw_t1',
+              provider: 'openai',
+              enabled: true,
+              order: 0,
+              weight: 100,
+              circuitFailureThreshold: 1,
+              circuitCooldownMs: 30_000,
+              gateway: { id: 'gw_t1', modelApiKey: 'sk-t1' },
+            },
+          ],
+        },
+        {
+          id: 'tier_2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node_t2',
+              gatewayId: 'gw_t2',
+              provider: 'openai',
+              enabled: true,
+              order: 0,
+              weight: 100,
+              circuitFailureThreshold: 1,
+              circuitCooldownMs: 30_000,
+              gateway: { id: 'gw_t2', modelApiKey: 'sk-t2' },
+            },
+          ],
+        },
+      ],
+    };
+
+    // Open tier 1 circuit.
+    circuitBreaker.recordFailure(router.tiers[0].nodes[0], {
+      now: currentTime,
+      errorMessage: '503',
+    });
+
+    // Advance to cooldown expiry.
+    currentTime = 31_000;
+    const firstAttempted: string[] = [];
+    const secondAttempted: string[] = [];
+
+    const firstRequest = runAIRouterAttempts({
+      workspaceId: 'ws_1',
+      routerId: 'router_probe_1',
+      protocol: AI_ROUTER_PROTOCOLS.OPENAI_CHAT,
+      requestPayload: { model: 'gpt-4o-mini', messages: [] },
+      circuitBreaker,
+      now: () => currentTime,
+      random: () => 0,
+      loadRouter: async () => router,
+      createLog: async (data) => data,
+      executeAttempt: async ({ node }) => {
+        firstAttempted.push(node.gatewayId);
+        releaseProbeAttempt();
+        return new Promise((resolve) => {
+          finishProbe = resolve;
+        });
+      },
+    });
+
+    await probeStarted;
+
+    // Concurrent request sees probeInFlight on tier 1 and routes directly to tier 2.
+    const secondOutcome = await runAIRouterAttempts({
+      workspaceId: 'ws_1',
+      routerId: 'router_probe_1',
+      protocol: AI_ROUTER_PROTOCOLS.OPENAI_CHAT,
+      requestPayload: { model: 'gpt-4o-mini', messages: [] },
+      circuitBreaker,
+      now: () => currentTime,
+      random: () => 0,
+      loadRouter: async () => router,
+      createLog: async (data) => data,
+      executeAttempt: async ({ node }) => {
+        secondAttempted.push(node.gatewayId);
+        return {
+          ok: true,
+          committed: true,
+          gatewayId: node.gatewayId,
+          statusCode: 200,
+        };
+      },
+    });
+
+    expect(secondAttempted).toEqual(['gw_t2']);
+    expect(secondOutcome.result?.gatewayId).toBe('gw_t2');
+
+    finishProbe({
+      ok: true,
+      committed: true,
+      gatewayId: 'gw_t1',
+      statusCode: 200,
+    });
+    const firstOutcome = await firstRequest;
+    expect(firstAttempted).toEqual(['gw_t1']);
+    expect(firstOutcome.result?.gatewayId).toBe('gw_t1');
+  });
+
+  test('does not trip circuit on non-retryable errors and releases half-open probe on 400', async () => {
+    const circuitBreaker = new AIRouterCircuitBreaker();
+    let currentTime = 1_000;
+    const tier1Node = {
+      id: 'node_400',
+      gatewayId: 'gw_t1',
+      provider: 'openai',
+      enabled: true,
+      order: 0,
+      weight: 100,
+      circuitFailureThreshold: 1,
+      circuitCooldownMs: 60_000,
+      gateway: { id: 'gw_t1', modelApiKey: 'sk-t1' },
+    };
+
+    const runWithStatus = (statusCode: number) =>
+      runAIRouterAttempts({
+        workspaceId: 'ws_1',
+        routerId: 'router_400',
+        protocol: AI_ROUTER_PROTOCOLS.OPENAI_CHAT,
+        requestPayload: { model: 'gpt-4o-mini', messages: [] },
+        circuitBreaker,
+        now: () => currentTime,
+        loadRouter: async () => ({
+          id: 'router_400',
+          tiers: [{ id: 'tier_1', order: 0, nodes: [tier1Node] }],
+        }),
+        createLog: async (data) => data,
+        executeAttempt: async ({ node }) => ({
+          ok: statusCode < 400,
+          committed: statusCode < 400,
+          gatewayId: node.gatewayId,
+          statusCode,
+          failure:
+            statusCode >= 400
+              ? { message: `HTTP ${statusCode}`, errorType: 'upstream' }
+              : undefined,
+        }),
+      });
+
+    await runWithStatus(400);
+    expect(circuitBreaker.getStatus(tier1Node, currentTime).state).toBe(
+      'closed'
+    );
+
+    // Trip via retryable 503, wait for half-open, then hit 400 on probe.
+    await runWithStatus(503);
+    expect(circuitBreaker.getStatus(tier1Node, currentTime).state).toBe('open');
+
+    currentTime += 60_000;
+    await runWithStatus(400);
+
+    // Probe lock must be released and circuit remains half-open for the next request.
+    expect(circuitBreaker.getStatus(tier1Node, currentTime)).toMatchObject({
+      state: 'half-open',
+      probeInFlight: false,
+    });
+  });
+
+  test('falls back to the node with the earliest cooldown expiration when all tiers are cooling down', async () => {
+    const circuitBreaker = new AIRouterCircuitBreaker();
+    const tier1Node = {
+      id: 'node_t1_late',
+      gatewayId: 'gw_t1',
+      provider: 'openai',
+      enabled: true,
+      order: 0,
+      weight: 100,
+      circuitFailureThreshold: 1,
+      circuitCooldownMs: 60_000,
+      gateway: { id: 'gw_t1', modelApiKey: 'sk-t1' },
+    };
+    const tier2Node = {
+      id: 'node_t2_early',
+      gatewayId: 'gw_t2',
+      provider: 'openai',
+      enabled: true,
+      order: 0,
+      weight: 100,
+      circuitFailureThreshold: 1,
+      circuitCooldownMs: 60_000,
+      gateway: { id: 'gw_t2', modelApiKey: 'sk-t2' },
+    };
+
+    // Tier 2 opened earlier (cooldownUntil = 61_000) than Tier 1 (cooldownUntil = 80_000).
+    circuitBreaker.recordFailure(tier2Node, { now: 1_000, errorMessage: '503' });
+    circuitBreaker.recordFailure(tier1Node, { now: 20_000, errorMessage: '503' });
+
+    const attempted: string[] = [];
+    const outcome = await runAIRouterAttempts({
+      workspaceId: 'ws_1',
+      routerId: 'router_all_cooling',
+      protocol: AI_ROUTER_PROTOCOLS.OPENAI_CHAT,
+      requestPayload: { model: 'gpt-4o-mini', messages: [] },
+      circuitBreaker,
+      now: () => 25_000,
+      loadRouter: async () => ({
+        id: 'router_all_cooling',
+        tiers: [
+          { id: 'tier_1', order: 0, nodes: [tier1Node] },
+          { id: 'tier_2', order: 1, nodes: [tier2Node] },
+        ],
+      }),
+      createLog: async (data) => data,
+      executeAttempt: async ({ node }) => {
+        attempted.push(node.gatewayId);
+        return {
+          ok: true,
+          committed: true,
+          gatewayId: node.gatewayId,
+          statusCode: 200,
+        };
+      },
+    });
+
+    expect(attempted).toEqual(['gw_t2']);
+    expect(outcome.result?.ok).toBe(true);
+    expect(circuitBreaker.getStatus(tier2Node, 25_000).state).toBe('closed');
+    expect(circuitBreaker.getStatus(tier1Node, 25_000).state).toBe('open');
+  });
+
+  test('skips cooling tier 1 WebSocket candidate and falls back to earliest expiring node when all are cooling', async () => {
+    const circuitBreaker = new AIRouterCircuitBreaker();
+    const tier1Node = {
+      id: 'ws_node_t1',
+      gatewayId: 'gw_ws_t1',
+      enabled: true,
+      order: 0,
+      provider: 'openai',
+      weight: 100,
+      circuitFailureThreshold: 1,
+      circuitCooldownMs: 60_000,
+      gateway: { id: 'gw_ws_t1', modelApiKey: 'sk-1' },
+    };
+    const tier2Node = {
+      id: 'ws_node_t2',
+      gatewayId: 'gw_ws_t2',
+      enabled: true,
+      order: 0,
+      provider: 'custom',
+      weight: 100,
+      circuitFailureThreshold: 1,
+      circuitCooldownMs: 60_000,
+      gateway: { id: 'gw_ws_t2', modelApiKey: 'sk-2' },
+    };
+
+    vi.spyOn(prisma.aIRouter, 'findFirst').mockResolvedValue({
+      id: 'router_ws_cb',
+      tiers: [
+        { id: 'tier_1', order: 0, nodes: [tier1Node] },
+        { id: 'tier_2', order: 1, nodes: [tier2Node] },
+      ],
+    } as any);
+
+    // Open tier 1 only -> skips tier 1 directly to tier 2.
+    circuitBreaker.recordFailure(tier1Node, { now: 10_000 });
+    const skippingTier1 = await resolveAIRouterResponsesWebSocketCandidates({
+      workspaceId: 'ws_1',
+      routerId: 'router_ws_cb',
+      now: () => 15_000,
+      circuitBreaker,
+    });
+
+    expect(skippingTier1.map((c) => c.node.gatewayId)).toEqual(['gw_ws_t2']);
+    expect(skippingTier1[0].forcedFallback).toBeUndefined();
+
+    // Open tier 2 even later -> all cooling, fallback puts tier 1 (earliest cooldown) first.
+    circuitBreaker.recordFailure(tier2Node, { now: 20_000 });
+    const allCooling = await resolveAIRouterResponsesWebSocketCandidates({
+      workspaceId: 'ws_1',
+      routerId: 'router_ws_cb',
+      now: () => 25_000,
+      circuitBreaker,
+    });
+
+    expect(allCooling.map((c) => c.node.gatewayId)).toEqual([
+      'gw_ws_t1',
+      'gw_ws_t2',
+    ]);
+    expect(allCooling.every((c) => c.forcedFallback)).toBe(true);
   });
 });

@@ -28,6 +28,41 @@ import { trackAIGatewayHandler } from './aiGateway/shutdown.js';
 import { prisma } from './_client.js';
 import { logger } from '../utils/logger.js';
 import { verifyUserApiKey } from './user.js';
+import {
+  AIRouterCircuitBreaker,
+  aiRouterCircuitBreaker,
+  DEFAULT_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  DEFAULT_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  MAX_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  MAX_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  MIN_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  MIN_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  normalizeAIRouterCircuitCooldownMs,
+  normalizeAIRouterCircuitFailureThreshold,
+  type AIRouterCircuitAttemptLease,
+  type AIRouterCircuitFailureOptions,
+  type AIRouterCircuitNodeConfig,
+  type AIRouterCircuitState,
+  type AIRouterCircuitStatus,
+} from './aiRouter/circuitBreaker.js';
+
+export {
+  AIRouterCircuitBreaker,
+  aiRouterCircuitBreaker,
+  DEFAULT_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  DEFAULT_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  MAX_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  MAX_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  MIN_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  MIN_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  normalizeAIRouterCircuitCooldownMs,
+  normalizeAIRouterCircuitFailureThreshold,
+  type AIRouterCircuitAttemptLease,
+  type AIRouterCircuitFailureOptions,
+  type AIRouterCircuitNodeConfig,
+  type AIRouterCircuitState,
+  type AIRouterCircuitStatus,
+};
 
 export const AI_ROUTER_PROTOCOLS = {
   OPENAI_CHAT: 'openai-chat',
@@ -477,6 +512,7 @@ export function serializeAIRouterAttemptErrors(
 
 export interface AIRouterAttemptNode extends AIRouterNodeEligibility {
   id: string;
+  routerId?: string | null;
   gatewayId: string;
   provider?: string | null;
   weight?: number | null;
@@ -484,6 +520,8 @@ export interface AIRouterAttemptNode extends AIRouterNodeEligibility {
   timeoutMs?: number | null;
   retryableStatusCodes?: number[];
   failOnEmptyContent?: boolean | null;
+  circuitFailureThreshold?: number | null;
+  circuitCooldownMs?: number | null;
   gateway: (AIRouterGatewayEligibility & { id: string }) | null;
 }
 
@@ -544,6 +582,87 @@ interface RunAIRouterAttemptsArgs<
   createLog?: (data: Prisma.AIRouterLogsUncheckedCreateInput) => Promise<TLog>;
   now?: () => number;
   random?: () => number;
+  circuitBreaker?: AIRouterCircuitBreaker;
+}
+
+export function getAIRouterNodeCircuitStatuses(
+  nodes: AIRouterCircuitNodeConfig[],
+  now = Date.now(),
+  circuitBreaker = aiRouterCircuitBreaker
+): AIRouterCircuitStatus[] {
+  return nodes.map((node) => circuitBreaker.getStatus(node, now));
+}
+
+export function acquireAIRouterNodeCircuitAttempt(
+  node: AIRouterCircuitNodeConfig,
+  options?: {
+    now?: number;
+    circuitBreaker?: AIRouterCircuitBreaker;
+  }
+): AIRouterCircuitAttemptLease {
+  return (options?.circuitBreaker ?? aiRouterCircuitBreaker).tryAcquireAttempt(
+    node,
+    options?.now ?? Date.now()
+  );
+}
+
+export function releaseAIRouterNodeCircuitProbe(
+  nodeId: string,
+  circuitBreaker = aiRouterCircuitBreaker
+) {
+  circuitBreaker.releaseProbe(nodeId);
+}
+
+export function recordAIRouterNodeCircuitSuccess(
+  node: AIRouterCircuitNodeConfig,
+  circuitBreaker = aiRouterCircuitBreaker
+) {
+  circuitBreaker.recordSuccess(node);
+}
+
+export function recordAIRouterNodeCircuitFailure(
+  node: AIRouterCircuitNodeConfig,
+  options?: AIRouterCircuitFailureOptions & {
+    circuitBreaker?: AIRouterCircuitBreaker;
+  }
+): AIRouterCircuitStatus {
+  return (options?.circuitBreaker ?? aiRouterCircuitBreaker).recordFailure(
+    node,
+    options
+  );
+}
+
+export function resetAIRouterCircuitBreaker(
+  options?: {
+    nodeId?: string;
+    nodeIds?: string[];
+    routerId?: string;
+    circuitBreaker?: AIRouterCircuitBreaker;
+  }
+): number {
+  const breaker = options?.circuitBreaker ?? aiRouterCircuitBreaker;
+
+  if (options?.nodeId) {
+    return breaker.resetNode(options.nodeId) ? 1 : 0;
+  }
+
+  let resetCount = 0;
+
+  if (options?.nodeIds && options.nodeIds.length > 0) {
+    resetCount += breaker.resetNodes(options.nodeIds);
+  }
+
+  if (options?.routerId) {
+    resetCount += breaker.resetRouter(options.routerId);
+    return resetCount;
+  }
+
+  if (options?.nodeIds) {
+    return resetCount;
+  }
+
+  breaker.clear();
+  return 0;
 }
 
 export interface AIRouterModelsDiscoveryFailure {
@@ -621,6 +740,13 @@ export async function runAIRouterAttempts<
   const tiers = getAIRouterRuntimeTiers(router);
   const attempts: AIRouterAttemptSummary[] = [];
   let finalResult: AIRouterAttemptResult | null = null;
+  const circuitBreaker = args.circuitBreaker ?? aiRouterCircuitBreaker;
+  const toCircuitNode = (node: TNode): AIRouterCircuitNodeConfig => ({
+    id: node.id,
+    routerId: node.routerId ?? args.routerId,
+    circuitFailureThreshold: node.circuitFailureThreshold,
+    circuitCooldownMs: node.circuitCooldownMs,
+  });
 
   if (tiers.length === 0) {
     const log = await createLog(
@@ -642,64 +768,175 @@ export async function runAIRouterAttempts<
     };
   }
 
-  for (const tier of tiers) {
+  const skippedCoolingCandidates: Array<{
+    node: TNode;
+    tierIndex: number;
+    nodeIndex: number;
+    cooldownUntil: number;
+  }> = [];
+
+  const attemptNode = async (
+    node: TNode,
+    options: { isProbe: boolean; forcedFallback: boolean }
+  ): Promise<
+    | {
+        done: true;
+        output: {
+          result: AIRouterAttemptResult;
+          finalResult: AIRouterAttemptResult;
+          log: TLog;
+          attempts: AIRouterAttemptSummary[];
+        };
+      }
+    | { done: false }
+  > => {
+    const circuitNode = toCircuitNode(node);
+    const payload = applyAIRouterModelOverride(
+      args.requestPayload,
+      node.modelOverride
+    );
+    let settledCircuit = false;
+    let result: AIRouterAttemptResult;
+
+    try {
+      result = await args.executeAttempt({
+        node,
+        payload,
+      });
+    } catch (error) {
+      if (options.isProbe) {
+        circuitBreaker.releaseProbe(circuitNode.id);
+      }
+      throw error;
+    }
+
+    finalResult = result;
+    const retryable = result.ok
+      ? false
+      : isAIRouterRetryableFailure({
+          statusCode: result.statusCode,
+          errorType: toAIRouterRetryableErrorType(result.failure?.errorType),
+          retryableStatusCodes: node.retryableStatusCodes,
+        });
+
+    if (result.ok) {
+      circuitBreaker.recordSuccess(circuitNode);
+      settledCircuit = true;
+    } else if (retryable) {
+      circuitBreaker.recordFailure(circuitNode, {
+        now: now(),
+        errorMessage:
+          result.failure?.message ??
+          (result.statusCode ? `HTTP ${result.statusCode}` : undefined),
+        isProbe: options.isProbe,
+        forcedFallback: options.forcedFallback,
+      });
+      settledCircuit = true;
+    }
+
+    if (!settledCircuit && options.isProbe) {
+      circuitBreaker.releaseProbe(circuitNode.id);
+    }
+
+    attempts.push({
+      gatewayId: result.gatewayId,
+      gatewayLogId: result.logId,
+      statusCode: result.statusCode,
+      retryable,
+      errorType: result.failure?.errorType,
+      message: result.failure?.message,
+    });
+
+    if (result.ok || result.committed || !retryable) {
+      const status = result.ok
+        ? AIRouterLogsStatus.Success
+        : result.committed
+          ? AIRouterLogsStatus.Partial
+          : AIRouterLogsStatus.Failed;
+      const log = await createLog(
+        buildAIRouterLogData({
+          workspaceId: args.workspaceId,
+          routerId: args.routerId,
+          protocol: args.protocol,
+          status,
+          attempts,
+          finalAttempt: attempts[attempts.length - 1],
+          duration: now() - start,
+        })
+      );
+
+      return {
+        done: true,
+        output: {
+          result,
+          finalResult: result,
+          log,
+          attempts,
+        },
+      };
+    }
+
+    return { done: false };
+  };
+
+  for (let tierIndex = 0; tierIndex < tiers.length; tierIndex += 1) {
+    const tier = tiers[tierIndex];
     const nodes = selectAIRouterTierAttemptNodes(
       tier.nodes,
       args.protocol,
       args.random
     );
 
-    for (const node of nodes) {
-      const payload = applyAIRouterModelOverride(
-        args.requestPayload,
-        node.modelOverride
+    for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex += 1) {
+      const node = nodes[nodeIndex];
+      const attemptTime = now();
+      const lease = circuitBreaker.tryAcquireAttempt(
+        toCircuitNode(node),
+        attemptTime
       );
-      const result = await args.executeAttempt({
-        node,
-        payload,
-      });
-      finalResult = result;
-      const retryable = result.ok
-        ? false
-        : isAIRouterRetryableFailure({
-            statusCode: result.statusCode,
-            errorType: toAIRouterRetryableErrorType(result.failure?.errorType),
-            retryableStatusCodes: node.retryableStatusCodes,
-          });
 
-      attempts.push({
-        gatewayId: result.gatewayId,
-        gatewayLogId: result.logId,
-        statusCode: result.statusCode,
-        retryable,
-        errorType: result.failure?.errorType,
-        message: result.failure?.message,
+      if (!lease.allowed) {
+        skippedCoolingCandidates.push({
+          node,
+          tierIndex,
+          nodeIndex,
+          cooldownUntil: lease.cooldownUntil ?? attemptTime,
+        });
+        continue;
+      }
+
+      const outcome = await attemptNode(node, {
+        isProbe: lease.isProbe,
+        forcedFallback: false,
       });
 
-      if (result.ok || result.committed || !retryable) {
-        const status = result.ok
-          ? AIRouterLogsStatus.Success
-          : result.committed
-            ? AIRouterLogsStatus.Partial
-            : AIRouterLogsStatus.Failed;
-        const log = await createLog(
-          buildAIRouterLogData({
-            workspaceId: args.workspaceId,
-            routerId: args.routerId,
-            protocol: args.protocol,
-            status,
-            attempts,
-            finalAttempt: attempts[attempts.length - 1],
-            duration: now() - start,
-          })
-        );
+      if (outcome.done) {
+        return outcome.output;
+      }
+    }
+  }
 
-        return {
-          result,
-          finalResult: result,
-          log,
-          attempts,
-        };
+  if (attempts.length === 0 && skippedCoolingCandidates.length > 0) {
+    const fallbackCandidates = [...skippedCoolingCandidates].sort((a, b) => {
+      if (a.cooldownUntil !== b.cooldownUntil) {
+        return a.cooldownUntil - b.cooldownUntil;
+      }
+
+      if (a.tierIndex !== b.tierIndex) {
+        return a.tierIndex - b.tierIndex;
+      }
+
+      return a.nodeIndex - b.nodeIndex;
+    });
+
+    for (const candidate of fallbackCandidates) {
+      const outcome = await attemptNode(candidate.node, {
+        isProbe: false,
+        forcedFallback: true,
+      });
+
+      if (outcome.done) {
+        return outcome.output;
       }
     }
   }
@@ -834,12 +1071,15 @@ function getAIRouterRuntimeTiers<TNode extends AIRouterAttemptNode>(
 export interface AIRouterResponsesWebSocketCandidate {
   node: AIRouterAttemptNode;
   modelProvider: 'openai' | 'custom';
+  forcedFallback?: boolean;
 }
 
 export async function resolveAIRouterResponsesWebSocketCandidates(args: {
   workspaceId: string;
   routerId: string;
   random?: () => number;
+  now?: () => number;
+  circuitBreaker?: AIRouterCircuitBreaker;
 }): Promise<AIRouterResponsesWebSocketCandidate[]> {
   const router = (await prisma.aIRouter.findFirst({
     where: {
@@ -868,19 +1108,73 @@ export async function resolveAIRouterResponsesWebSocketCandidates(args: {
     );
   }
 
-  return getAIRouterRuntimeTiers(router).flatMap((tier) =>
-    selectAIRouterTierAttemptNodes(
+  const now = args.now ?? Date.now;
+  const currentTime = now();
+  const circuitBreaker = args.circuitBreaker ?? aiRouterCircuitBreaker;
+  const readyCandidates: AIRouterResponsesWebSocketCandidate[] = [];
+  const coolingCandidates: Array<{
+    candidate: AIRouterResponsesWebSocketCandidate;
+    tierIndex: number;
+    nodeIndex: number;
+    cooldownUntil: number;
+  }> = [];
+
+  const tiers = getAIRouterRuntimeTiers(router);
+
+  for (let tierIndex = 0; tierIndex < tiers.length; tierIndex += 1) {
+    const tier = tiers[tierIndex];
+    const nodes = selectAIRouterTierAttemptNodes(
       tier.nodes,
       AI_ROUTER_PROTOCOLS.OPENAI_RESPONSES,
       args.random
-    ).flatMap((node) => {
+    );
+
+    for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex += 1) {
+      const node = nodes[nodeIndex];
       const modelProvider = getAIRouterNodeProvider(node);
 
-      return modelProvider === 'openai' || modelProvider === 'custom'
-        ? [{ node, modelProvider }]
-        : [];
+      if (modelProvider !== 'openai' && modelProvider !== 'custom') {
+        continue;
+      }
+
+      const circuitNode: AIRouterCircuitNodeConfig = {
+        id: node.id,
+        routerId: node.routerId ?? args.routerId,
+        circuitFailureThreshold: node.circuitFailureThreshold,
+        circuitCooldownMs: node.circuitCooldownMs,
+      };
+
+      if (circuitBreaker.canAttempt(circuitNode, currentTime)) {
+        readyCandidates.push({ node, modelProvider });
+      } else {
+        coolingCandidates.push({
+          candidate: { node, modelProvider, forcedFallback: true },
+          tierIndex,
+          nodeIndex,
+          cooldownUntil:
+            circuitBreaker.getCooldownUntil(circuitNode) ?? currentTime,
+        });
+      }
+    }
+  }
+
+  if (readyCandidates.length > 0) {
+    return readyCandidates;
+  }
+
+  return coolingCandidates
+    .sort((a, b) => {
+      if (a.cooldownUntil !== b.cooldownUntil) {
+        return a.cooldownUntil - b.cooldownUntil;
+      }
+
+      if (a.tierIndex !== b.tierIndex) {
+        return a.tierIndex - b.tierIndex;
+      }
+
+      return a.nodeIndex - b.nodeIndex;
     })
-  );
+    .map((entry) => entry.candidate);
 }
 
 export function buildAIRouterOpenAIChatHandler(

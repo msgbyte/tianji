@@ -21,8 +21,12 @@ import {
   resolveAIGatewayModelApiKey,
 } from '../model/aiGateway.js';
 import {
+  acquireAIRouterNodeCircuitAttempt,
   createAIRouterResponsesWebSocketLog,
   isAIRouterRetryableFailure,
+  recordAIRouterNodeCircuitFailure,
+  recordAIRouterNodeCircuitSuccess,
+  releaseAIRouterNodeCircuitProbe,
   resolveAIRouterResponsesWebSocketCandidates,
   type AIRouterAttemptSummary,
   type AIRouterResponsesWebSocketCandidate,
@@ -594,9 +598,28 @@ export function initAIGatewayResponsesWebSocket(
         const candidates =
           await resolveAIRouterResponsesWebSocketCandidates(path);
         const handshakeAttempts: AIRouterAttemptSummary[] = [];
+        const skippedCoolingCandidates: Array<{
+          candidate: AIRouterResponsesWebSocketCandidate;
+          cooldownUntil: number;
+          index: number;
+        }> = [];
 
-        for (const candidate of candidates) {
-          if (closing || socket.destroyed) return;
+        const attemptWebSocketCandidate = async (
+          candidate: AIRouterResponsesWebSocketCandidate,
+          options: { isProbe: boolean; forcedFallback: boolean }
+        ): Promise<
+          | {
+              status: 'connected';
+              target: ResponsesWebSocketTarget;
+              upstream: WebSocket;
+            }
+          | { status: 'continue' | 'stop' }
+        > => {
+          const circuitNode = {
+            ...candidate.node,
+            routerId: candidate.node.routerId ?? path.routerId,
+          };
+
           try {
             const candidateTarget = buildAIRouterResponsesTarget({
               workspaceId: path.workspaceId,
@@ -611,9 +634,12 @@ export function initAIGatewayResponsesWebSocket(
                 candidateTarget,
                 request
               );
-            target = candidateTarget;
-            upstream = candidateUpstream;
-            break;
+            recordAIRouterNodeCircuitSuccess(circuitNode);
+            return {
+              status: 'connected',
+              target: candidateTarget,
+              upstream: candidateUpstream,
+            };
           } catch (error) {
             const statusCode =
               typeof (error as any)?.statusCode === 'number'
@@ -625,14 +651,98 @@ export function initAIGatewayResponsesWebSocket(
               errorType,
               retryableStatusCodes: candidate.node.retryableStatusCodes,
             });
+            const message =
+              error instanceof Error ? error.message : String(error);
+
+            if (retryable) {
+              recordAIRouterNodeCircuitFailure(circuitNode, {
+                errorMessage: message,
+                isProbe: options.isProbe,
+                forcedFallback: options.forcedFallback,
+              });
+            } else if (options.isProbe) {
+              releaseAIRouterNodeCircuitProbe(circuitNode.id);
+            }
+
             handshakeAttempts.push({
               gatewayId: candidate.node.gatewayId,
               statusCode,
               retryable,
               errorType,
-              message: error instanceof Error ? error.message : String(error),
+              message,
             });
-            if (!retryable) break;
+            return { status: retryable ? 'continue' : 'stop' };
+          }
+        };
+
+        for (let index = 0; index < candidates.length; index += 1) {
+          const candidate = candidates[index];
+          if (closing || socket.destroyed) return;
+
+          const forcedFallback = Boolean(candidate.forcedFallback);
+          let isProbe = false;
+
+          if (!forcedFallback) {
+            const lease = acquireAIRouterNodeCircuitAttempt({
+              ...candidate.node,
+              routerId: candidate.node.routerId ?? path.routerId,
+            });
+
+            if (!lease.allowed) {
+              skippedCoolingCandidates.push({
+                candidate,
+                cooldownUntil: lease.cooldownUntil ?? Date.now(),
+                index,
+              });
+              continue;
+            }
+
+            isProbe = lease.isProbe;
+          }
+
+          const outcome = await attemptWebSocketCandidate(candidate, {
+            isProbe,
+            forcedFallback,
+          });
+
+          if (outcome.status === 'connected') {
+            target = outcome.target;
+            upstream = outcome.upstream;
+            break;
+          }
+
+          if (outcome.status === 'stop') {
+            break;
+          }
+        }
+
+        if (
+          !target &&
+          !upstream &&
+          handshakeAttempts.length === 0 &&
+          skippedCoolingCandidates.length > 0
+        ) {
+          const fallbackCandidates = [...skippedCoolingCandidates].sort(
+            (a, b) =>
+              a.cooldownUntil !== b.cooldownUntil
+                ? a.cooldownUntil - b.cooldownUntil
+                : a.index - b.index
+          );
+
+          for (const entry of fallbackCandidates) {
+            if (closing || socket.destroyed) return;
+            const outcome = await attemptWebSocketCandidate(entry.candidate, {
+              isProbe: false,
+              forcedFallback: true,
+            });
+            if (outcome.status === 'connected') {
+              target = outcome.target;
+              upstream = outcome.upstream;
+              break;
+            }
+            if (outcome.status === 'stop') {
+              break;
+            }
           }
         }
 

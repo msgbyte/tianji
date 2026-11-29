@@ -18,6 +18,10 @@ const aiGatewayMocks = vi.hoisted(() => ({
 const aiRouterMocks = vi.hoisted(() => ({
   resolveCandidates: vi.fn(),
   finishLog: vi.fn(),
+  acquireAttempt: vi.fn(),
+  releaseProbe: vi.fn(),
+  recordSuccess: vi.fn(),
+  recordFailure: vi.fn(),
 }));
 
 const userMocks = vi.hoisted(() => ({
@@ -69,6 +73,15 @@ vi.mock('../model/aiRouter.js', () => ({
     retryableStatusCodes?.includes(statusCode ?? 0) === true,
   resolveAIRouterResponsesWebSocketCandidates: aiRouterMocks.resolveCandidates,
   createAIRouterResponsesWebSocketLog: aiRouterMocks.finishLog,
+  acquireAIRouterNodeCircuitAttempt: (...args: unknown[]) =>
+    aiRouterMocks.acquireAttempt(...args) ?? {
+      allowed: true,
+      isProbe: false,
+      cooldownUntil: null,
+    },
+  releaseAIRouterNodeCircuitProbe: aiRouterMocks.releaseProbe,
+  recordAIRouterNodeCircuitSuccess: aiRouterMocks.recordSuccess,
+  recordAIRouterNodeCircuitFailure: aiRouterMocks.recordFailure,
 }));
 
 vi.mock('../model/user.js', () => ({
@@ -837,6 +850,22 @@ describe('AI Gateway Responses WebSocket', () => {
       });
 
       expect(userMocks.verifyApiKey).toHaveBeenCalledWith('router-key');
+      expect(aiRouterMocks.recordFailure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          gatewayId: 'gateway_rejected',
+          routerId: 'router_1',
+        }),
+        expect.objectContaining({
+          isProbe: false,
+          forcedFallback: false,
+        })
+      );
+      expect(aiRouterMocks.recordSuccess).toHaveBeenCalledWith(
+        expect.objectContaining({
+          gatewayId: 'gateway_selected',
+          routerId: 'router_1',
+        })
+      );
       expect(selectedPayload).toEqual({
         type: 'response.create',
         model: 'node-model',
