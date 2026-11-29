@@ -920,3 +920,84 @@ test('shows refresh errors alongside cached payloads and preserves the selected 
   fireEvent.click(detail.getByRole('tab', { name: 'Output' }));
   expect(detail.getByText('Response for Solicitud guardada')).toBeVisible();
 });
+
+test('renders JSON assistant responses as a structured JSON tree in conversation and output views', async () => {
+  const jsonContent = JSON.stringify({
+    plan: {
+      scenes: [{ id: 'A', place: 'Entrada de la casa' }],
+    },
+  });
+  mocks.data = {
+    items: [
+      createLog('log_json', '{"solicitud":"texto"}', {
+        responsePayload: { content: jsonContent },
+      }),
+    ],
+  };
+
+  const { container } = render(<AIGatewayObserver gatewayId="gateway_1" />);
+  const detail = within(container.querySelector('.observer-detail')!);
+
+  expect(await detail.findByText('"plan"')).toBeInTheDocument();
+  expect(detail.getByText('"Entrada de la casa"')).toBeInTheDocument();
+  expect(
+    container.querySelector('.role-assistant .observer-bubble-json')
+  ).not.toBeNull();
+  expect(
+    container.querySelector('.role-user .observer-bubble-json')
+  ).toBeNull();
+
+  fireEvent.click(detail.getByRole('tab', { name: 'Output' }));
+  expect(detail.getByText('"plan"')).toBeInTheDocument();
+  expect(detail.getByText('"Entrada de la casa"')).toBeInTheDocument();
+});
+
+test.each([false, true])(
+  'shows Gemini JSON in conversation and output (stream=%s)',
+  (stream) => {
+    const chunk = (text: string) => ({
+      candidates: [
+        {
+          index: 0,
+          content: {
+            role: 'model',
+            parts: [{ text: 'Privado', thought: true }, { text }],
+          },
+        },
+      ],
+    });
+    mocks.data = {
+      items: [
+        createLog('log_gemini', 'Solicitud', {
+          stream,
+          responsePayload: {
+            response: stream
+              ? [chunk('{"plan":"via'), chunk('je"}')]
+              : chunk('{"plan":"viaje"}'),
+          },
+        }),
+      ],
+    };
+
+    render(<AIGatewayObserver gatewayId="gateway_1" />);
+    for (const tab of ['Conversation', 'Output']) {
+      fireEvent.click(screen.getByRole('tab', { name: tab }));
+      const panel = within(screen.getByRole('tabpanel'));
+      expect(panel.getByText('"viaje"')).toBeVisible();
+      expect(panel.queryByText(/Privado/)).not.toBeInTheDocument();
+    }
+  }
+);
+
+test('preserves the original numeric literals in the assistant response', () => {
+  const source = '{"id":9007199254740993,"max":1e400}';
+  mocks.data = {
+    items: [
+      createLog('log_precision', 'Solicitud', {
+        responsePayload: { content: source },
+      }),
+    ],
+  };
+  render(<AIGatewayObserver gatewayId="gateway_1" />);
+  expect(within(screen.getByRole('tabpanel')).getByText(source)).toBeVisible();
+});

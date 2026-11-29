@@ -751,6 +751,19 @@
   margin-bottom: 0;
 }
 
+.observer-bubble-json {
+  overflow-x: auto;
+  color: var(--observer-muted);
+  font: 10px/1.65 var(--observer-mono);
+  tab-size: 2;
+  white-space: normal;
+}
+
+.observer-bubble .observer-large-json {
+  padding: 0;
+  border-top: 0;
+}
+
 .observer-tool-call {
   min-width: 0;
   padding: 10px 12px;

@@ -51,6 +51,10 @@ import {
   type AIGatewayLogItem,
   type AIGatewayLogDetailItem,
 } from './AIGatewayLogDetail';
+import {
+  extractAIGatewayResponseContent,
+  tryParseStructuredJson,
+} from './AIGatewayLogDetail.utils';
 import 'react-waterfall-timeline/style.css';
 import './AIGatewayObserver.css';
 
@@ -930,11 +934,7 @@ function MessageList({
               {message.contentParts.map((part, partIndex) => (
                 <div key={partIndex}>
                   {typeof part === 'string' ? (
-                    renderMarkdown ? (
-                      <MarkdownViewer value={part} />
-                    ) : (
-                      part
-                    )
+                    renderMessageContent(part, message.role, renderMarkdown)
                   ) : (
                     <ImagePreview
                       src={part.imageUrl}
@@ -993,6 +993,36 @@ function MessageList({
       )}
     </div>
   );
+}
+
+function renderMessageContent(
+  part: string,
+  role: string,
+  renderMarkdown?: boolean
+) {
+  if (role === 'assistant' || role === 'model') {
+    const parsedJson = tryParseStructuredJson(part);
+    if (parsedJson.parsed) {
+      if (part.length > 1_000_000) {
+        return (
+          <pre className="observer-large-json">
+            {stringify(parsedJson.data)}
+          </pre>
+        );
+      }
+
+      return (
+        <div className="observer-bubble-json">
+          <JsonValue value={parsedJson.data} depth={0} />
+        </div>
+      );
+    }
+    if (parsedJson.source !== undefined) {
+      return <pre className="observer-large-json">{parsedJson.source}</pre>;
+    }
+  }
+
+  return renderMarkdown ? <MarkdownViewer value={part} /> : part;
 }
 
 function StatusPill({
@@ -1145,8 +1175,7 @@ function getRequestMessages(value: unknown): DisplayMessage[] {
 }
 
 function getResponseMessages(value: unknown): DisplayMessage[] {
-  const response = asRecord(value);
-  if (!response) return [];
+  const response = asRecord(value) ?? {};
   const nested = asRecord(response.response) ?? response;
   const messages: DisplayMessage[] = [];
 
@@ -1175,11 +1204,12 @@ function getResponseMessages(value: unknown): DisplayMessage[] {
     return messages;
   }
 
-  if (response.content || response.tool_calls || response.tool_use) {
+  const content = extractAIGatewayResponseContent(value);
+  if (content || response.tool_calls || response.tool_use) {
     messages.push(
       toDisplayMessage({
         role: 'assistant',
-        content: response.content,
+        content,
         tool_calls: response.tool_calls,
         tool_use: response.tool_use,
       })
