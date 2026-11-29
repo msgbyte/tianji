@@ -11,6 +11,7 @@ import { useCurrentWorkspaceId } from '@/store/user';
 import { StatCard } from './StatCard';
 import prettyMilliseconds from 'pretty-ms';
 import { ApplicationRetention } from './ApplicationRetention';
+import { ApplicationVersionChart } from './ApplicationVersionChart';
 
 interface ApplicationStatsChartProps {
   applicationId: string;
@@ -114,8 +115,8 @@ export const ApplicationStatsChart: React.FC<ApplicationStatsChartProps> =
     }, [data]);
 
     return (
-      <Card>
-        <div className="flex flex-wrap">
+      <div>
+        <div className="dashboard-metrics">
           <StatCard
             label={t('Events')}
             curr={statsData.events.total}
@@ -152,38 +153,44 @@ export const ApplicationStatsChart: React.FC<ApplicationStatsChartProps> =
           />
         </div>
 
-        <CardHeader>
-          <CardTitle className="flex flex-wrap items-center justify-between gap-2">
-            <span>{t('Application Statistics')}</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <ApplicationRetention
-                workspaceId={workspaceId}
-                applicationId={applicationId}
-                startAt={startDate.valueOf()}
-                endAt={endDate.valueOf()}
-              />
-              <DateFilter />
-              <Button
-                size="icon"
-                variant="outline"
-                onClick={() => {
-                  refresh();
-                  void trpcUtils.application.retention.invalidate({
-                    workspaceId,
-                    applicationId,
-                  });
-                }}
-                title={t('Refresh')}
-              >
-                <LuRefreshCw className="h-4 w-4" />
-              </Button>
-            </div>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ApplicationEventsChart data={data} unit={unit} />
-        </CardContent>
-      </Card>
+        <div className="dashboard-grid">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+                <span>{t('Activity over time')}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <ApplicationRetention
+                    workspaceId={workspaceId}
+                    applicationId={applicationId}
+                    startAt={startDate.valueOf()}
+                    endAt={endDate.valueOf()}
+                  />
+                  <DateFilter />
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    onClick={() => {
+                      refresh();
+                      void trpcUtils.application.retention.invalidate({
+                        workspaceId,
+                        applicationId,
+                      });
+                    }}
+                    title={t('Refresh')}
+                    aria-label={t('Refresh')}
+                  >
+                    <LuRefreshCw className="h-4 w-4" />
+                  </Button>
+                </div>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ApplicationEventsChart data={data} unit={unit} />
+            </CardContent>
+          </Card>
+          <ApplicationVersionChart applicationId={applicationId} />
+        </div>
+      </div>
     );
   });
 
