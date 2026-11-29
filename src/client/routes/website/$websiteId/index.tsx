@@ -11,7 +11,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { WebsiteActionsMenu } from '@/components/website/WebsiteActionsMenu';
 import { WebsiteCodeBtn } from '@/components/website/WebsiteCodeBtn';
 import { WebsiteLighthouseBtn } from '@/components/website/WebsiteLighthouseBtn';
@@ -27,9 +27,14 @@ import { useInsightsStore } from '@/store/insights';
 import { useCurrentWorkspaceId, useHasWritePermission } from '@/store/user';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { useTranslation } from '@i18next-toolkit/react';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { Card, Segmented } from 'antd';
-import { LuChevronDown, LuCompass, LuSettings } from 'react-icons/lu';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { Segmented } from 'antd';
+import {
+  LuArrowLeft,
+  LuChevronDown,
+  LuCompass,
+  LuSettings,
+} from 'react-icons/lu';
 import copy from 'copy-to-clipboard';
 import { toast } from 'sonner';
 import { useMemo, useState } from 'react';
@@ -91,11 +96,19 @@ function PageComponent() {
       header={
         <CommonHeader
           title={website.name}
+          desc={website.domain ?? undefined}
+          back={
+            <Link to="/website/overview">
+              <LuArrowLeft />
+              {t('All websites')}
+            </Link>
+          }
           actions={
             <div className="space-x-2">
               {hasWritePermission && (
                 <Button
                   size="icon"
+                  aria-label={t('Website settings')}
                   variant="outline"
                   onClick={() =>
                     navigate({
@@ -159,16 +172,9 @@ function PageComponent() {
       }
     >
       <ScrollArea className="h-full overflow-hidden">
-        <ScrollBar orientation="horizontal" />
-
-        <Card bordered={false} className="bg-transparent">
-          <Card.Grid hoverable={false} className="!w-full">
-            <WebsiteOverview website={website} showDateFilter={true} />
-          </Card.Grid>
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-1/2"
-          >
+        <WebsiteOverview website={website} showDateFilter={true} />
+        <div className="website-breakdowns">
+          <section className="dashboard-panel">
             <WebsiteMetricsTable
               websiteId={websiteId}
               type="url"
@@ -176,23 +182,8 @@ function PageComponent() {
               startAt={startAt}
               endAt={endAt}
             />
-          </Card.Grid>
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-1/2"
-          >
-            <WebsiteMetricsTable
-              websiteId={websiteId}
-              type="referrer"
-              title={[t('Referrers'), t('Views')]}
-              startAt={startAt}
-              endAt={endAt}
-            />
-          </Card.Grid>
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-1/2 md:!w-1/3"
-          >
+          </section>
+          <section className="dashboard-panel">
             <WebsiteMetricsTable
               websiteId={websiteId}
               type="browser"
@@ -200,11 +191,8 @@ function PageComponent() {
               startAt={startAt}
               endAt={endAt}
             />
-          </Card.Grid>
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-1/2 md:!w-1/3"
-          >
+          </section>
+          <section className="dashboard-panel">
             <WebsiteMetricsTable
               websiteId={websiteId}
               type={osMetric}
@@ -223,11 +211,8 @@ function PageComponent() {
               startAt={startAt}
               endAt={endAt}
             />
-          </Card.Grid>
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-1/2 md:!w-1/3"
-          >
+          </section>
+          <section className="dashboard-panel">
             <WebsiteMetricsTable
               websiteId={websiteId}
               type="device"
@@ -235,21 +220,15 @@ function PageComponent() {
               startAt={startAt}
               endAt={endAt}
             />
-          </Card.Grid>
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-full md:!w-2/3"
-          >
+          </section>
+          <section className="dashboard-panel wide-panel">
             <WebsiteSimpleMap
               websiteId={websiteId}
               startAt={startAt}
               endAt={endAt}
             />
-          </Card.Grid>
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-1/2 md:!w-1/3"
-          >
+          </section>
+          <section className="dashboard-panel">
             <WebsiteMetricsTable
               websiteId={websiteId}
               type="country"
@@ -261,14 +240,14 @@ function PageComponent() {
             <div className="mt-2 text-center">
               <WebsiteVisitorMapBtn websiteId={websiteId} />
             </div>
-          </Card.Grid>
+          </section>
 
           {/* UTM Analytics Section - Collapsible */}
-          <Card.Grid hoverable={false} className="!w-full">
+          <section className="dashboard-panel full-panel">
             <Collapsible defaultOpen={false}>
               <CollapsibleTrigger className="group w-full" asChild>
                 <div className="flex cursor-pointer items-center justify-between transition-colors hover:opacity-80">
-                  <h3 className="text-lg font-semibold">
+                  <h3 className="text-sm font-semibold">
                     {t('UTM Analytics')}
                   </h3>
                   <LuChevronDown className="h-4 w-4 transition-transform duration-200 group-data-[state=open]:rotate-180" />
@@ -276,7 +255,7 @@ function PageComponent() {
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <div className="grid grid-cols-1 gap-4 pt-4 md:grid-cols-2 lg:grid-cols-3">
-                  <div className="min-h-[400px]">
+                  <div className="min-w-0">
                     <WebsiteMetricsTable
                       websiteId={websiteId}
                       type="utm_source"
@@ -286,7 +265,7 @@ function PageComponent() {
                     />
                   </div>
 
-                  <div className="min-h-[400px]">
+                  <div className="min-w-0">
                     <WebsiteMetricsTable
                       websiteId={websiteId}
                       type="utm_medium"
@@ -296,7 +275,7 @@ function PageComponent() {
                     />
                   </div>
 
-                  <div className="min-h-[400px]">
+                  <div className="min-w-0">
                     <WebsiteMetricsTable
                       websiteId={websiteId}
                       type="utm_campaign"
@@ -308,12 +287,9 @@ function PageComponent() {
                 </div>
               </CollapsibleContent>
             </Collapsible>
-          </Card.Grid>
+          </section>
 
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-1/2 md:!w-1/3"
-          >
+          <section className="dashboard-panel">
             <WebsiteMetricsTable
               websiteId={websiteId}
               type="event"
@@ -339,14 +315,11 @@ function PageComponent() {
                 </Button>
               </div>
             </DevContainer>
-          </Card.Grid>
-          <Card.Grid
-            hoverable={false}
-            className="!w-full sm:min-h-[470px] sm:!w-1/2 md:!w-2/3"
-          >
+          </section>
+          <section className="dashboard-panel wide-panel">
             <WebsiteEventAnalysis websiteId={websiteId} />
-          </Card.Grid>
-        </Card>
+          </section>
+        </div>
       </ScrollArea>
     </CommonWrapper>
   );
