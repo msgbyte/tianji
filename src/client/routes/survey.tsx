@@ -3,7 +3,6 @@ import { CommonHeader } from '@/components/CommonHeader';
 import { CommonList } from '@/components/CommonList';
 import { CommonWrapper } from '@/components/CommonWrapper';
 import { Button } from '@/components/ui/button';
-import { useDataReady } from '@/hooks/useDataReady';
 import { useEvent } from '@/hooks/useEvent';
 import { Layout } from '@/components/layout';
 import { useCurrentWorkspaceId, useHasWritePermission } from '@/store/user';
@@ -33,6 +32,8 @@ function PageComponent() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
+  const isCollection =
+    pathname === Route.fullPath || pathname === `${Route.fullPath}/`;
   const hasWritePermission = useHasWritePermission();
 
   const items = data.map((item) => ({
@@ -42,20 +43,6 @@ function PageComponent() {
     href: `/survey/${item.id}`,
   }));
 
-  useDataReady(
-    () => data.length > 0,
-    () => {
-      if (pathname === Route.fullPath) {
-        navigate({
-          to: '/survey/$surveyId',
-          params: {
-            surveyId: data[0].id,
-          },
-        });
-      }
-    }
-  );
-
   const handleClickAdd = useEvent(() => {
     navigate({
       to: '/survey/add',
@@ -64,10 +51,18 @@ function PageComponent() {
 
   return (
     <Layout
-      list={
+      listAsPage={isCollection}
+      resources={items}
+      renderList={(inDrawer) => (
         <CommonWrapper
+          headerPosition={inDrawer ? 'bottom' : 'top'}
           header={
             <CommonHeader
+              desc={
+                isCollection && !inDrawer
+                  ? t('Collect feedback and understand your customers.')
+                  : undefined
+              }
               title={t('Survey')}
               actions={
                 <>
@@ -87,6 +82,9 @@ function PageComponent() {
           }
         >
           <CommonList
+            variant={isCollection && !inDrawer ? 'table' : 'list'}
+            onCreate={hasWritePermission ? handleClickAdd : undefined}
+            contentLabel={t('Responses')}
             hasSearch={true}
             items={items}
             direction="horizontal"
@@ -96,7 +94,7 @@ function PageComponent() {
             )}
           />
         </CommonWrapper>
-      }
+      )}
     />
   );
 }

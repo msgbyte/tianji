@@ -13,6 +13,7 @@ function PageComponent() {
 
   return (
     <CommonPageEmpty
+      title={t('Monitor')}
       text={t('Not any monitor has been exist')}
       buttonText={t('Add Monitor Now')}
       buttonUrl="/monitor/add"

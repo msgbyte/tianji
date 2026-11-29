@@ -13,6 +13,7 @@ function PageComponent() {
 
   return (
     <CommonPageEmpty
+      title={t('Pages')}
       text={t('Not any page has been exist')}
       buttonText={t('Add Page Now')}
       buttonUrl="/page/add"

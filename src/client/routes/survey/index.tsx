@@ -13,6 +13,7 @@ function PageComponent() {
 
   return (
     <CommonPageEmpty
+      title={t('Survey')}
       text={t('Not any survey has been exist')}
       buttonText={t('Add Survey Now')}
       buttonUrl="/survey/add"

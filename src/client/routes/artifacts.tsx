@@ -6,5 +6,5 @@ import { ArtifactList } from '@/components/artifact/ArtifactList';
 
 export const Route = createFileRoute('/artifacts')({
   beforeLoad: routeAuthBeforeLoad,
-  component: () => <Layout list={<ArtifactList />} />,
+  component: () => <Layout renderList={() => <ArtifactList />} />,
 });

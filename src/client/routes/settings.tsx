@@ -85,11 +85,13 @@ function PageComponent() {
 
   return (
     <Layout
-      list={
+      persistentSidebar
+      resources={items}
+      renderList={() => (
         <CommonWrapper header={<CommonHeader title={t('Settings')} />}>
           <CommonList items={items} />
         </CommonWrapper>
-      }
+      )}
     />
   );
 }

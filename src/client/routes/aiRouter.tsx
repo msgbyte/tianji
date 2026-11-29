@@ -4,7 +4,6 @@ import { CommonList, CommonListItem } from '@/components/CommonList';
 import { CommonWrapper } from '@/components/CommonWrapper';
 import { Layout } from '@/components/layout';
 import { Button } from '@/components/ui/button';
-import { useDataReady } from '@/hooks/useDataReady';
 import { useEvent } from '@/hooks/useEvent';
 import { useCurrentWorkspaceId, useHasWritePermission } from '@/store/user';
 import { routeAuthBeforeLoad } from '@/utils/route';
@@ -34,6 +33,8 @@ function AIRouterComponent() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
+  const isCollection =
+    pathname === Route.fullPath || pathname === `${Route.fullPath}/`;
 
   const items: CommonListItem[] = useMemo(() => {
     return data.map((item) => ({
@@ -41,7 +42,6 @@ function AIRouterComponent() {
       title: item.name,
       href: `/aiRouter/${item.id}`,
       content: item.enabled ? t('Enabled') : t('Disabled'),
-      tags: [item.enabled ? t('Enabled') : t('Disabled')],
     }));
   }, [data, t]);
 
@@ -51,26 +51,22 @@ function AIRouterComponent() {
     });
   });
 
-  useDataReady(
-    () => data.length > 0,
-    () => {
-      if (pathname === Route.fullPath && data.length > 0) {
-        navigate({
-          to: '/aiRouter/$routerId',
-          params: {
-            routerId: data[0].id,
-          },
-        });
-      }
-    }
-  );
-
   return (
     <Layout
-      list={
+      listAsPage={isCollection}
+      resources={items}
+      renderList={(inDrawer) => (
         <CommonWrapper
+          headerPosition={inDrawer ? 'bottom' : 'top'}
           header={
             <CommonHeader
+              desc={
+                isCollection && !inDrawer
+                  ? t(
+                      'Route AI requests across your gateways with automatic failover.'
+                    )
+                  : undefined
+              }
               title={t('AI Router')}
               actions={
                 hasWritePermission && (
@@ -88,6 +84,9 @@ function AIRouterComponent() {
           }
         >
           <CommonList
+            variant={isCollection && !inDrawer ? 'table' : 'list'}
+            onCreate={hasWritePermission ? handleClickAdd : undefined}
+            contentLabel={t('Status')}
             hasSearch={true}
             items={items}
             direction="horizontal"
@@ -97,7 +96,7 @@ function AIRouterComponent() {
             )}
           />
         </CommonWrapper>
-      }
+      )}
     />
   );
 }

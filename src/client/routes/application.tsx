@@ -14,8 +14,7 @@ import {
   useNavigate,
   useRouterState,
 } from '@tanstack/react-router';
-import { LuGitCompareArrows, LuPlus } from 'react-icons/lu';
-import { useDataReady } from '@/hooks/useDataReady';
+import { LuEye, LuGitCompareArrows, LuPlus } from 'react-icons/lu';
 
 export const Route = createFileRoute('/application')({
   beforeLoad: routeAuthBeforeLoad,
@@ -57,33 +56,31 @@ function ApplicationComponent() {
     });
   });
 
-  useDataReady(
-    () => data.length > 0,
-    () => {
-      if (pathname === Route.fullPath) {
-        navigate({
-          to: '/application/$applicationId',
-          params: {
-            applicationId: data[0].id,
-          },
-        });
-      }
-    }
-  );
-
   return (
     <Layout
-      list={
+      resources={items}
+      renderList={(inDrawer) => (
         <CommonWrapper
+          headerPosition={inDrawer ? 'bottom' : 'top'}
           header={
             <CommonHeader
               title={t('Application')}
               actions={
-                <div className="space-x-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    Icon={LuEye}
+                    aria-label={t('Application Overview')}
+                    title={t('Application Overview')}
+                    onClick={() => navigate({ to: '/application/overview' })}
+                  />
                   <Button
                     variant="outline"
                     size="icon"
                     Icon={LuGitCompareArrows}
+                    aria-label={t('Compare applications')}
+                    title={t('Compare applications')}
                     onClick={handleClickCompare}
                   />
 
@@ -93,11 +90,12 @@ function ApplicationComponent() {
                         pathname === '/application/add' && '!bg-muted'
                       )}
                       variant="outline"
+                      size="icon"
                       Icon={LuPlus}
+                      aria-label={t('Add Application')}
+                      title={t('Add Application')}
                       onClick={handleClickAdd}
-                    >
-                      {t('Add')}
-                    </Button>
+                    />
                   )}
                 </div>
               }
@@ -113,7 +111,7 @@ function ApplicationComponent() {
             )}
           />
         </CommonWrapper>
-      }
+      )}
     />
   );
 }

@@ -1,35 +1,89 @@
 import React, { useState } from 'react';
-import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
-import { LuMenu } from 'react-icons/lu';
+import {
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
+import { LuChevronsUpDown, LuLayers } from 'react-icons/lu';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { useRouterState } from '@tanstack/react-router';
 import { useWatch } from '@/hooks/useWatch';
-import { cn } from '@/utils/style';
+import { useGlobalEventSubscribe } from '@/utils/event';
+import { useTranslation } from '@i18next-toolkit/react';
+import { LayoutProps } from './types';
 
-export const MobileLayoutMenu: React.FC<{
-  list?: React.ReactNode;
-}> = React.memo((props) => {
+export const ResourceSelector: React.FC<
+  Required<Pick<LayoutProps, 'renderList'>> &
+    Pick<LayoutProps, 'resources'> & { mobile?: boolean }
+> = React.memo(({ renderList, resources = [], mobile = false }) => {
   const [open, setOpen] = useState(false);
-  const state = useRouterState();
-
-  useWatch([state.location.href], () => {
-    setOpen(false);
+  const href = useRouterState({ select: (state) => state.location.href });
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
   });
-
+  const { t } = useTranslation();
+  const selected = resources.find(
+    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
+  );
+  useWatch([href], () => setOpen(false));
+  useGlobalEventSubscribe('commonListSelected', () => setOpen(false));
+  const trigger = (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="max-w-full gap-2.5 px-2 text-sm md:max-w-80"
+      aria-label={t('Select resource')}
+      title={selected?.title ?? t('Select resource')}
+    >
+      <LuLayers
+        className="text-muted-foreground h-4 w-4 shrink-0"
+        aria-hidden
+      />
+      <span className="truncate">
+        {selected?.title ?? t('Select resource')}
+      </span>
+      <LuChevronsUpDown
+        className="text-muted-foreground h-3.5 w-3.5 shrink-0"
+        aria-hidden
+      />
+    </Button>
+  );
   return (
-    <div className={cn(props.list ? 'opacity-100' : 'opacity-0')}>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetTrigger>
-          <Button variant="outline" size="icon">
-            <LuMenu />
-          </Button>
-        </SheetTrigger>
-        <SheetContent side="left" className="w-11/12">
-          <ScrollArea className="h-full">{props.list}</ScrollArea>
-        </SheetContent>
-      </Sheet>
+    <div className="workspace-resource-trigger min-w-0 max-w-full">
+      {mobile ? (
+        <Sheet open={open} onOpenChange={setOpen}>
+          <SheetTrigger asChild>{trigger}</SheetTrigger>
+          <SheetContent
+            side="left"
+            className="workspace-shell workspace-resource-sheet w-[320px] max-w-[90vw] p-0 pt-12"
+            aria-describedby={undefined}
+          >
+            <SheetTitle className="sr-only">{t('Resources')}</SheetTitle>
+            <div className="workspace-resources h-full">{renderList(true)}</div>
+          </SheetContent>
+        </Sheet>
+      ) : (
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+          <PopoverContent
+            align="start"
+            side="bottom"
+            sideOffset={8}
+            collisionPadding={12}
+            className="workspace-shell workspace-resource-popover w-[320px] max-w-[calc(100vw-24px)] p-0"
+            aria-label={t('Resources')}
+          >
+            <div className="workspace-resources">{renderList(true)}</div>
+          </PopoverContent>
+        </Popover>
+      )}
     </div>
   );
 });
-MobileLayoutMenu.displayName = 'MobileLayoutMenu';
+ResourceSelector.displayName = 'ResourceSelector';

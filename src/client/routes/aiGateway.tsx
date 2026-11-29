@@ -15,7 +15,6 @@ import {
   useRouterState,
 } from '@tanstack/react-router';
 import { LuPlus } from 'react-icons/lu';
-import { useDataReady } from '@/hooks/useDataReady';
 import { useMemo } from 'react';
 import { AIGatewaySparkline } from '@/components/aiGateway/AIGatewaySparkline';
 import { AIGatewayPricingBtn } from '@/components/aiGateway/AIGatewayPricingBtn';
@@ -36,6 +35,8 @@ function AIGatewayComponent() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
+  const isCollection =
+    pathname === Route.fullPath || pathname === `${Route.fullPath}/`;
 
   const items: CommonListItem[] = useMemo(() => {
     return data.length > 0
@@ -54,29 +55,23 @@ function AIGatewayComponent() {
     });
   });
 
-  useDataReady(
-    () => data.length > 0,
-    () => {
-      if (pathname === Route.fullPath && data.length > 0) {
-        navigate({
-          to: '/aiGateway/$gatewayId',
-          params: {
-            gatewayId: data[0].id,
-          },
-        });
-      }
-    }
-  );
-
   return (
     <Layout
-      list={
+      listAsPage={isCollection}
+      resources={items}
+      renderList={(inDrawer) => (
         <CommonWrapper
+          headerPosition={inDrawer ? 'bottom' : 'top'}
           header={
             <CommonHeader
+              desc={
+                isCollection && !inDrawer
+                  ? t('Monitor AI requests, usage, and costs in one place.')
+                  : undefined
+              }
               title={t('AI Gateway')}
               actions={
-                <div className="space-x-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <AIGatewayPricingBtn />
 
                   {hasWritePermission && (
@@ -97,6 +92,9 @@ function AIGatewayComponent() {
           }
         >
           <CommonList
+            variant={isCollection && !inDrawer ? 'table' : 'list'}
+            onCreate={hasWritePermission ? handleClickAdd : undefined}
+            contentLabel={t('Recent requests')}
             hasSearch={true}
             items={items}
             direction="horizontal"
@@ -106,7 +104,7 @@ function AIGatewayComponent() {
             )}
           />
         </CommonWrapper>
-      }
+      )}
     />
   );
 }
