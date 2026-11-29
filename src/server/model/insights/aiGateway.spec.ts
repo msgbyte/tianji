@@ -280,4 +280,50 @@ describe('AIGatewayInsightsSqlBuilder', () => {
 
     expect(builder.buildSelectQueryArr()).toEqual([null, null]);
   });
+
+  test('supports grouping and filtering by finishReason', () => {
+    const builder = new AIGatewayInsightsSqlBuilder(
+      {
+        insightId,
+        insightType,
+        workspaceId: '',
+        metrics: [
+          {
+            name: '$all_event',
+            math: 'events',
+          },
+        ],
+        filters: [
+          {
+            name: 'finishReason',
+            type: 'string',
+            operator: 'equals',
+            value: 'content_filter',
+          },
+        ],
+        time: {
+          startAt: 1739203200000,
+          endAt: 1744273003917,
+          unit: 'day',
+        },
+        groups: [
+          {
+            value: 'finishReason',
+            type: 'string',
+          },
+        ],
+      },
+      {
+        timezone: 'UTC',
+      }
+    );
+
+    const sql = unwrapSQL(builder.build());
+    expect(sql).toContain(
+      '"AIGatewayLogs"."finishReason" as "%finishReason"'
+    );
+    expect(sql).toContain(
+      `"AIGatewayLogs"."finishReason" = 'content_filter'`
+    );
+  });
 });

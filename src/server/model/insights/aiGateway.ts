@@ -24,6 +24,7 @@ const AIGATEWAY_STANDARD_FIELDS = [
   'modelName',
   'modelProvider',
   'status',
+  'finishReason',
   'stream',
   'inputToken',
   'outputToken',
