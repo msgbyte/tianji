@@ -61,7 +61,7 @@ export const MonitorDataMetrics: React.FC<{
   }
 
   return (
-    <div className="flex justify-between text-center">
+    <div className="grid grid-cols-2 gap-x-6 gap-y-5 xl:grid-cols-5">
       {typeof currentResponse === 'number' && (
         <MonitorStatsBlock
           title={t('Response')}

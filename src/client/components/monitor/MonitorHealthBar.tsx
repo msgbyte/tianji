@@ -115,7 +115,7 @@ export const MonitorHealthBar: React.FC<MonitorHealthBarProps> = React.memo(
         {showPercent && (
           <span
             className={clsx(
-              'mr-2 inline-block min-w-[62px] rounded-full p-0.5 text-center text-white',
+              'monitor-health-percent mr-2 inline-block min-w-[62px] rounded-full p-0.5 text-center text-white',
               upPercent === 100 ? 'bg-green-400' : 'bg-amber-400',
               {
                 'min-w-[50px] text-sm': size === 'small',
@@ -128,7 +128,7 @@ export const MonitorHealthBar: React.FC<MonitorHealthBarProps> = React.memo(
 
         <div className="flex-1 overflow-hidden">
           <HealthBar
-            className={props.healthBarClassName}
+            className={cn('monitor-health-beats', props.healthBarClassName)}
             size={size}
             beats={beats}
           />
@@ -138,8 +138,9 @@ export const MonitorHealthBar: React.FC<MonitorHealthBarProps> = React.memo(
           <>
             {active === false ? (
               <div
+                data-status="stopped"
                 className={clsx(
-                  'ml-2 rounded-full bg-gray-400 px-4 py-1 text-lg font-bold text-white',
+                  'monitor-health-status ml-2 rounded-full bg-gray-400 px-4 py-1 text-lg font-bold text-white',
                   {
                     'text-sm': size === 'small',
                   }
@@ -149,30 +150,33 @@ export const MonitorHealthBar: React.FC<MonitorHealthBarProps> = React.memo(
               </div>
             ) : last(beats)?.status === 'health' ? (
               <div
+                data-status="health"
                 className={clsx(
-                  'ml-2 rounded-full bg-green-500 px-4 py-1 text-lg font-bold text-white',
+                  'monitor-health-status ml-2 rounded-full bg-green-500 px-4 py-1 text-lg font-bold text-white',
                   {
                     'text-sm': size === 'small',
                   }
                 )}
               >
-                {`UP`}
+                {t('UP')}
               </div>
             ) : last(beats)?.status === 'error' ? (
               <div
+                data-status="error"
                 className={clsx(
-                  'ml-2 rounded-full bg-red-600 px-4 py-1 text-lg font-bold text-white',
+                  'monitor-health-status ml-2 rounded-full bg-red-600 px-4 py-1 text-lg font-bold text-white',
                   {
                     'text-sm': size === 'small',
                   }
                 )}
               >
-                {`DOWN`}
+                {t('DOWN')}
               </div>
             ) : (
               <div
+                data-status="none"
                 className={clsx(
-                  'ml-2 rounded-full bg-gray-400 px-4 py-1 text-lg font-bold text-white',
+                  'monitor-health-status ml-2 rounded-full bg-gray-400 px-4 py-1 text-lg font-bold text-white',
                   {
                     'text-sm': size === 'small',
                   }
