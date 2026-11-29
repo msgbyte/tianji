@@ -18,7 +18,7 @@ export const FullscreenModal: React.FC<FullscreenModalProps> = ({
 }) => {
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="h-screen w-screen max-w-none p-0">
+      <DialogContent className="h-screen max-h-none w-screen max-w-none p-0">
         <div className="flex h-full flex-col">
           <div className="flex items-center justify-between border-b p-4">
             <h2 className="text-lg font-semibold">{title}</h2>
