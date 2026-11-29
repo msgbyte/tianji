@@ -1,5 +1,34 @@
 
 
+## [1.34.12](https://github.com/msgbyte/tianji/compare/v1.34.11...v1.34.12) (2026-11-29)
+
+### Features
+
+* **ai-gateway:** add the zero data retention switch to gateway settings ([07c97aa](https://github.com/msgbyte/tianji/commit/07c97aa451b923d520df216ec01ff839337585b8))
+* **ai-gateway:** capture finish reasons for OpenAI Responses ([8314292](https://github.com/msgbyte/tianji/commit/8314292ca42f65f5e7c2a5dfebbd654e99f5c1be))
+* **ai-gateway:** display structured JSON in log details ([6755dcc](https://github.com/msgbyte/tianji/commit/6755dcc987c0f05a5577f051b56ec08a6af61d69))
+* **ai-gateway:** enforce zero data retention for gateway logs ([ddde452](https://github.com/msgbyte/tianji/commit/ddde45237d5ab4aca1b7127c3e9f28ef49b32d59))
+* **ai-gateway:** explain omitted bodies in log details ([47b5083](https://github.com/msgbyte/tianji/commit/47b508311fcdedec10205cdac44bff9ffaba272f))
+* **ai-gateway:** record Anthropic stop reasons ([236c1e0](https://github.com/msgbyte/tianji/commit/236c1e035a899034f5235090348afaa88c2eb37f))
+* **ai-gateway:** record finish reasons for chat completions ([fbd9e8a](https://github.com/msgbyte/tianji/commit/fbd9e8a2f6ed1bde49d229a6f9dbd17fb4347593))
+* **ai-gateway:** record Gemini candidate finish reasons ([fbb34bf](https://github.com/msgbyte/tianji/commit/fbb34bfb7dd9aefab62d0ad9d17126f9a99eef3d))
+* **ai-gateway:** show and search finish reasons in the observer ([2c8e79b](https://github.com/msgbyte/tianji/commit/2c8e79bd9d671ec044a822f2a81aa4472aaec835))
+* **ai-gateway:** show finish reasons in log lists and details ([12facd2](https://github.com/msgbyte/tianji/commit/12facd2ffcbba7f007cd74cc6a1909ad7a901b71))
+* **ai-gateway:** show structured responses in the observer ([1356715](https://github.com/msgbyte/tianji/commit/13567150a614bf548ec77c45b4be1c2c2cb835e6))
+* **ai-router:** store circuit breaker state in Redis with in-memory fallback ([d288f62](https://github.com/msgbyte/tianji/commit/d288f628dae9511064ad665c4122cd7bdbd27759))
+* **grafana:** chart gateway costs by time interval ([36cb5e9](https://github.com/msgbyte/tianji/commit/36cb5e996d6d91a5e2ffcc8e7afe5e41447b63e5))
+* **grafana:** chart gateway requests by time interval ([47abbd7](https://github.com/msgbyte/tianji/commit/47abbd744c85703fb9c71224b7771b24d713eaab))
+* **grafana:** show request counts and USD costs by gateway ([8b9d7f2](https://github.com/msgbyte/tianji/commit/8b9d7f226c4fe5a3be9aa4f7331f669e0532a8d7))
+* **insights:** support grouping gateway logs by finish reason ([2d70a07](https://github.com/msgbyte/tianji/commit/2d70a07e140ca5f38a0cb33d5992fc2d03f4ce80))
+* **metrics:** count AI Gateway requests by gateway ID ([f0f2e96](https://github.com/msgbyte/tianji/commit/f0f2e962d5931fd0e3a21a99f4eb5296886f2d4c))
+* **metrics:** track persisted AI Gateway costs in USD ([4a86af9](https://github.com/msgbyte/tianji/commit/4a86af92c1ad8f8859bfb8d9961c9fe8824ad771))
+
+### Bug Fixes
+
+* **ai-gateway:** keep payloads out of OpenAI SDK logs ([b120921](https://github.com/msgbyte/tianji/commit/b120921008094243626e73fdcec209f22b6007af))
+* **ai-gateway:** reject upstreams closed during the WebSocket handshake ([b7a0217](https://github.com/msgbyte/tianji/commit/b7a02171125fb09131ab174897b29871fd860e45))
+* **ai-router:** retry WebSockets closed before client upgrade ([6d6be22](https://github.com/msgbyte/tianji/commit/6d6be22f3a3ccec7e0d6b0ce947d7ef559c89979))
+
 ## [1.34.11](https://github.com/msgbyte/tianji/compare/v1.34.10...v1.34.11) (2026-11-29)
 
 ### Bug Fixes
