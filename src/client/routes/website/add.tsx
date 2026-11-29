@@ -21,6 +21,7 @@ import { defaultErrorHandler, trpc } from '@/api/trpc';
 import { hostnameRegex } from '@tianji/shared';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { CommonWrapper } from '@/components/CommonWrapper';
+import { ScrollArea } from '@/components/ui/scroll-area';
 
 export const Route = createFileRoute('/website/add')({
   beforeLoad: routeAuthBeforeLoad,
@@ -71,7 +72,7 @@ function WebsiteAddComponent() {
     <CommonWrapper
       header={<h1 className="text-xl font-bold">{t('Add Website')}</h1>}
     >
-      <div className="p-4">
+      <ScrollArea className="h-full overflow-hidden p-4">
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
             <Card>
@@ -114,7 +115,7 @@ function WebsiteAddComponent() {
             </Card>
           </form>
         </Form>
-      </div>
+      </ScrollArea>
     </CommonWrapper>
   );
 }
