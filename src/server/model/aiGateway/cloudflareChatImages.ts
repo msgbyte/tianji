@@ -3,6 +3,7 @@ import {
   fetchPublicAIGatewayImage,
 } from '../../utils/aiGatewayUrl.js';
 import { env } from '../../utils/env.js';
+import { promCloudflareChatImages } from '../../utils/prometheus/client.js';
 
 const cloudflareWorkersAI =
   /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f\d]{32}\/ai\/v1\/?$/i;
@@ -20,7 +21,7 @@ class ImageInputError extends Error {
   }
 }
 
-async function acquireImageSlot(signal: AbortSignal) {
+async function acquireImageSlot(signal: AbortSignal, imageCount: number) {
   signal.throwIfAborted();
   if (activeRequests < env.aiGatewayCfImageConcurrency) {
     activeRequests++;
@@ -45,10 +46,12 @@ async function acquireImageSlot(signal: AbortSignal) {
     }, 30_000);
     function cleanup() {
       waitingRequests.delete(grant);
+      promCloudflareChatImages.dec({ state: 'queued' }, imageCount);
       signal.removeEventListener('abort', abort);
       clearTimeout(timer);
     }
     waitingRequests.add(grant);
+    promCloudflareChatImages.inc({ state: 'queued' }, imageCount);
     signal.addEventListener('abort', abort, { once: true });
   });
 }
@@ -139,8 +142,9 @@ export function getCloudflareChatImageRequest(
   let hasSlot = false;
   return {
     async download(signal: AbortSignal, callerApiKey?: string) {
-      await acquireImageSlot(signal);
+      await acquireImageSlot(signal, images.length);
       hasSlot = true;
+      promCloudflareChatImages.inc({ state: 'processing' }, images.length);
       signal.throwIfAborted();
       const controller = new AbortController();
       const timeout = AbortSignal.timeout(15_000);
@@ -206,6 +210,7 @@ export function getCloudflareChatImageRequest(
     release() {
       if (!hasSlot) return;
       hasSlot = false;
+      promCloudflareChatImages.dec({ state: 'processing' }, images.length);
       const next = waitingRequests.values().next().value;
       if (next) next();
       else activeRequests--;

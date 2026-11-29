@@ -112,6 +112,14 @@ export const promAIGatewayRequestCounter = new Prometheus.Counter({
   labelNames: ['modelProvider'],
 });
 
+export const promCloudflareChatImages = new Prometheus.Gauge({
+  name: 'tianji_ai_gateway_cloudflare_chat_images',
+  help: 'Remote images in Cloudflare chat requests holding or waiting for an image slot',
+  labelNames: ['state'],
+});
+promCloudflareChatImages.set({ state: 'processing' }, 0);
+promCloudflareChatImages.set({ state: 'queued' }, 0);
+
 export const promSurveySubmitCounter = new Prometheus.Counter({
   name: 'tianji_survey_submit_total',
   help: 'Total number of survey submissions',

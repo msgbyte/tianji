@@ -1,3 +1,4 @@
+import { register } from 'prom-client';
 import { afterEach, expect, test, vi } from 'vitest';
 import { getCloudflareChatImageRequest } from './cloudflareChatImages.js';
 
@@ -15,6 +16,17 @@ const messages = (...urls: string[]) => [
 const mib = 1024 * 1024;
 
 afterEach(() => vi.unstubAllGlobals());
+
+async function expectImageCounts(processing: number, queued: number) {
+  const metric = register.getSingleMetric(
+    'tianji_ai_gateway_cloudflare_chat_images'
+  )!;
+  const { values } = await metric.get();
+  const counts = Object.fromEntries(
+    values.map(({ labels, value }) => [labels.state, value])
+  );
+  expect(counts).toEqual({ processing, queued });
+}
 
 test('only downloads remote image parts on the Workers AI v1 route', () => {
   for (const base of [
@@ -44,7 +56,9 @@ test('downloads images from unrelated HTTP and HTTPS hosts without configuration
     ...messages(other),
   ])!;
   try {
+    await expectImageCounts(0, 0);
     const result = await request.download(new AbortController().signal);
+    await expectImageCounts(2, 0);
     expect(fetch.mock.calls.map(([source]) => source.href)).toEqual([
       url,
       other,
@@ -56,6 +70,7 @@ test('downloads images from unrelated HTTP and HTTPS hosts without configuration
   } finally {
     request.release();
   }
+  await expectImageCounts(0, 0);
 });
 
 test('rejects a malformed remote image URL before contacting the provider', () => {
@@ -150,13 +165,14 @@ test('enforces per-request image count and total byte limits', async () => {
   } finally {
     request.release();
   }
+  await expectImageCounts(0, 0);
 });
 
-function startImageRequest(index: number) {
+function startImageRequest(index: number, ...extraUrls: string[]) {
   const controller = new AbortController();
   const request = getCloudflareChatImageRequest(
     cf,
-    messages(url + '?' + index)
+    messages(url + '?' + index, ...extraUrls)
   )!;
   return {
     controller,
@@ -180,29 +196,34 @@ test('admits eight requests, then serves waiting clients in order and skips disc
   const active = Array.from({ length: 8 }, (_, i) => startImageRequest(i));
   await Promise.all(active.map((request) => request.download));
   const first = startImageRequest(8);
-  const cancelled = startImageRequest(9);
+  const cancelled = startImageRequest(9, url, inline);
   const last = startImageRequest(10);
   try {
+    await expectImageCounts(8, 4);
     cancelled.controller.abort();
     await expect(cancelled.download).rejects.toMatchObject({
       name: 'AbortError',
     });
     cancelled.release();
+    await expectImageCounts(8, 2);
     expect(fetch).toHaveBeenCalledTimes(8);
     active[0].release();
     active[0].release();
     await first.download;
+    await expectImageCounts(8, 1);
     expect(fetch.mock.calls.map(([target]) => target.search)).toEqual(
       Array.from({ length: 9 }, (_, i) => '?' + i)
     );
     first.release();
     await last.download;
+    await expectImageCounts(8, 0);
     expect(fetch.mock.calls.at(-1)![0].search).toBe('?10');
   } finally {
     active.forEach((request) => request.release());
     first.release();
     last.release();
   }
+  await expectImageCounts(0, 0);
 });
 
 test('bounds the waiting queue and frees expired entries without downloading', async () => {
@@ -226,8 +247,10 @@ test('bounds the waiting queue and frees expired entries without downloading', a
       status: 503,
       message: expect.stringContaining('full'),
     });
+    await expectImageCounts(8, 32);
     await vi.advanceTimersByTimeAsync(30_000);
     await expired;
+    await expectImageCounts(8, 0);
     expect(fetch).toHaveBeenCalledTimes(8);
     const next = startImageRequest(41);
     active[0].release();
