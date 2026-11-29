@@ -122,5 +122,27 @@ export function useAntdTheme(): ThemeConfig {
 
   return {
     algorithm,
+    token: {
+      fontFamily:
+        "'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif",
+      borderRadius: 6,
+      controlHeight: 36,
+    },
+    components: {
+      Button: {
+        primaryShadow: 'none',
+        defaultShadow: 'none',
+        colorPrimary: colorScheme === 'dark' ? '#fafafa' : '#18181b',
+        colorPrimaryHover: colorScheme === 'dark' ? '#e4e4e7' : '#3f3f46',
+        colorPrimaryActive: colorScheme === 'dark' ? '#d4d4d8' : '#09090b',
+        primaryColor: colorScheme === 'dark' ? '#18181b' : '#fafafa',
+      },
+      Card: { borderRadiusLG: 8, paddingLG: 20, headerFontSize: 14 },
+      Table: { cellPaddingBlock: 10, headerBorderRadius: 6 },
+      Form: {
+        itemMarginBottom: 20,
+        labelColor: colorScheme === 'dark' ? '#d4d4d8' : '#52525b',
+      },
+    },
   };
 }

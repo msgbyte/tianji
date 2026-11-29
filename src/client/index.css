@@ -23,8 +23,13 @@ a {
 #root,
 .App {
   height: 100%;
-  font-family: 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial,
-    sans-serif;
+}
+
+#root,
+.App,
+.workspace-shell {
+  font-family:
+    'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
 
 .App.dark {
@@ -67,10 +72,6 @@ a {
 @tailwind components;
 @tailwind utilities;
 
-/* use for adapt new design, avoid preflight conflict */
-.ant-btn-primary {
-  background-color: #1677ff;
-}
 .ant-switch {
   @apply bg-muted;
   /* background: hsl(var(--muted)); */
@@ -140,7 +141,6 @@ a {
     --chart-10: 250 70% 55%;
   }
 }
-
 
 @layer base {
   * {

@@ -1,4 +1,3 @@
-import { Tag } from 'antd';
 import React from 'react';
 import { formatNumber } from '../utils/common';
 import { useGlobalStateStore } from '../store/global';
@@ -29,28 +28,31 @@ export const MetricCard: React.FC<MetricCardProps> = React.memo((props) => {
   );
 
   return (
-    <div className="flex min-h-[90px] min-w-[140px] flex-col justify-center">
-      <div className="flex items-center whitespace-nowrap text-4xl font-bold">
+    <div className="metric-card flex min-h-[90px] min-w-[140px] flex-col justify-center">
+      <div className="metric-label text-muted-foreground mb-1 text-xs capitalize">
+        {label}
+      </div>
+      <div className="metric-value flex items-center whitespace-nowrap text-4xl font-bold">
         {format(value)}
       </div>
-      <div className="flex items-center whitespace-nowrap font-bold">
-        <span className="mr-2 capitalize">{label}</span>
-        {change !== 0 && !hideComparison && (
-          <Tag color={change * (reverseColors ? -1 : 1) >= 0 ? 'green' : 'red'}>
+      {!hideComparison && (
+        <div className="metric-comparison">
+          <span
+            className={
+              change * (reverseColors ? -1 : 1) < 0
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-teal-700 dark:text-teal-400'
+            }
+          >
             {change > 0 && '+'}
             {format(change)}
-          </Tag>
-        )}
-      </div>
-
-      {showPreviousPeriod && (
-        <div className="mt-2 opacity-60 lg:mt-4">
-          <div className="flex items-center whitespace-nowrap text-4xl font-bold">
-            {format(prev)}
-          </div>
-          <div className="flex items-center whitespace-nowrap font-bold">
-            <span className="mr-2">{t('Previous {{label}}', { label })} </span>
-          </div>
+          </span>{' '}
+          {t('vs previous period')}
+        </div>
+      )}
+      {showPreviousPeriod && !hideComparison && (
+        <div className="text-muted-foreground mt-2 text-xs">
+          {t('Previous {{label}}', { label })}: {format(prev)}
         </div>
       )}
     </div>
