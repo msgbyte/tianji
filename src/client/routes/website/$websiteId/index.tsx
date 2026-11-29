@@ -30,12 +30,7 @@ import { routeAuthBeforeLoad } from '@/utils/route';
 import { useTranslation } from '@i18next-toolkit/react';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { Segmented } from 'antd';
-import {
-  LuArrowLeft,
-  LuChevronDown,
-  LuCompass,
-  LuSettings,
-} from 'react-icons/lu';
+import { LuArrowLeft, LuChevronDown, LuCompass } from 'react-icons/lu';
 import copy from 'copy-to-clipboard';
 import { toast } from 'sonner';
 import { useMemo, useState } from 'react';
@@ -108,24 +103,6 @@ function PageComponent() {
           }
           actions={
             <div className="space-x-2">
-              {hasWritePermission && (
-                <Button
-                  size="icon"
-                  aria-label={t('Website settings')}
-                  variant="outline"
-                  onClick={() =>
-                    navigate({
-                      to: '/website/$websiteId/config',
-                      params: {
-                        websiteId,
-                      },
-                    })
-                  }
-                >
-                  <LuSettings />
-                </Button>
-              )}
-
               <WebsiteRetention
                 workspaceId={workspaceId}
                 websiteId={websiteId}
@@ -158,6 +135,15 @@ function PageComponent() {
                 onDailyStats={() => setDailyStatsOpen(true)}
                 onRetention={() => setRetentionOpen(true)}
                 onLighthouse={() => setLighthouseOpen(true)}
+                onSettings={
+                  hasWritePermission
+                    ? () =>
+                        navigate({
+                          to: '/website/$websiteId/config',
+                          params: { websiteId },
+                        })
+                    : undefined
+                }
                 onShare={
                   website.shareId
                     ? () => {
