@@ -55,14 +55,40 @@ TableFooter.displayName = 'TableFooter';
 const TableRow = React.forwardRef<
   HTMLTableRowElement,
   React.HTMLAttributes<HTMLTableRowElement>
->(({ className, ...props }, ref) => (
+>(({ className, onClick, ...props }, ref) => (
   <tr
     ref={ref}
     className={cn(
       'data-[state=selected]:bg-muted group/tr bg-background hover:bg-muted border-b transition-colors',
+      onClick && 'cursor-pointer',
       className
     )}
     {...props}
+    onClick={
+      onClick
+        ? (event) => {
+            if (
+              event.defaultPrevented ||
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey ||
+              window.getSelection()?.toString() ||
+              !(event.target instanceof Element) ||
+              !event.currentTarget.contains(event.target) ||
+              event.target.closest('tr') !== event.currentTarget ||
+              event.target.closest(
+                'a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="menuitem"], [contenteditable]:not([contenteditable="false"])'
+              )
+            ) {
+              return;
+            }
+
+            onClick(event);
+          }
+        : undefined
+    }
   />
 ));
 TableRow.displayName = 'TableRow';

@@ -169,11 +169,17 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
               </TableHeader>
               <TableBody>
                 {finalList.map((item) => (
-                  <TableRow key={item.id}>
+                  <TableRow
+                    key={item.id}
+                    onClick={() => {
+                      globalEventBus.emit('commonListSelected');
+                      navigate({ to: item.href });
+                    }}
+                  >
                     <TableCell className="min-w-44 py-4 font-medium">
                       <Link
                         to={item.href}
-                        className="common-list-item rounded-sm hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
+                        className="common-list-item rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
                         onClick={() =>
                           globalEventBus.emit('commonListSelected')
                         }
