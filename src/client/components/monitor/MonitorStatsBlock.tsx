@@ -10,15 +10,17 @@ interface MonitorStatsBlockProps {
 export const MonitorStatsBlock: React.FC<MonitorStatsBlockProps> = React.memo(
   (props) => {
     return (
-      <div>
-        <div className="mb-0.5 text-xs font-bold sm:text-base">
+      <div className="min-w-0">
+        <div className="metric-label mb-2">
           {props.title}
           {props.tooltip && (
             <TipIcon className="ml-1" content={props.tooltip} />
           )}
         </div>
-        <div className="text-gray-500">{props.desc}</div>
-        <div>{props.text}</div>
+        <div className="text-xl font-semibold tabular-nums tracking-tight sm:text-2xl">
+          {props.text}
+        </div>
+        <div className="text-muted-foreground mt-1 text-xs">{props.desc}</div>
       </div>
     );
   }

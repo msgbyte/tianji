@@ -196,7 +196,7 @@ export const MonitorHTTPTiming: React.FC<MonitorHTTPTimingProps> = React.memo(
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center justify-between">
+          <CardTitle className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Clock className="h-5 w-5" />
               {t('HTTP Request Timeline')}
@@ -207,6 +207,12 @@ export const MonitorHTTPTiming: React.FC<MonitorHTTPTimingProps> = React.memo(
               </Badge>
               <Button
                 variant="ghost"
+                aria-label={
+                  isExpanded
+                    ? t('Collapse request timeline')
+                    : t('Expand request timeline')
+                }
+                aria-expanded={isExpanded}
                 size="sm"
                 onClick={() => setIsExpanded(!isExpanded)}
                 className="h-8 w-8 p-0"

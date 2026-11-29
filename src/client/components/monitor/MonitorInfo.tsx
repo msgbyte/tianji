@@ -76,10 +76,10 @@ export const MonitorInfo: React.FC<MonitorInfoProps> = React.memo((props) => {
   return (
     <div className="h-full w-full overflow-auto">
       <LoadingView isLoading={isLoading}>
-        <Space className="w-full" direction="vertical">
-          <div className="flex flex-col-reverse sm:flex-row sm:justify-between">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
             <Space direction="vertical">
-              <div>
+              <div className="flex flex-wrap items-center gap-2 break-all">
                 <ColorTag label={monitorInfo.type} />
                 <span>
                   {getMonitorLink(monitorInfo as any as MonitorInfoType)}
@@ -87,7 +87,7 @@ export const MonitorInfo: React.FC<MonitorInfoProps> = React.memo((props) => {
               </div>
 
               {hasWritePermission && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     variant="secondary"
                     onClick={() => {
@@ -155,6 +155,7 @@ export const MonitorInfo: React.FC<MonitorInfoProps> = React.memo((props) => {
                     }}
                   >
                     <Button
+                      aria-label={t('Monitor actions')}
                       variant="secondary"
                       size="icon"
                       Icon={LuEllipsisVertical}
@@ -178,7 +179,7 @@ export const MonitorInfo: React.FC<MonitorInfoProps> = React.memo((props) => {
               )}
             </Space>
 
-            <div className="text-right text-black text-opacity-75 dark:text-gray-200">
+            <div className="text-muted-foreground text-xs">
               <div>
                 {t('Monitored for {{dayNum}} days', {
                   dayNum: dayjs().diff(dayjs(monitorInfo.createdAt), 'days'),
@@ -267,7 +268,7 @@ export const MonitorInfo: React.FC<MonitorInfoProps> = React.memo((props) => {
           )}
 
           <MonitorEventList monitorId={monitorId} />
-        </Space>
+        </div>
       </LoadingView>
     </div>
   );
