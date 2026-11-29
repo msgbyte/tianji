@@ -211,6 +211,75 @@ export function calcAIGatewayTpot(args: {
   );
 }
 
+const AI_GATEWAY_STOP_FINISH_REASONS = new Set([
+  'stop',
+  'end_turn',
+  'stop_sequence',
+]);
+
+const AI_GATEWAY_LENGTH_FINISH_REASONS = new Set([
+  'length',
+  'max_tokens',
+  'max_output_tokens',
+  'model_context_window_exceeded',
+]);
+
+const AI_GATEWAY_CONTENT_FILTER_FINISH_REASONS = new Set([
+  'content_filter',
+  'refusal',
+  'safety',
+  'recitation',
+  'blocklist',
+  'prohibited_content',
+  'spii',
+  'image_safety',
+  'image_prohibited_content',
+  'image_recitation',
+  'language',
+  'model_armor',
+]);
+
+const AI_GATEWAY_TOOL_CALL_FINISH_REASONS = new Set([
+  'tool_calls',
+  'tool_use',
+  'function_call',
+]);
+
+export function normalizeAIGatewayFinishReason(
+  reason: unknown
+): string | null {
+  if (typeof reason !== 'string') {
+    return null;
+  }
+
+  const normalized = reason.trim().toLowerCase();
+  if (
+    !normalized ||
+    normalized === 'finish_reason_unspecified' ||
+    normalized === 'unspecified'
+  ) {
+    return null;
+  }
+
+  if (AI_GATEWAY_STOP_FINISH_REASONS.has(normalized)) {
+    return 'stop';
+  }
+
+  if (AI_GATEWAY_LENGTH_FINISH_REASONS.has(normalized)) {
+    return 'length';
+  }
+
+  if (AI_GATEWAY_CONTENT_FILTER_FINISH_REASONS.has(normalized)) {
+    return 'content_filter';
+  }
+
+  if (AI_GATEWAY_TOOL_CALL_FINISH_REASONS.has(normalized)) {
+    return 'tool_calls';
+  }
+
+  return normalized;
+}
+
 type CustomModelPriceValue =
   | Prisma.Decimal
   | number
@@ -944,7 +1013,7 @@ export function buildOpenAIHandler(
               Object.assign(result, choiceMetadata, {
                 index,
                 finish_reason:
-                  choice.finish_reason ?? result.finish_reason ?? null,
+                  choice.finish_reason || result.finish_reason || null,
               });
               const { tool_calls: toolCallDeltas, ...messageDelta } =
                 delta ?? {};
@@ -1025,6 +1094,9 @@ export function buildOpenAIHandler(
           }
           const firstMessage = responseChoices.get(0)?.message;
           const outputContent = String(firstMessage?.content ?? '');
+          const finishReason = normalizeAIGatewayFinishReason(
+            (responseChoices.get(0) ?? choices[0])?.finish_reason
+          );
 
           finalizeAIGatewayLog(logP, async ({ id: logId }) => {
             const normalizedUsage = getAIGatewayUsage(usage);
@@ -1086,6 +1158,7 @@ export function buildOpenAIHandler(
               },
               data: {
                 status: AIGatewayLogsStatus.Success,
+                finishReason,
                 modelName: responseModelName,
                 inputToken,
                 outputToken,
@@ -1132,7 +1205,13 @@ export function buildOpenAIHandler(
         const duration = Date.now() - start;
 
         finalizeAIGatewayLog(logP, async ({ id: logId }) => {
+          const primaryChoice =
+            response.choices?.find((choice) => choice?.index === 0) ??
+            response.choices?.[0];
           const content = get(response, ['choices', 0, 'message', 'content']);
+          const finishReason = normalizeAIGatewayFinishReason(
+            primaryChoice?.finish_reason
+          );
           const normalizedUsage = getAIGatewayUsage(response.usage);
 
           const [inputToken, outputToken] = await Promise.all([
@@ -1188,6 +1267,7 @@ export function buildOpenAIHandler(
             },
             data: {
               status: AIGatewayLogsStatus.Success,
+              finishReason,
               inputToken,
               outputToken,
               cacheReadInputToken,

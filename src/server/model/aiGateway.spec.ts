@@ -15,6 +15,7 @@ import {
   getAIGatewayErrorStatusCode,
   getAIGatewayUsage,
   mergeAIGatewayStreamUsage,
+  normalizeAIGatewayFinishReason,
   getOpenAIResponsesTerminalResponse,
   getOpenAIResponsesOutputText,
   getOpenAIResponsesStreamDelta,
@@ -2444,4 +2445,158 @@ describe('aiGatewayRouter runtime route coverage', () => {
       })
     );
   });
+});
+
+describe('finishReason normalization and logging', () => {
+  test.each([
+    ['stop', 'stop'],
+    ['STOP', 'stop'],
+    ['end_turn', 'stop'],
+    ['stop_sequence', 'stop'],
+    ['length', 'length'],
+    ['max_tokens', 'length'],
+    ['max_output_tokens', 'length'],
+    ['model_context_window_exceeded', 'length'],
+    ['content_filter', 'content_filter'],
+    ['refusal', 'content_filter'],
+    ['SAFETY', 'content_filter'],
+    ['RECITATION', 'content_filter'],
+    ['PROHIBITED_CONTENT', 'content_filter'],
+    ['BLOCKLIST', 'content_filter'],
+    ['tool_calls', 'tool_calls'],
+    ['tool_use', 'tool_calls'],
+    ['function_call', 'tool_calls'],
+    ['pause_turn', 'pause_turn'],
+    ['FINISH_REASON_UNSPECIFIED', null],
+    ['', null],
+    ['   ', null],
+    [null, null],
+    [undefined, null],
+  ])('normalizes finish reason %j to %j', (raw, expected) => {
+    expect(normalizeAIGatewayFinishReason(raw)).toBe(expected);
+  });
+
+  test.each(['stop', 'length', 'content_filter'] as const)(
+    'records finishReason=%s for non-streaming OpenAI chat completions',
+    async (finishReason) => {
+      vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+        id: 'gateway1',
+        workspaceId: 'workspace1',
+      } as any);
+      vi.mocked(prisma.aIGatewayLogs.create).mockResolvedValue({
+        id: 'log1',
+      } as any);
+      vi.mocked(prisma.aIGatewayLogs.update).mockResolvedValue({} as any);
+      openAIChatCreateMock.mockResolvedValue({
+        id: 'chatcmpl_1',
+        model: 'gpt-4o',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: 'Hola' },
+            finish_reason: finishReason,
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+
+      const res = {
+        json: vi.fn(),
+        status: vi.fn().mockReturnThis(),
+        setHeader: vi.fn(),
+        end: vi.fn(),
+        headersSent: false,
+      };
+      await buildOpenAIHandler({ modelProvider: 'openai' })(
+        {
+          params: { workspaceId: 'workspace1', gatewayId: 'gateway1' },
+          headers: { authorization: 'Bearer sk-test' },
+          body: {
+            model: 'gpt-4o',
+            messages: [{ role: 'user', content: 'Hola' }],
+            stream: false,
+          },
+        } as any,
+        res as any,
+        vi.fn()
+      );
+
+      await vi.waitFor(() =>
+        expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              status: AIGatewayLogsStatus.Success,
+              finishReason,
+            }),
+          })
+        )
+      );
+    }
+  );
+
+  test.each([
+    ['stop', 'stop'],
+    ['length', 'length'],
+    ['content_filter', 'content_filter'],
+  ] as const)(
+    'records finishReason=%s for streaming OpenAI chat completions',
+    async (rawReason, expectedReason) => {
+      vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+        id: 'gateway1',
+        workspaceId: 'workspace1',
+      } as any);
+      vi.mocked(prisma.aIGatewayLogs.create).mockResolvedValue({
+        id: 'log1',
+      } as any);
+      vi.mocked(prisma.aIGatewayLogs.update).mockResolvedValue({} as any);
+      openAIChatCreateMock.mockResolvedValue(
+        (async function* () {
+          yield {
+            id: 'chatcmpl_1',
+            model: 'gpt-4o',
+            choices: [
+              { index: 0, delta: { role: 'assistant', content: 'Hola' }, finish_reason: '' },
+            ],
+          };
+          yield {
+            id: 'chatcmpl_1',
+            model: 'gpt-4o',
+            choices: [{ index: 0, delta: {}, finish_reason: rawReason }],
+          };
+          yield {
+            id: 'chatcmpl_1',
+            model: 'gpt-4o',
+            choices: [],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+          };
+        })()
+      );
+
+      const res = streamResponse();
+      await buildOpenAIHandler({ modelProvider: 'openai' })(
+        {
+          params: { workspaceId: 'workspace1', gatewayId: 'gateway1' },
+          headers: { authorization: 'Bearer sk-test' },
+          body: {
+            model: 'gpt-4o',
+            messages: [{ role: 'user', content: 'Hola' }],
+            stream: true,
+          },
+        } as any,
+        res as any,
+        vi.fn()
+      );
+
+      await vi.waitFor(() =>
+        expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              status: AIGatewayLogsStatus.Success,
+              finishReason: expectedReason,
+            }),
+          })
+        )
+      );
+    }
+  );
 });

@@ -36,6 +36,7 @@ export const AIGatewayLogsModelSchema = z.object({
   modelName: z.string(),
   modelProvider: z.string(),
   status: z.nativeEnum(AIGatewayLogsStatus),
+  finishReason: z.string().nullish(),
   duration: z.number().int(),
   ttft: z.number().int(),
   tpot: z.number().int(),

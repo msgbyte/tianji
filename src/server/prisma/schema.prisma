@@ -1142,6 +1142,7 @@ model AIGatewayLogs {
   modelName            String
   modelProvider        String              @default("") // upstream provider, e.g. openai, anthropic, openrouter, deepseek, custom
   status               AIGatewayLogsStatus
+  finishReason         String? // normalized finish reason, e.g. stop, length, content_filter, tool_calls
   duration             Int // All response usage time, unit: ms
   ttft                 Int                 @default(-1) // Time To First Token, unit: ms
   tpot                 Int                 @default(-1) @db.Integer // Time Per Output Token, unit: ms/token
