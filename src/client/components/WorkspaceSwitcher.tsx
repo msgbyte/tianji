@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { cn } from '@/utils/style';
 import {
   changeUserCurrentWorkspace,
@@ -19,18 +19,8 @@ import {
   CommandSeparator,
 } from './ui/command';
 import { CaretSortIcon, CheckIcon } from '@radix-ui/react-icons';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from './ui/dialog';
-import { Label } from './ui/label';
-import { Input } from './ui/input';
-import { useEvent, useEventWithLoading } from '@/hooks/useEvent';
+import { CreateWorkspaceDialog } from './workspace/CreateWorkspaceDialog';
+import { useEvent } from '@/hooks/useEvent';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { trpc } from '@/api/trpc';
 import { showErrorToast } from '@/utils/error';
@@ -46,13 +36,8 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = React.memo(
     const { t } = useTranslation();
     const [open, setOpen] = React.useState(false);
     const [showNewWorkspaceDialog, setShowNewWorkspaceDialog] = useState(false);
-    const [newWorkspaceName, setNewWorkspaceName] = useState('');
     const currentWorkspace = useCurrentWorkspaceSafe();
-    const createWorkspaceMutation = trpc.workspace.create.useMutation({
-      onSuccess: (userInfo) => {
-        setUserInfo(userInfo);
-      },
-    });
+    const triggerRef = useRef<HTMLButtonElement>(null);
     const switchWorkspaceMutation = trpc.workspace.switch.useMutation({
       onSuccess: (userInfo) => {
         setUserInfo(userInfo);
@@ -78,37 +63,22 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = React.memo(
       }
     );
 
-    const [handleCreateNewWorkspace, isCreateLoading] = useEventWithLoading(
-      async () => {
-        try {
-          await createWorkspaceMutation.mutateAsync({
-            name: newWorkspaceName,
-          });
-
-          setShowNewWorkspaceDialog(false);
-        } catch (err) {
-          showErrorToast(err);
-        }
-      }
-    );
-
     if (!userInfo) {
       return null;
     }
 
     return (
-      <Dialog
-        open={showNewWorkspaceDialog}
-        onOpenChange={setShowNewWorkspaceDialog}
-      >
+      <>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button
-              variant="outline"
+              ref={triggerRef}
+              variant="ghost"
               role="combobox"
+              aria-label={t('Switch workspace')}
               aria-expanded={open}
               className={cn(
-                'flex w-full justify-between',
+                'flex w-full min-w-0 justify-between',
                 props.isCollapsed && 'h-9 w-9 items-center justify-center p-0'
               )}
             >
@@ -148,7 +118,13 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = React.memo(
               />
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-[200px] p-0" align="start">
+          <PopoverContent
+            className="w-[200px] p-0"
+            align="start"
+            onCloseAutoFocus={(event) => {
+              if (showNewWorkspaceDialog) event.preventDefault();
+            }}
+          >
             <Command>
               <CommandList>
                 <CommandEmpty>{t('No workspace found.')}</CommandEmpty>
@@ -205,58 +181,28 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = React.memo(
 
               <CommandList>
                 <CommandGroup key="create">
-                  <DialogTrigger asChild>
-                    <CommandItem
-                      aria-selected="false"
-                      onSelect={() => {
-                        setOpen(false);
-                        setShowNewWorkspaceDialog(true);
-                      }}
-                    >
-                      <LuCirclePlus className="mr-2" size={20} />
-                      {t('Create Workspace')}
-                    </CommandItem>
-                  </DialogTrigger>
+                  <CommandItem
+                    aria-selected="false"
+                    onSelect={() => {
+                      setOpen(false);
+                      setShowNewWorkspaceDialog(true);
+                    }}
+                  >
+                    <LuCirclePlus className="mr-2" size={20} />
+                    {t('Create Workspace')}
+                  </CommandItem>
                 </CommandGroup>
               </CommandList>
             </Command>
           </PopoverContent>
         </Popover>
 
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('Create Workspace')}</DialogTitle>
-            <DialogDescription>
-              {t('Create a new workspace to cooperate with team members.')}
-            </DialogDescription>
-          </DialogHeader>
-          <div>
-            <div className="space-y-4 py-2 pb-4">
-              <div className="space-y-2">
-                <Label>{t('Workspace Name')}</Label>
-                <Input
-                  value={newWorkspaceName}
-                  onChange={(e) => setNewWorkspaceName(e.target.value)}
-                />
-              </div>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setShowNewWorkspaceDialog(false)}
-            >
-              {t('Cancel')}
-            </Button>
-            <Button
-              loading={isCreateLoading}
-              onClick={handleCreateNewWorkspace}
-            >
-              {t('Create')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <CreateWorkspaceDialog
+          returnFocusRef={triggerRef}
+          open={showNewWorkspaceDialog}
+          onOpenChange={setShowNewWorkspaceDialog}
+        />
+      </>
     );
   }
 );
