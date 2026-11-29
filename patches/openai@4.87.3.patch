@@ -1,0 +1,176 @@
+diff --git a/core.js b/core.js
+--- a/core.js
++++ b/core.js
+@@ -25,7 +25,7 @@
+ async function defaultParseResponse(props) {
+     const { response } = props;
+     if (props.options.stream) {
+-        debug('response', response.status, response.url, response.headers, response.body);
++        debug('response', response.status);
+         // Note: there is an invariant here that isn't represented in the type system
+         // that if you set `stream: true` the response type must also be `Stream<T>`
+         if (props.options.__streamClass) {
+@@ -45,11 +45,11 @@
+     const isJSON = mediaType?.includes('application/json') || mediaType?.endsWith('+json');
+     if (isJSON) {
+         const json = await response.json();
+-        debug('response', response.status, response.url, response.headers, json);
++        debug('response', response.status);
+         return _addRequestID(json, response);
+     }
+     const text = await response.text();
+-    debug('response', response.status, response.url, response.headers, text);
++    debug('response', response.status);
+     // TODO handle blob, arraybuffer, other content types, etc.
+     return text;
+ }
+@@ -311,7 +311,7 @@
+         await this.prepareOptions(options);
+         const { req, url, timeout } = this.buildRequest(options, { retryCount: maxRetries - retriesRemaining });
+         await this.prepareRequest(req, { url, options });
+-        debug('request', url, options, req.headers);
++        debug('request', req.method);
+         if (options.signal?.aborted) {
+             throw new error_1.APIUserAbortError();
+         }
+@@ -333,14 +333,14 @@
+         if (!response.ok) {
+             if (retriesRemaining && this.shouldRetry(response)) {
+                 const retryMessage = `retrying, ${retriesRemaining} attempts remaining`;
+-                debug(`response (error; ${retryMessage})`, response.status, url, responseHeaders);
++                debug(`response (error; ${retryMessage})`, response.status);
+                 return this.retryRequest(options, retriesRemaining, responseHeaders);
+             }
+             const errText = await response.text().catch((e) => (0, exports.castToError)(e).message);
+             const errJSON = (0, exports.safeJSON)(errText);
+             const errMessage = errJSON ? undefined : errText;
+             const retryMessage = retriesRemaining ? `(error; no more retries left)` : `(error; not retryable)`;
+-            debug(`response (error; ${retryMessage})`, response.status, url, responseHeaders, errMessage);
++            debug(`response (error; ${retryMessage})`, response.status);
+             const err = this.makeStatusError(response.status, errJSON, errMessage, responseHeaders);
+             throw err;
+         }
+diff --git a/core.mjs b/core.mjs
+--- a/core.mjs
++++ b/core.mjs
+@@ -19,7 +19,7 @@
+ async function defaultParseResponse(props) {
+     const { response } = props;
+     if (props.options.stream) {
+-        debug('response', response.status, response.url, response.headers, response.body);
++        debug('response', response.status);
+         // Note: there is an invariant here that isn't represented in the type system
+         // that if you set `stream: true` the response type must also be `Stream<T>`
+         if (props.options.__streamClass) {
+@@ -39,11 +39,11 @@
+     const isJSON = mediaType?.includes('application/json') || mediaType?.endsWith('+json');
+     if (isJSON) {
+         const json = await response.json();
+-        debug('response', response.status, response.url, response.headers, json);
++        debug('response', response.status);
+         return _addRequestID(json, response);
+     }
+     const text = await response.text();
+-    debug('response', response.status, response.url, response.headers, text);
++    debug('response', response.status);
+     // TODO handle blob, arraybuffer, other content types, etc.
+     return text;
+ }
+@@ -304,7 +304,7 @@
+         await this.prepareOptions(options);
+         const { req, url, timeout } = this.buildRequest(options, { retryCount: maxRetries - retriesRemaining });
+         await this.prepareRequest(req, { url, options });
+-        debug('request', url, options, req.headers);
++        debug('request', req.method);
+         if (options.signal?.aborted) {
+             throw new APIUserAbortError();
+         }
+@@ -326,14 +326,14 @@
+         if (!response.ok) {
+             if (retriesRemaining && this.shouldRetry(response)) {
+                 const retryMessage = `retrying, ${retriesRemaining} attempts remaining`;
+-                debug(`response (error; ${retryMessage})`, response.status, url, responseHeaders);
++                debug(`response (error; ${retryMessage})`, response.status);
+                 return this.retryRequest(options, retriesRemaining, responseHeaders);
+             }
+             const errText = await response.text().catch((e) => castToError(e).message);
+             const errJSON = safeJSON(errText);
+             const errMessage = errJSON ? undefined : errText;
+             const retryMessage = retriesRemaining ? `(error; no more retries left)` : `(error; not retryable)`;
+-            debug(`response (error; ${retryMessage})`, response.status, url, responseHeaders, errMessage);
++            debug(`response (error; ${retryMessage})`, response.status);
+             const err = this.makeStatusError(response.status, errJSON, errMessage, responseHeaders);
+             throw err;
+         }
+diff --git a/streaming.js b/streaming.js
+--- a/streaming.js
++++ b/streaming.js
+@@ -27,31 +27,14 @@
+                         done = true;
+                         continue;
+                     }
++                    const data = JSON.parse(sse.data);
+                     if (sse.event === null || sse.event.startsWith('response.')) {
+-                        let data;
+-                        try {
+-                            data = JSON.parse(sse.data);
+-                        }
+-                        catch (e) {
+-                            console.error(`Could not parse message into JSON:`, sse.data);
+-                            console.error(`From chunk:`, sse.raw);
+-                            throw e;
+-                        }
+                         if (data && data.error) {
+                             throw new error_2.APIError(undefined, data.error, undefined, undefined);
+                         }
+                         yield data;
+                     }
+                     else {
+-                        let data;
+-                        try {
+-                            data = JSON.parse(sse.data);
+-                        }
+-                        catch (e) {
+-                            console.error(`Could not parse message into JSON:`, sse.data);
+-                            console.error(`From chunk:`, sse.raw);
+-                            throw e;
+-                        }
+                         // TODO: Is this where the error should be thrown?
+                         if (sse.event == 'error') {
+                             throw new error_2.APIError(undefined, data.error, data.message, undefined);
+diff --git a/streaming.mjs b/streaming.mjs
+--- a/streaming.mjs
++++ b/streaming.mjs
+@@ -24,31 +24,14 @@
+                         done = true;
+                         continue;
+                     }
++                    const data = JSON.parse(sse.data);
+                     if (sse.event === null || sse.event.startsWith('response.')) {
+-                        let data;
+-                        try {
+-                            data = JSON.parse(sse.data);
+-                        }
+-                        catch (e) {
+-                            console.error(`Could not parse message into JSON:`, sse.data);
+-                            console.error(`From chunk:`, sse.raw);
+-                            throw e;
+-                        }
+                         if (data && data.error) {
+                             throw new APIError(undefined, data.error, undefined, undefined);
+                         }
+                         yield data;
+                     }
+                     else {
+-                        let data;
+-                        try {
+-                            data = JSON.parse(sse.data);
+-                        }
+-                        catch (e) {
+-                            console.error(`Could not parse message into JSON:`, sse.data);
+-                            console.error(`From chunk:`, sse.raw);
+-                            throw e;
+-                        }
+                         // TODO: Is this where the error should be thrown?
+                         if (sse.event == 'error') {
+                             throw new APIError(undefined, data.error, data.message, undefined);

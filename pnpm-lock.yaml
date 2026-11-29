@@ -51,6 +51,9 @@ patchedDependencies:
   '@google/genai@2.22.0':
     hash: 159e6f47e6738e87379f31647ba880944b52c83ac8014f99db5b9c5eddcd42fb
     path: patches/@google__genai@2.22.0.patch
+  openai@4.87.3:
+    hash: ff14d789bd09929c47bb76c344335de29c854ff5b0aa2eca4959c9ecdc9f7f8d
+    path: patches/openai@4.87.3.patch
   zod-prisma@0.5.4:
     hash: 62f826fe649ada1b6fb965c14503d559e1c0d2dc8e3101a7025371d99318ad53
     path: patches/zod-prisma@0.5.4.patch
@@ -975,8 +978,8 @@ importers:
         specifier: ^7.0.11
         version: 7.0.13
       openai:
-        specifier: ^4.87.3
-        version: 4.87.3(encoding@0.1.13)(ws@8.21.0)(zod@4.1.12)
+        specifier: 4.87.3
+        version: 4.87.3(patch_hash=ff14d789bd09929c47bb76c344335de29c854ff5b0aa2eca4959c9ecdc9f7f8d)(encoding@0.1.13)(ws@8.21.0)(zod@4.1.12)
       p-map:
         specifier: 4.0.0
         version: 4.0.0
@@ -23181,7 +23184,7 @@ snapshots:
       fs-extra: 11.3.0
       inquirer: 8.2.6
       lodash: 4.18.0
-      openai: 4.87.3(encoding@0.1.13)(ws@8.21.0)(zod@4.1.12)
+      openai: 4.87.3(patch_hash=ff14d789bd09929c47bb76c344335de29c854ff5b0aa2eca4959c9ecdc9f7f8d)(encoding@0.1.13)(ws@8.21.0)(zod@4.1.12)
       proxy-agent: 6.5.0
       yargs: 17.7.2
       zod: 4.1.12
@@ -30776,7 +30779,7 @@ snapshots:
       gray-matter: 4.0.3
       jiti: 2.4.1
       md5: 2.3.0
-      openai: 4.87.3(encoding@0.1.13)(ws@8.21.0)(zod@4.1.12)
+      openai: 4.87.3(patch_hash=ff14d789bd09929c47bb76c344335de29c854ff5b0aa2eca4959c9ecdc9f7f8d)(encoding@0.1.13)(ws@8.21.0)(zod@4.1.12)
       proxy-agent: 6.5.0
     transitivePeerDependencies:
       - encoding
@@ -36320,7 +36323,7 @@ snapshots:
       is-docker: 2.2.1
       is-wsl: 2.2.0
 
-  openai@4.87.3(encoding@0.1.13)(ws@8.21.0)(zod@4.1.12):
+  openai@4.87.3(patch_hash=ff14d789bd09929c47bb76c344335de29c854ff5b0aa2eca4959c9ecdc9f7f8d)(encoding@0.1.13)(ws@8.21.0)(zod@4.1.12):
     dependencies:
       '@types/node': 22.13.11
       '@types/node-fetch': 2.6.12
