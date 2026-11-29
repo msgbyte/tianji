@@ -57,7 +57,7 @@ export const ApplicationUsageBtn: React.FC<{ applicationId: string }> =
               serverUrl,
               applicationId,
               labels: {
-                prompt: t('AI Prompt'),
+                prompt: t('Agent'),
                 reactNative: t('React Native'),
                 http: t('HTTP API'),
               },
