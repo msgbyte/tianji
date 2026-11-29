@@ -4,6 +4,7 @@ import {
   LuUsers,
   LuEllipsisVertical,
   LuShare2,
+  LuSettings,
 } from 'react-icons/lu';
 import { TbBuildingLighthouse } from 'react-icons/tb';
 import { Button } from '@/components/ui/button';
@@ -20,6 +21,7 @@ interface WebsiteActionsMenuProps {
   onRetention: () => void;
   onLighthouse: () => void;
   onShare?: () => void;
+  onSettings?: () => void;
 }
 
 export function WebsiteActionsMenu(props: WebsiteActionsMenuProps) {
@@ -66,6 +68,12 @@ export function WebsiteActionsMenu(props: WebsiteActionsMenuProps) {
               </DropdownMenuItem>
             </div>
           </SimpleTooltip>
+        )}
+        {props.onSettings && (
+          <DropdownMenuItem onSelect={props.onSettings}>
+            <LuSettings className="mr-2" />
+            {t('Website settings')}
+          </DropdownMenuItem>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
