@@ -169,13 +169,21 @@ function WebsiteOverviewComponent() {
                 </TableHeader>
                 <TableBody>
                   {filteredWebsites.map((website) => (
-                    <TableRow key={website.id}>
+                    <TableRow
+                      key={website.id}
+                      onClick={() =>
+                        navigate({
+                          to: '/website/$websiteId',
+                          params: { websiteId: website.id },
+                        })
+                      }
+                    >
                       <TableCell className="py-4">
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                           <Link
                             to="/website/$websiteId"
                             params={{ websiteId: website.id }}
-                            className="focus-visible:ring-ring inline-block max-w-64 truncate align-middle font-medium hover:underline focus-visible:outline-none focus-visible:ring-2"
+                            className="focus-visible:ring-ring inline-block max-w-64 truncate align-middle font-medium focus-visible:outline-none focus-visible:ring-2"
                           >
                             {website.name}
                           </Link>

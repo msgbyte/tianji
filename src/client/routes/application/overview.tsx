@@ -125,12 +125,20 @@ function ApplicationOverviewComponent() {
                 </TableHeader>
                 <TableBody>
                   {filteredApplications.map((application) => (
-                    <TableRow key={application.id}>
+                    <TableRow
+                      key={application.id}
+                      onClick={() =>
+                        navigate({
+                          to: '/application/$applicationId',
+                          params: { applicationId: application.id },
+                        })
+                      }
+                    >
                       <TableCell className="py-4">
                         <Link
                           to="/application/$applicationId"
                           params={{ applicationId: application.id }}
-                          className="focus-visible:ring-ring inline-block max-w-64 truncate align-middle font-medium hover:underline focus-visible:outline-none focus-visible:ring-2"
+                          className="focus-visible:ring-ring inline-block max-w-64 truncate align-middle font-medium focus-visible:outline-none focus-visible:ring-2"
                         >
                           {application.name}
                         </Link>
