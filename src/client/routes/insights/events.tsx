@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { useCurrentWorkspaceId } from '@/store/user';
-import { InsightType, useInsightsStore } from '@/store/insights';
+import { useInsightsStore } from '@/store/insights';
 import { trpc } from '@/api/trpc';
 import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
@@ -11,15 +11,6 @@ import { FilterSection } from '@/components/insights/FilterSection';
 import { useTranslation } from '@i18next-toolkit/react';
 import { CommonWrapper } from '@/components/CommonWrapper';
 import { CommonHeader } from '@/components/CommonHeader';
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { useEvent } from '@/hooks/useEvent';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -57,16 +48,6 @@ function PageComponent() {
   const dateRange = useInsightsStore((state) => state.currentDateRange);
   const setDateKey = useInsightsStore((state) => state.setCurrentDateKey);
   const setDateRange = useInsightsStore((state) => state.setCurrentDateRange);
-  const setInsightTarget = useInsightsStore((state) => state.setInsightTarget);
-
-  const { data: websites = [] } = trpc.website.all.useQuery({ workspaceId });
-  const { data: applications = [] } = trpc.application.all.useQuery({
-    workspaceId,
-  });
-  const { data: surveys = [] } = trpc.survey.all.useQuery({ workspaceId });
-  const { data: warehouseApplicationIds = [] } =
-    trpc.insights.warehouseApplications.useQuery({ workspaceId });
-
   // JSON mode state
   const [jsonMode, setJsonMode] = useState(false);
 
@@ -84,20 +65,6 @@ function PageComponent() {
   const [hasMore, setHasMore] = useState(false);
 
   const trpcUtils = trpc.useUtils();
-
-  const handleValueChange = useEvent((value: string) => {
-    let type: InsightType = 'website';
-
-    if (applications.some((app) => app.id === value)) {
-      type = 'application';
-    } else if (surveys.some((s) => s.id === value)) {
-      type = 'survey';
-    } else if (warehouseApplicationIds.includes(value)) {
-      type = 'warehouse';
-    }
-
-    setInsightTarget(value, type);
-  });
 
   // Fetch events function
   const fetchEvents = useEvent(async (cursor?: string) => {
@@ -189,64 +156,7 @@ function PageComponent() {
 
   // Render event list
   return (
-    <CommonWrapper
-      header={
-        <CommonHeader
-          title={
-            <div className="flex items-center gap-2">
-              <div>{t('Event List')}</div>
-
-              <Select value={insightId} onValueChange={handleValueChange}>
-                <SelectTrigger className="w-[240px]">
-                  <SelectValue placeholder={t('Please select target')} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectLabel>{t('Websites')}</SelectLabel>
-                    {websites.map((item) => (
-                      <SelectItem key={item.id} value={item.id}>
-                        {item.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                  {applications.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>{t('Applications')}</SelectLabel>
-                      {applications.map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          {item.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )}
-
-                  {surveys.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>{t('Surveys')}</SelectLabel>
-                      {surveys.map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          {item.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )}
-                  {warehouseApplicationIds.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>{t('Warehouse')}</SelectLabel>
-                      {warehouseApplicationIds.map((item) => (
-                        <SelectItem key={item} value={item}>
-                          {item}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-          }
-        />
-      }
-    >
+    <CommonWrapper header={<CommonHeader title={t('Event List')} />}>
       <div className="mx-auto flex h-full flex-col overflow-hidden p-4">
         <div className="mb-4 flex items-center gap-2 md:flex-row">
           <div className="flex items-center gap-2">
