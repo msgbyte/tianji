@@ -21,7 +21,7 @@ function PageComponent() {
   return (
     <CommonWrapper header={<CommonHeader title={t('Settings')} />}>
       <ScrollArea className="h-full overflow-hidden p-4">
-        <Card>
+        <Card className="max-w-3xl">
           <Form layout="vertical">
             <Form.Item label={t('Language')} htmlFor="interface-language">
               <Select
