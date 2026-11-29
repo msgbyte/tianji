@@ -29,8 +29,8 @@ import { aiRouterRouter } from '../router/aiRouter.js';
 import { prisma } from './_client.js';
 import { buildCursorResponseSchema } from '../utils/schema.js';
 
-afterEach(() => {
-  resetAIRouterCircuitBreaker();
+afterEach(async () => {
+  await resetAIRouterCircuitBreaker();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -3341,7 +3341,7 @@ describe('AI Router orchestration', () => {
     };
 
     // Open tier 1 circuit.
-    circuitBreaker.recordFailure(router.tiers[0].nodes[0], {
+    await circuitBreaker.recordFailure(router.tiers[0].nodes[0], {
       now: currentTime,
       errorMessage: '503',
     });
@@ -3449,19 +3449,21 @@ describe('AI Router orchestration', () => {
       });
 
     await runWithStatus(400);
-    expect(circuitBreaker.getStatus(tier1Node, currentTime).state).toBe(
+    expect((await circuitBreaker.getStatus(tier1Node, currentTime)).state).toBe(
       'closed'
     );
 
     // Trip via retryable 503, wait for half-open, then hit 400 on probe.
     await runWithStatus(503);
-    expect(circuitBreaker.getStatus(tier1Node, currentTime).state).toBe('open');
+    expect((await circuitBreaker.getStatus(tier1Node, currentTime)).state).toBe(
+      'open'
+    );
 
     currentTime += 60_000;
     await runWithStatus(400);
 
     // Probe lock must be released and circuit remains half-open for the next request.
-    expect(circuitBreaker.getStatus(tier1Node, currentTime)).toMatchObject({
+    expect(await circuitBreaker.getStatus(tier1Node, currentTime)).toMatchObject({
       state: 'half-open',
       probeInFlight: false,
     });
@@ -3493,8 +3495,14 @@ describe('AI Router orchestration', () => {
     };
 
     // Tier 2 opened earlier (cooldownUntil = 61_000) than Tier 1 (cooldownUntil = 80_000).
-    circuitBreaker.recordFailure(tier2Node, { now: 1_000, errorMessage: '503' });
-    circuitBreaker.recordFailure(tier1Node, { now: 20_000, errorMessage: '503' });
+    await circuitBreaker.recordFailure(tier2Node, {
+      now: 1_000,
+      errorMessage: '503',
+    });
+    await circuitBreaker.recordFailure(tier1Node, {
+      now: 20_000,
+      errorMessage: '503',
+    });
 
     const attempted: string[] = [];
     const outcome = await runAIRouterAttempts({
@@ -3525,8 +3533,12 @@ describe('AI Router orchestration', () => {
 
     expect(attempted).toEqual(['gw_t2']);
     expect(outcome.result?.ok).toBe(true);
-    expect(circuitBreaker.getStatus(tier2Node, 25_000).state).toBe('closed');
-    expect(circuitBreaker.getStatus(tier1Node, 25_000).state).toBe('open');
+    expect((await circuitBreaker.getStatus(tier2Node, 25_000)).state).toBe(
+      'closed'
+    );
+    expect((await circuitBreaker.getStatus(tier1Node, 25_000)).state).toBe(
+      'open'
+    );
   });
 
   test('skips cooling tier 1 WebSocket candidate and falls back to earliest expiring node when all are cooling', async () => {
@@ -3563,7 +3575,7 @@ describe('AI Router orchestration', () => {
     } as any);
 
     // Open tier 1 only -> skips tier 1 directly to tier 2.
-    circuitBreaker.recordFailure(tier1Node, { now: 10_000 });
+    await circuitBreaker.recordFailure(tier1Node, { now: 10_000 });
     const skippingTier1 = await resolveAIRouterResponsesWebSocketCandidates({
       workspaceId: 'ws_1',
       routerId: 'router_ws_cb',
@@ -3575,7 +3587,7 @@ describe('AI Router orchestration', () => {
     expect(skippingTier1[0].forcedFallback).toBeUndefined();
 
     // Open tier 2 even later -> all cooling, fallback puts tier 1 (earliest cooldown) first.
-    circuitBreaker.recordFailure(tier2Node, { now: 20_000 });
+    await circuitBreaker.recordFailure(tier2Node, { now: 20_000 });
     const allCooling = await resolveAIRouterResponsesWebSocketCandidates({
       workspaceId: 'ws_1',
       routerId: 'router_ws_cb',

@@ -251,7 +251,7 @@ export const aiRouterRouter = router({
         },
       });
 
-      resetAIRouterCircuitBreaker({ routerId: router.id });
+      await resetAIRouterCircuitBreaker({ routerId: router.id });
 
       return deleted;
     }),
@@ -418,7 +418,7 @@ export const aiRouterRouter = router({
         return tiers.map(serializeAIRouterTierModel) as any;
       });
 
-      resetAIRouterCircuitBreaker({ routerId: input.routerId });
+      await resetAIRouterCircuitBreaker({ routerId: input.routerId });
 
       return savedTiers;
     }),
@@ -460,7 +460,7 @@ export const aiRouterRouter = router({
         return [];
       }
 
-      return getAIRouterNodeCircuitStatuses(router.nodes);
+      return await getAIRouterNodeCircuitStatuses(router.nodes);
     }),
 
   resetCircuit: workspaceWriteProcedure
@@ -509,14 +509,14 @@ export const aiRouterRouter = router({
           throw new Error(`AI router node not found: ${input.nodeId}`);
         }
 
-        const resetCount = resetAIRouterCircuitBreaker({
+        const resetCount = await resetAIRouterCircuitBreaker({
           nodeId: input.nodeId,
         });
 
         return { resetCount };
       }
 
-      const resetCount = resetAIRouterCircuitBreaker({
+      const resetCount = await resetAIRouterCircuitBreaker({
         routerId: router.id,
         nodeIds: router.nodes.map((node) => node.id),
       });

@@ -585,75 +585,75 @@ interface RunAIRouterAttemptsArgs<
   circuitBreaker?: AIRouterCircuitBreaker;
 }
 
-export function getAIRouterNodeCircuitStatuses(
+export async function getAIRouterNodeCircuitStatuses(
   nodes: AIRouterCircuitNodeConfig[],
   now = Date.now(),
   circuitBreaker = aiRouterCircuitBreaker
-): AIRouterCircuitStatus[] {
-  return nodes.map((node) => circuitBreaker.getStatus(node, now));
+): Promise<AIRouterCircuitStatus[]> {
+  return circuitBreaker.getStatuses(nodes, now);
 }
 
-export function acquireAIRouterNodeCircuitAttempt(
+export async function acquireAIRouterNodeCircuitAttempt(
   node: AIRouterCircuitNodeConfig,
   options?: {
     now?: number;
     circuitBreaker?: AIRouterCircuitBreaker;
   }
-): AIRouterCircuitAttemptLease {
+): Promise<AIRouterCircuitAttemptLease> {
   return (options?.circuitBreaker ?? aiRouterCircuitBreaker).tryAcquireAttempt(
     node,
     options?.now ?? Date.now()
   );
 }
 
-export function releaseAIRouterNodeCircuitProbe(
+export async function releaseAIRouterNodeCircuitProbe(
   nodeId: string,
   circuitBreaker = aiRouterCircuitBreaker
-) {
-  circuitBreaker.releaseProbe(nodeId);
+): Promise<void> {
+  await circuitBreaker.releaseProbe(nodeId);
 }
 
-export function recordAIRouterNodeCircuitSuccess(
+export async function recordAIRouterNodeCircuitSuccess(
   node: AIRouterCircuitNodeConfig,
   circuitBreaker = aiRouterCircuitBreaker
-) {
-  circuitBreaker.recordSuccess(node);
+): Promise<void> {
+  await circuitBreaker.recordSuccess(node);
 }
 
-export function recordAIRouterNodeCircuitFailure(
+export async function recordAIRouterNodeCircuitFailure(
   node: AIRouterCircuitNodeConfig,
   options?: AIRouterCircuitFailureOptions & {
     circuitBreaker?: AIRouterCircuitBreaker;
   }
-): AIRouterCircuitStatus {
+): Promise<AIRouterCircuitStatus> {
   return (options?.circuitBreaker ?? aiRouterCircuitBreaker).recordFailure(
     node,
     options
   );
 }
 
-export function resetAIRouterCircuitBreaker(
+export async function resetAIRouterCircuitBreaker(
   options?: {
     nodeId?: string;
     nodeIds?: string[];
     routerId?: string;
     circuitBreaker?: AIRouterCircuitBreaker;
   }
-): number {
+): Promise<number> {
   const breaker = options?.circuitBreaker ?? aiRouterCircuitBreaker;
 
   if (options?.nodeId) {
-    return breaker.resetNode(options.nodeId) ? 1 : 0;
+    return (await breaker.resetNode(options.nodeId)) ? 1 : 0;
   }
 
   let resetCount = 0;
 
   if (options?.nodeIds && options.nodeIds.length > 0) {
-    resetCount += breaker.resetNodes(options.nodeIds);
+    resetCount += await breaker.resetNodes(options.nodeIds);
   }
 
   if (options?.routerId) {
-    resetCount += breaker.resetRouter(options.routerId);
+    resetCount += await breaker.resetRouter(options.routerId);
     return resetCount;
   }
 
@@ -661,7 +661,7 @@ export function resetAIRouterCircuitBreaker(
     return resetCount;
   }
 
-  breaker.clear();
+  await breaker.clear();
   return 0;
 }
 
@@ -805,7 +805,7 @@ export async function runAIRouterAttempts<
       });
     } catch (error) {
       if (options.isProbe) {
-        circuitBreaker.releaseProbe(circuitNode.id);
+        await circuitBreaker.releaseProbe(circuitNode.id);
       }
       throw error;
     }
@@ -820,10 +820,10 @@ export async function runAIRouterAttempts<
         });
 
     if (result.ok) {
-      circuitBreaker.recordSuccess(circuitNode);
+      await circuitBreaker.recordSuccess(circuitNode);
       settledCircuit = true;
     } else if (retryable) {
-      circuitBreaker.recordFailure(circuitNode, {
+      await circuitBreaker.recordFailure(circuitNode, {
         now: now(),
         errorMessage:
           result.failure?.message ??
@@ -835,7 +835,7 @@ export async function runAIRouterAttempts<
     }
 
     if (!settledCircuit && options.isProbe) {
-      circuitBreaker.releaseProbe(circuitNode.id);
+      await circuitBreaker.releaseProbe(circuitNode.id);
     }
 
     attempts.push({
@@ -890,7 +890,7 @@ export async function runAIRouterAttempts<
     for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex += 1) {
       const node = nodes[nodeIndex];
       const attemptTime = now();
-      const lease = circuitBreaker.tryAcquireAttempt(
+      const lease = await circuitBreaker.tryAcquireAttempt(
         toCircuitNode(node),
         attemptTime
       );
@@ -1120,6 +1120,13 @@ export async function resolveAIRouterResponsesWebSocketCandidates(args: {
   }> = [];
 
   const tiers = getAIRouterRuntimeTiers(router);
+  const eligibleEntries: Array<{
+    node: AIRouterAttemptNode;
+    modelProvider: 'openai' | 'custom';
+    circuitNode: AIRouterCircuitNodeConfig;
+    tierIndex: number;
+    nodeIndex: number;
+  }> = [];
 
   for (let tierIndex = 0; tierIndex < tiers.length; tierIndex += 1) {
     const tier = tiers[tierIndex];
@@ -1137,24 +1144,49 @@ export async function resolveAIRouterResponsesWebSocketCandidates(args: {
         continue;
       }
 
-      const circuitNode: AIRouterCircuitNodeConfig = {
-        id: node.id,
-        routerId: node.routerId ?? args.routerId,
-        circuitFailureThreshold: node.circuitFailureThreshold,
-        circuitCooldownMs: node.circuitCooldownMs,
-      };
+      eligibleEntries.push({
+        node,
+        modelProvider,
+        circuitNode: {
+          id: node.id,
+          routerId: node.routerId ?? args.routerId,
+          circuitFailureThreshold: node.circuitFailureThreshold,
+          circuitCooldownMs: node.circuitCooldownMs,
+        },
+        tierIndex,
+        nodeIndex,
+      });
+    }
+  }
 
-      if (circuitBreaker.canAttempt(circuitNode, currentTime)) {
-        readyCandidates.push({ node, modelProvider });
-      } else {
-        coolingCandidates.push({
-          candidate: { node, modelProvider, forcedFallback: true },
-          tierIndex,
-          nodeIndex,
-          cooldownUntil:
-            circuitBreaker.getCooldownUntil(circuitNode) ?? currentTime,
-        });
-      }
+  const statuses = await circuitBreaker.getStatuses(
+    eligibleEntries.map((entry) => entry.circuitNode),
+    currentTime
+  );
+
+  for (let index = 0; index < eligibleEntries.length; index += 1) {
+    const entry = eligibleEntries[index];
+    const status = statuses[index];
+    const attemptable =
+      status.state === 'closed' ||
+      (status.state === 'half-open' && !status.probeInFlight);
+
+    if (attemptable) {
+      readyCandidates.push({
+        node: entry.node,
+        modelProvider: entry.modelProvider,
+      });
+    } else {
+      coolingCandidates.push({
+        candidate: {
+          node: entry.node,
+          modelProvider: entry.modelProvider,
+          forcedFallback: true,
+        },
+        tierIndex: entry.tierIndex,
+        nodeIndex: entry.nodeIndex,
+        cooldownUntil: status.cooldownUntil ?? currentTime,
+      });
     }
   }
 

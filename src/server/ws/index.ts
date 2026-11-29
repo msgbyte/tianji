@@ -634,7 +634,7 @@ export function initAIGatewayResponsesWebSocket(
                 candidateTarget,
                 request
               );
-            recordAIRouterNodeCircuitSuccess(circuitNode);
+            await recordAIRouterNodeCircuitSuccess(circuitNode);
             return {
               status: 'connected',
               target: candidateTarget,
@@ -655,13 +655,13 @@ export function initAIGatewayResponsesWebSocket(
               error instanceof Error ? error.message : String(error);
 
             if (retryable) {
-              recordAIRouterNodeCircuitFailure(circuitNode, {
+              await recordAIRouterNodeCircuitFailure(circuitNode, {
                 errorMessage: message,
                 isProbe: options.isProbe,
                 forcedFallback: options.forcedFallback,
               });
             } else if (options.isProbe) {
-              releaseAIRouterNodeCircuitProbe(circuitNode.id);
+              await releaseAIRouterNodeCircuitProbe(circuitNode.id);
             }
 
             handshakeAttempts.push({
@@ -683,10 +683,17 @@ export function initAIGatewayResponsesWebSocket(
           let isProbe = false;
 
           if (!forcedFallback) {
-            const lease = acquireAIRouterNodeCircuitAttempt({
+            const lease = await acquireAIRouterNodeCircuitAttempt({
               ...candidate.node,
               routerId: candidate.node.routerId ?? path.routerId,
             });
+
+            if (closing || socket.destroyed) {
+              if (lease.allowed && lease.isProbe) {
+                await releaseAIRouterNodeCircuitProbe(candidate.node.id);
+              }
+              return;
+            }
 
             if (!lease.allowed) {
               skippedCoolingCandidates.push({

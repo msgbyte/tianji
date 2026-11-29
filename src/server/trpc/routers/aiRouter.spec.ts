@@ -198,7 +198,7 @@ describe('aiRouterRouter circuit breaker controls', () => {
     const timestamps = { createdAt: new Date(), updatedAt: new Date() };
     const { recordAIRouterNodeCircuitFailure, resetAIRouterCircuitBreaker } =
       await import('../../model/aiRouter.js');
-    resetAIRouterCircuitBreaker();
+    await resetAIRouterCircuitBreaker();
 
     const gateway = {
       ...timestamps,
@@ -238,7 +238,7 @@ describe('aiRouterRouter circuit breaker controls', () => {
       nodes: [savedNode],
     };
 
-    recordAIRouterNodeCircuitFailure(
+    await recordAIRouterNodeCircuitFailure(
       {
         id: 'node_cb_old',
         routerId: 'router_cb',
@@ -317,7 +317,7 @@ describe('aiRouterRouter circuit breaker controls', () => {
     const workspaceId = createId();
     const { recordAIRouterNodeCircuitFailure, resetAIRouterCircuitBreaker } =
       await import('../../model/aiRouter.js');
-    resetAIRouterCircuitBreaker();
+    await resetAIRouterCircuitBreaker();
 
     const node1 = {
       id: 'node_status_1',
@@ -332,8 +332,8 @@ describe('aiRouterRouter circuit breaker controls', () => {
       circuitCooldownMs: 60000,
     };
 
-    recordAIRouterNodeCircuitFailure(node1, { errorMessage: 'HTTP 503' });
-    recordAIRouterNodeCircuitFailure(node2, { errorMessage: 'timeout' });
+    await recordAIRouterNodeCircuitFailure(node1, { errorMessage: 'HTTP 503' });
+    await recordAIRouterNodeCircuitFailure(node2, { errorMessage: 'timeout' });
 
     mocks.prisma.aIRouter.findFirst.mockResolvedValue({
       id: 'router_status',
