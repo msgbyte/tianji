@@ -13,6 +13,7 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { SecretInput } from '@/components/ui/secret-input';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -30,6 +31,7 @@ import { OPENAI_EXAMPLE_MODEL } from '@/components/aiModelExamples';
 
 const addFormSchema = z.object({
   name: z.string().min(1, { message: 'Name is required' }).max(100),
+  zeroDataRetention: z.boolean(),
   modelApiKey: z.string().nullish(),
   customModelBaseUrl: z.string().url().or(z.literal('')).nullish(),
   customModelName: z.string().nullish(),
@@ -60,6 +62,7 @@ export const AIGatewayEditForm: React.FC<AIGatewayEditFormProps> = React.memo(
       resolver: zodResolver(addFormSchema),
       defaultValues: props.defaultValues ?? {
         name: 'New Gateway',
+        zeroDataRetention: false,
         modelApiKey: '',
         customModelBaseUrl: '',
         customModelName: '',
@@ -149,6 +152,29 @@ export const AIGatewayEditForm: React.FC<AIGatewayEditFormProps> = React.memo(
                       )}
                     </FormDescription>
                     <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="zeroDataRetention"
+                render={({ field }) => (
+                  <FormItem>
+                    <div className="flex items-center justify-between">
+                      <FormLabel>{t('Zero Data Retention')}</FormLabel>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </div>
+                    <FormDescription>
+                      {t(
+                        'Skip storing request and response bodies for new requests. Usage, cost, timing, and status are still recorded.'
+                      )}
+                    </FormDescription>
                   </FormItem>
                 )}
               />

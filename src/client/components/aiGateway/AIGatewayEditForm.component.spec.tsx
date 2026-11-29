@@ -35,6 +35,7 @@ vi.mock('./AIGatewayStrategyEditor', () => ({
 
 const defaultValues: AIGatewayEditFormValues = {
   name: 'Gateway',
+  zeroDataRetention: false,
   customModelBaseUrl: 'https://old.example.com/v1',
   customModelName: 'old-model',
   customModelStrategy: '',
@@ -43,6 +44,22 @@ const defaultValues: AIGatewayEditFormValues = {
 };
 
 describe('AIGatewayEditForm connection test action', () => {
+  test('saves the zero data retention switch', async () => {
+    const onSubmit = vi.fn();
+    render(
+      <AIGatewayEditForm defaultValues={defaultValues} onSubmit={onSubmit} />
+    );
+    const toggle = screen.getByRole('switch', { name: 'Zero Data Retention' });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({ zeroDataRetention: true })
+      )
+    );
+  });
+
   test.each(['unchanged', 'replace', 'clear'])(
     'submits the intended secret change: %s',
     async (action) => {

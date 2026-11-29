@@ -30,6 +30,7 @@ function AIGatewayAddComponent() {
     const res = await addGatewayMutation.mutateAsync({
       workspaceId,
       name: values.name,
+      zeroDataRetention: values.zeroDataRetention,
       modelApiKey: values.modelApiKey ?? null,
       customModelBaseUrl: values.customModelBaseUrl ?? null,
       customModelName: values.customModelName ?? null,

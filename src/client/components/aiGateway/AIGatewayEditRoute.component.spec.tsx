@@ -33,7 +33,7 @@ vi.mock('@/store/user', () => ({ useCurrentWorkspaceId: () => 'workspace_1' }));
 vi.mock('@/api/trpc', () => ({
   defaultErrorHandler: mocks.defaultErrorHandler,
   trpc: {
-    useUtils: () => ({ aiGateway: { all: { refetch: vi.fn() } } }),
+    useUtils: () => ({ aiGateway: { all: { refetch: vi.fn() }, info: { setData: vi.fn() } } }),
     aiGateway: {
       info: {
         useQuery: () => ({
@@ -42,6 +42,7 @@ vi.mock('@/api/trpc', () => ({
             id: 'gateway_1',
             name: 'Gateway',
             hasModelApiKey: true,
+            zeroDataRetention: true,
             customModelBaseUrl: 'https://models.example.com/v1',
             customModelName: 'old-model',
             customModelStrategy: null,
@@ -128,6 +129,7 @@ describe('AI Gateway edit route connection test', () => {
     await waitFor(() => expect(mocks.updateGateway).toHaveBeenCalled());
     expect(mocks.updateGateway.mock.calls[0][0]).toMatchObject({
       modelApiKey: undefined,
+      zeroDataRetention: true,
     });
     fireEvent.click(screen.getByRole('button', { name: 'Test Stored Key' }));
     expect(mocks.testConnectionMutate).toHaveBeenCalledWith(

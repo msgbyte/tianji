@@ -53,6 +53,7 @@ function AIGatewayEditComponent() {
       workspaceId,
       gatewayId,
       name: values.name,
+      zeroDataRetention: values.zeroDataRetention,
       modelApiKey: values.modelApiKey,
       customModelBaseUrl: values.customModelBaseUrl ?? null,
       customModelName: values.customModelName ?? null,
@@ -63,6 +64,7 @@ function AIGatewayEditComponent() {
       customModelOutputPrice: values.customModelOutputPrice ?? null,
     });
 
+    trpcUtils.aiGateway.info.setData({ workspaceId, gatewayId }, res);
     trpcUtils.aiGateway.all.refetch();
 
     navigate({
@@ -105,6 +107,7 @@ function AIGatewayEditComponent() {
             gatewayInfo
               ? {
                   name: gatewayInfo.name,
+                  zeroDataRetention: gatewayInfo.zeroDataRetention,
                   customModelBaseUrl: gatewayInfo.customModelBaseUrl,
                   customModelName: gatewayInfo.customModelName,
                   customModelStrategy: stringifyAIGatewayCustomModelStrategy(
