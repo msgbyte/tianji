@@ -9,6 +9,10 @@ import { ImagePreview } from '../ImagePreview';
 import { SheetDataSection } from '../ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { AIGatewayStatus } from './AIGatewayStatus';
+import {
+  extractAIGatewayResponseContent,
+  parseAIGatewayResponseContent,
+} from './AIGatewayLogDetail.utils';
 
 export type AIGatewayLogItem =
   AppRouterOutput['aiGateway']['logs']['items'][number];
@@ -152,8 +156,16 @@ function PayloadContent({ item }: { item: AIGatewayLogDetailItem }) {
     !Array.isArray(item.responsePayload)
       ? item.responsePayload
       : null;
-  const { content: responseContent, ...responseParameters } =
+  const { content: directResponseContent, ...responseParameters } =
     responsePayload ?? {};
+  const responseContent =
+    directResponseContent !== undefined
+      ? directResponseContent
+      : extractAIGatewayResponseContent(item.responsePayload);
+  const parsedResponseContent = React.useMemo(
+    () => parseAIGatewayResponseContent(responseContent),
+    [responseContent]
+  );
   const defaultResponseTab =
     responseContent !== undefined
       ? 'content'
@@ -217,7 +229,11 @@ function PayloadContent({ item }: { item: AIGatewayLogDetailItem }) {
             {renderJsonData(responseParameters)}
           </TabsContent>
           <TabsContent value="content">
-            {renderJsonData(responseContent ?? null)}
+            {typeof parsedResponseContent === 'string' ? (
+              <CodeBlock code={parsedResponseContent} />
+            ) : (
+              renderJsonData(parsedResponseContent ?? null)
+            )}
           </TabsContent>
           <TabsContent value="raw">
             {renderJsonData(item.responsePayload)}

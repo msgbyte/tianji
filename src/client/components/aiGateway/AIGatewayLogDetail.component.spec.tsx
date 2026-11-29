@@ -1,6 +1,7 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import copy from 'copy-to-clipboard';
 import { describe, expect, test, vi } from 'vitest';
 import {
   AIGatewayLogDetail,
@@ -11,6 +12,8 @@ import { Sheet, SheetContent, SheetTitle } from '../ui/sheet';
 import { ScrollArea } from '../ui/scroll-area';
 
 const detailQuery = vi.hoisted(() => vi.fn());
+
+vi.mock('copy-to-clipboard', () => ({ default: vi.fn() }));
 
 vi.mock('@/api/trpc', () => ({
   trpc: { aiGateway: { logDetail: { useQuery: detailQuery } } },
@@ -344,5 +347,190 @@ describe('AIGatewayLogDetail', () => {
     );
     expect(screen.getByText(/Response text/)).toBeVisible();
     expect(screen.getByText(/"provider": "Google"/)).toBeVisible();
+  });
+
+  test('parses JSON response content into formatted JSON while keeping raw response intact', async () => {
+    const jsonContent = JSON.stringify({
+      plan: {
+        scenes: [{ id: 'A', place: 'Entrada de la casa' }],
+      },
+    });
+
+    render(
+      <AIGatewayLogDetail
+        item={mockDetail({
+          id: 'log_json_content',
+          workspaceId: 'workspace_1',
+          gatewayId: 'gateway_1',
+          inputToken: 12,
+          outputToken: 34,
+          cacheReadInputToken: 0,
+          cacheWriteInputToken: 0,
+          stream: true,
+          modelName: 'gpt-5',
+          modelProvider: 'openai',
+          status: 'Success',
+          duration: 234,
+          ttft: 56,
+          tpot: 78,
+          price: 0.001,
+          requestPayload: {},
+          responsePayload: {
+            usage: { total_tokens: 46 },
+            content: jsonContent,
+          },
+          userId: null,
+          createdAt: '2026-08-29T00:00:00.000Z',
+          updatedAt: '2026-08-29T00:00:01.000Z',
+        } as AIGatewayLogDetailItem)}
+      />
+    );
+
+    expect(screen.getByRole('tab', { name: 'Contenido' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByText(/"place": "Entrada de la casa"/)).toBeVisible();
+    expect(screen.queryByText(/\\"place\\":/)).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole('tab', { name: 'Respuesta sin procesar' })
+    );
+    expect(
+      screen.getByText(/\\"place\\":\\"Entrada de la casa\\"/)
+    ).toBeVisible();
+  });
+
+  test('shows and copies the exact response when a JSON number exceeds native precision', async () => {
+    const source = '{"id":9007199254740993,"max":1e400}';
+    render(
+      <AIGatewayLogDetail
+        item={mockDetail({
+          id: 'log_precision',
+          requestPayload: {},
+          responsePayload: { content: source },
+        } as AIGatewayLogDetailItem)}
+      />
+    );
+
+    const content = within(screen.getByRole('tabpanel', { name: 'Contenido' }));
+    expect(content.getByText(source)).toBeVisible();
+    await userEvent.click(content.getByRole('button'));
+    expect(copy).toHaveBeenCalledWith(source);
+  });
+
+  test('parses fenced JSON response content and falls back for invalid JSON', () => {
+    const { rerender } = render(
+      <AIGatewayLogDetail
+        item={mockDetail({
+          id: 'log_fenced_json',
+          workspaceId: 'workspace_1',
+          gatewayId: 'gateway_1',
+          inputToken: 12,
+          outputToken: 34,
+          cacheReadInputToken: 0,
+          cacheWriteInputToken: 0,
+          stream: true,
+          modelName: 'gpt-5',
+          modelProvider: 'openai',
+          status: 'Success',
+          duration: 234,
+          ttft: 56,
+          tpot: 78,
+          price: 0.001,
+          requestPayload: {},
+          responsePayload: {
+            content: '```json\n{"plan":{"scenes":[{"id":"B"}]}}\n```',
+          },
+          userId: null,
+          createdAt: '2026-08-29T00:00:00.000Z',
+          updatedAt: '2026-08-29T00:00:01.000Z',
+        } as AIGatewayLogDetailItem)}
+      />
+    );
+
+    expect(screen.getByText(/"id": "B"/)).toBeVisible();
+
+    rerender(
+      <AIGatewayLogDetail
+        item={mockDetail({
+          id: 'log_invalid_json',
+          workspaceId: 'workspace_1',
+          gatewayId: 'gateway_1',
+          inputToken: 12,
+          outputToken: 34,
+          cacheReadInputToken: 0,
+          cacheWriteInputToken: 0,
+          stream: true,
+          modelName: 'gpt-5',
+          modelProvider: 'openai',
+          status: 'Success',
+          duration: 234,
+          ttft: 56,
+          tpot: 78,
+          price: 0.001,
+          requestPayload: {},
+          responsePayload: {
+            content: '{"plan":',
+          },
+          userId: null,
+          createdAt: '2026-08-29T00:00:00.000Z',
+          updatedAt: '2026-08-29T00:00:01.000Z',
+        } as AIGatewayLogDetailItem)}
+      />
+    );
+
+    expect(screen.getByText('{"plan":')).toBeVisible();
+  });
+
+  test('extracts and parses JSON content from non-streaming OpenAI chat completion payloads', async () => {
+    render(
+      <AIGatewayLogDetail
+        item={mockDetail({
+          id: 'log_non_stream_json',
+          workspaceId: 'workspace_1',
+          gatewayId: 'gateway_1',
+          inputToken: 12,
+          outputToken: 34,
+          cacheReadInputToken: 0,
+          cacheWriteInputToken: 0,
+          stream: false,
+          modelName: 'gpt-5',
+          modelProvider: 'openai',
+          status: 'Success',
+          duration: 234,
+          ttft: -1,
+          tpot: -1,
+          price: 0.001,
+          requestPayload: {},
+          responsePayload: {
+            id: 'chatcmpl_json',
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: 'assistant',
+                  content: '{"plan":{"scenes":[{"id":"C","place":"Jardín"}]}}',
+                },
+                finish_reason: 'stop',
+              },
+            ],
+            usage: { total_tokens: 46 },
+          },
+          userId: null,
+          createdAt: '2026-08-29T00:00:00.000Z',
+          updatedAt: '2026-08-29T00:00:01.000Z',
+        } as AIGatewayLogDetailItem)}
+      />
+    );
+
+    expect(screen.getByRole('tab', { name: 'Contenido' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByText(/"place": "Jardín"/)).toBeVisible();
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Parámetros' }));
+    expect(screen.getByText(/"id": "chatcmpl_json"/)).toBeVisible();
   });
 });
