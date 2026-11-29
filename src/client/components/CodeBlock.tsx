@@ -35,9 +35,10 @@ export const CodeBlock: React.FC<{
         <code>{props.code}</code>
       </pre>
       <Button
-        className="absolute right-1 top-1 bg-opacity-50 opacity-0 transition-opacity group-hover:opacity-100 dark:bg-opacity-50"
+        className="absolute right-1 top-1 bg-opacity-50 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 dark:bg-opacity-50 [@media(hover:none)]:opacity-100"
         variant="outline"
         size="icon"
+        aria-label={t('Copy')}
         Icon={copied ? LuCopyCheck : LuCopy}
         onClick={handleCopy}
       />
