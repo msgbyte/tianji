@@ -19,6 +19,11 @@ vi.mock('./ArtifactSkillDialog', () => ({
   ArtifactSkillDialog: () => <button>Install Skill</button>,
 }));
 vi.mock('@tanstack/react-router', () => ({
+  Link: ({ to, children, ...props }: any) => (
+    <a href={to} {...props}>
+      {children}
+    </a>
+  ),
   useNavigate: () => mocks.navigate,
   useRouterState: () => ({ location: { pathname: '/artifacts/first' } }),
 }));
@@ -61,7 +66,7 @@ beforeEach(() => {
 });
 
 test('loads more metadata, preserves workspace links and selects links with query strings', async () => {
-  render(<ArtifactList />);
+  render(<ArtifactList inDrawer />);
   const item = screen.getByRole('button', { name: /First report/ });
   expect(item).toHaveAttribute('aria-current', 'page');
   fireEvent.click(item);
@@ -86,11 +91,11 @@ test('loads more metadata, preserves workspace links and selects links with quer
 });
 
 test('discards loaded pages when the workspace changes', () => {
-  const { rerender } = render(<ArtifactList />);
+  const { rerender } = render(<ArtifactList inDrawer />);
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   mocks.list.mockClear();
   mocks.workspaceId = 'workspace-b';
-  rerender(<ArtifactList />);
+  rerender(<ArtifactList inDrawer />);
   expect(mocks.list).toHaveBeenCalledTimes(1);
   expect(mocks.list).toHaveBeenCalledWith({
     workspaceId: 'workspace-b',
@@ -107,7 +112,7 @@ test('distinguishes request failure, loading and an empty workspace', () => {
     isLoading: false,
     refetch: mocks.refetch,
   });
-  const { rerender } = render(<ArtifactList />);
+  const { rerender } = render(<ArtifactList inDrawer />);
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Unable to load artifacts.'
   );
@@ -115,13 +120,27 @@ test('distinguishes request failure, loading and an empty workspace', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(mocks.refetch).toHaveBeenCalled();
   mocks.list.mockReturnValue({ isLoading: true });
-  rerender(<ArtifactList />);
+  rerender(<ArtifactList inDrawer />);
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByText(/No artifacts yet/)).toBeNull();
   mocks.list.mockReturnValue({
     data: { items: [], hasMore: false },
     isLoading: false,
   });
-  rerender(<ArtifactList />);
+  rerender(<ArtifactList inDrawer />);
   expect(screen.getByText(/No artifacts yet/)).toBeInTheDocument();
+});
+
+test('shows navigable collection rows and keeps skill installation available', () => {
+  render(<ArtifactList />);
+  expect(screen.getByRole('table')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: first.title })).toHaveAttribute(
+    'href',
+    first.path
+  );
+  expect(screen.getByRole('button', { name: 'Install Skill' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  expect(
+    screen.getByRole('link', { name: 'Second report' })
+  ).toBeInTheDocument();
 });
