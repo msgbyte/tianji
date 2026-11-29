@@ -96,7 +96,7 @@ export const WebsiteEventAnalysis: React.FC<{
         ) : (
           <TimeEventChart
             key={data.length}
-            className="h-[320px]"
+            className="aspect-auto h-[280px] w-full sm:h-[320px]"
             data={data}
             unit={time.unit}
             chartConfig={chartConfig}
