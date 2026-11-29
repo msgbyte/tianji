@@ -204,11 +204,15 @@ function PageComponent() {
           <section className="dashboard-panel">
             <WebsiteMetricsTable
               websiteId={websiteId}
-              type="device"
-              title={[t('Devices'), t('Visitors')]}
+              type="country"
+              title={[t('Country or Region'), t('Visitors')]}
               startAt={startAt}
               endAt={endAt}
             />
+
+            <div className="mt-2 text-center">
+              <WebsiteVisitorMapBtn websiteId={websiteId} />
+            </div>
           </section>
           <section className="dashboard-panel wide-panel">
             <WebsiteSimpleMap
@@ -220,15 +224,11 @@ function PageComponent() {
           <section className="dashboard-panel">
             <WebsiteMetricsTable
               websiteId={websiteId}
-              type="country"
-              title={[t('Country or Region'), t('Visitors')]}
+              type="device"
+              title={[t('Devices'), t('Visitors')]}
               startAt={startAt}
               endAt={endAt}
             />
-
-            <div className="mt-2 text-center">
-              <WebsiteVisitorMapBtn websiteId={websiteId} />
-            </div>
           </section>
 
           {/* UTM Analytics Section - Collapsible */}
