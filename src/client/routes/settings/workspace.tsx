@@ -267,7 +267,7 @@ function PageComponent() {
           {/* Compact Workspace Summary & Timezone Card */}
           <Card>
             <CardContent className="flex flex-wrap items-center justify-between gap-4 p-5">
-              <div className="flex items-center gap-3.5">
+              <div className="flex min-w-0 items-center gap-3.5 [overflow-wrap:anywhere]">
                 <div className="bg-primary text-primary-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-sm font-bold">
                   {getWorkspaceInitials(name)}
                 </div>
@@ -293,7 +293,7 @@ function PageComponent() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex max-w-full flex-wrap items-center gap-2.5">
                 <span className="text-muted-foreground text-sm">
                   {t('Timezone')}
                 </span>
@@ -303,7 +303,7 @@ function PageComponent() {
                     handleUpdateSettings('timezone', value)
                   }
                 >
-                  <SelectTrigger className="w-[240px]">
+                  <SelectTrigger className="w-60 max-w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -534,7 +534,7 @@ function PageComponent() {
                 <div>
                   <div className="flex items-center gap-2 text-left">
                     <Input
-                      className="w-60"
+                      className="w-60 min-w-0"
                       placeholder={t('New Workspace Name')}
                       value={renameWorkspaceName}
                       onChange={(e) => setRenameWorkspaceName(e.target.value)}
