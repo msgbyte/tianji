@@ -1,11 +1,11 @@
-import { Button, message, Spin, Switch } from 'antd';
+import { Switch } from 'antd';
+import { Button } from '../ui/button';
 import React from 'react';
 import { flushSync } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { SyncOutlined } from '@ant-design/icons';
+import { LuRefreshCw } from 'react-icons/lu';
 import { DateFilter } from '../DateFilter';
 import { WebsiteInfo } from '../../api/model/website';
-import { getDateArray } from '../../utils/date';
 import { useEventWithLoading } from '../../hooks/useEvent';
 import { MetricCard } from '../MetricCard';
 import { formatNumber, formatShortTime } from '../../utils/common';
@@ -20,6 +20,7 @@ import { TimeEventChart } from '../chart/TimeEventChart';
 import { Link } from '@tanstack/react-router';
 import { LoadingView } from '../LoadingView';
 import { toast } from 'sonner';
+import { WebsiteMetricsTable } from './WebsiteMetricsTable';
 
 export const WebsiteOverview: React.FC<{
   website: WebsiteInfo;
@@ -35,75 +36,71 @@ export const WebsiteOverview: React.FC<{
     (state) => state.showPreviousPeriod
   );
 
-  const {
-    data: chartData = [],
-    isLoading: isLoadingPageview,
-  } = trpc.insights.query.useQuery(
-    {
-      workspaceId: website.workspaceId,
-      insightId: website.id,
-      insightType: 'website',
-      metrics: [
-        { name: '$page_view', math: 'events', alias: 'A' },
-        { name: '$page_view', math: 'sessions', alias: 'B' },
-      ],
-      filters: [],
-      groups: [],
-      time: {
-        startAt: startDate.valueOf(),
-        endAt: endDate.valueOf(),
-        unit,
+  const { data: chartData = [], isLoading: isLoadingPageview } =
+    trpc.insights.query.useQuery(
+      {
+        workspaceId: website.workspaceId,
+        insightId: website.id,
+        insightType: 'website',
+        metrics: [
+          { name: '$page_view', math: 'events', alias: 'A' },
+          { name: '$page_view', math: 'sessions', alias: 'B' },
+        ],
+        filters: [],
+        groups: [],
+        time: {
+          startAt: startDate.valueOf(),
+          endAt: endDate.valueOf(),
+          unit,
+          timezone: getUserTimezone(),
+        },
+      },
+      {
+        select(data) {
+          const pvSeries = data?.[0]?.data ?? [];
+          const uvSeries = data?.[1]?.data ?? [];
+
+          const pvMap = new Map<string, number>(
+            pvSeries.map((d) => [d.date, Number(d.value) || 0])
+          );
+          const uvMap = new Map<string, number>(
+            uvSeries.map((d) => [d.date, Number(d.value) || 0])
+          );
+
+          const dates: string[] = pvSeries.map((d) => d.date);
+
+          return dates.map((date) => ({
+            pv: pvMap.get(date) ?? 0,
+            uv: uvMap.get(date) ?? 0,
+            date,
+          }));
+        },
+        trpc: {
+          context: {
+            skipBatch: true,
+          },
+        },
+      }
+    );
+
+  const { data: stats, isLoading: isLoadingStats } =
+    trpc.website.stats.useQuery(
+      {
+        workspaceId: website.workspaceId,
+        websiteId: website.id,
+        startAt: startDate.unix() * 1000,
+        endAt: endDate.unix() * 1000,
         timezone: getUserTimezone(),
+        unit,
       },
-    },
-    {
-      select(data) {
-        const pvSeries = data?.[0]?.data ?? [];
-        const uvSeries = data?.[1]?.data ?? [];
-
-        const pvMap = new Map<string, number>(
-          pvSeries.map((d) => [d.date, Number(d.value) || 0])
-        );
-        const uvMap = new Map<string, number>(
-          uvSeries.map((d) => [d.date, Number(d.value) || 0])
-        );
-
-        const dates: string[] = pvSeries.map((d) => d.date);
-
-        return dates.map((date) => ({
-          pv: pvMap.get(date) ?? 0,
-          uv: uvMap.get(date) ?? 0,
-          date,
-        }));
-      },
-      trpc: {
-        context: {
-          skipBatch: true,
+      {
+        trpc: {
+          context: {
+            skipBatch: true,
+          },
         },
-      },
-    }
-  );
-
-  const {
-    data: stats,
-    isLoading: isLoadingStats,
-  } = trpc.website.stats.useQuery(
-    {
-      workspaceId: website.workspaceId,
-      websiteId: website.id,
-      startAt: startDate.unix() * 1000,
-      endAt: endDate.unix() * 1000,
-      timezone: getUserTimezone(),
-      unit,
-    },
-    {
-      trpc: {
-        context: {
-          skipBatch: true,
-        },
-      },
-    }
-  );
+      }
+    );
 
   const [handleRefresh, isRefreshing] = useEventWithLoading(async () => {
     // Commit the new time range before refetching the active queries.
@@ -147,15 +144,19 @@ export const WebsiteOverview: React.FC<{
 
   return (
     <LoadingView isLoading={loading}>
-      <div className="flex flex-col-reverse sm:flex-row">
-        <div className="flex flex-1 flex-col gap-2 text-2xl font-bold sm:flex-row sm:items-center">
-          <span className="mr-2" title={website.domain ?? ''}>
-            {website.name}
-          </span>
-
+      <div className="dashboard-toolbar website-toolbar">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className={actions ? 'sr-only' : 'text-sm font-semibold'}>
+            {t('Overview')}
+          </h2>
+          {actions}
+          <WebsiteOnlineCount
+            workspaceId={website.workspaceId}
+            websiteId={website.id}
+          />
           {website.monitorId && (
             <Link
-              className="w-20 cursor-pointer"
+              className="w-20"
               to="/monitor/$monitorId"
               params={{ monitorId: website.monitorId }}
             >
@@ -165,53 +166,56 @@ export const WebsiteOverview: React.FC<{
               />
             </Link>
           )}
-
-          <div className="text-base font-normal">
-            <WebsiteOnlineCount
-              workspaceId={website.workspaceId}
-              websiteId={website.id}
-            />
-          </div>
         </div>
-
-        <div>{actions}</div>
-      </div>
-
-      <div className="mb-10 flex flex-wrap justify-between">
-        <div className="flex-1">{stats && <MetricsBar stats={stats} />}</div>
-
-        <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-1/3">
-          <div className="mr-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="text-muted-foreground flex items-center gap-2 text-xs">
             <Switch
+              size="small"
               checked={showPreviousPeriod}
               onChange={(checked) =>
-                useGlobalStateStore.setState({
-                  showPreviousPeriod: checked,
-                })
+                useGlobalStateStore.setState({ showPreviousPeriod: checked })
               }
             />
-            <span className="ml-1">{t('Previous period')}</span>
-          </div>
-
+            {t('Previous period')}
+          </label>
+          {showDateFilter && <DateFilter className="h-8 text-xs" />}
           <Button
-            size="large"
+            className="h-8 w-8"
+            size="icon"
+            variant="outline"
             aria-label={t('Refresh')}
-            icon={<SyncOutlined />}
-            loading={isRefreshing}
             disabled={isRefreshing}
             onClick={handleRefresh}
-          />
-
-          {showDateFilter && (
-            <div>
-              <DateFilter />
-            </div>
-          )}
+          >
+            <LuRefreshCw className={isRefreshing ? 'animate-spin' : ''} />
+          </Button>
         </div>
       </div>
-
-      <div>
-        <TimeEventChart data={chartData} unit={unit} />
+      {stats && <MetricsBar stats={stats} />}
+      <div className="dashboard-grid">
+        <section className="dashboard-panel">
+          <h2>{t('Traffic over time')}</h2>
+          <TimeEventChart
+            className="dashboard-chart aspect-auto h-[214px] w-full"
+            data={chartData}
+            unit={unit}
+            chartConfig={{
+              pv: { label: t('Page views'), color: '#0d9488' },
+              uv: { label: t('Visitors'), color: '#94a3b8' },
+            }}
+          />
+        </section>
+        <section className="dashboard-panel dashboard-referrers">
+          <h2>{t('Top referrers')}</h2>
+          <WebsiteMetricsTable
+            variant="ranking"
+            websiteId={website.id}
+            type="referrer"
+            title={[t('Source'), t('Views')]}
+            startAt={startDate.valueOf()}
+            endAt={endDate.valueOf()}
+          />
+        </section>
       </div>
     </LoadingView>
   );
@@ -227,7 +231,7 @@ const MetricsBar: React.FC<{
   const prevBouncesNum = Math.min(uniques.prev, bounces.prev) / uniques.prev;
 
   return (
-    <div className="flex w-full flex-wrap gap-5">
+    <div className="dashboard-metrics">
       <MetricCard
         label={t('views')}
         value={pageviews.value}

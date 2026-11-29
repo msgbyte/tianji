@@ -13,6 +13,7 @@ type MetricsItemType = AppRouterOutput['website']['metrics'][number];
 
 interface MetricsTableProps {
   websiteId: string;
+  variant?: 'table' | 'ranking';
   title: [React.ReactNode, string];
   type:
     | 'url'
@@ -35,7 +36,7 @@ interface MetricsTableProps {
 }
 export const WebsiteMetricsTable: React.FC<MetricsTableProps> = React.memo(
   (props) => {
-    const { websiteId, title, type, startAt, endAt } = props;
+    const { websiteId, title, type, startAt, endAt, variant = 'table' } = props;
     const workspaceId = useCurrentWorkspaceId();
     const { t } = useTranslation();
     const countryMap = useCountryMap();
@@ -56,18 +57,19 @@ export const WebsiteMetricsTable: React.FC<MetricsTableProps> = React.memo(
     });
 
     const total = sum(metrics.map((m) => m.y));
+    const renderLabel = (value: string) =>
+      value ? (
+        <span title={value}>{labelMap[value] ?? value}</span>
+      ) : (
+        <span className="italic opacity-60">{t('(None)')}</span>
+      );
 
     const columns: ColumnsType<MetricsItemType> = [
       {
         title: title[0],
         dataIndex: 'x',
         ellipsis: true,
-        render: (val) =>
-          val ? (
-            <span title={val}>{labelMap[val] ?? val}</span>
-          ) : (
-            <span className="italic opacity-60">{t('(None)')}</span>
-          ),
+        render: renderLabel,
       },
       {
         title: title[1],
@@ -75,14 +77,14 @@ export const WebsiteMetricsTable: React.FC<MetricsTableProps> = React.memo(
         width: 100,
         align: 'center',
         render: (val) => {
-          const percent = (Number(val) / total) * 100;
+          const percent = total > 0 ? (Number(val) / total) * 100 : 0;
 
           return (
             <div className="flex">
               <div className="w-12 text-right">{formatNumber(val)}</div>
               <div className="relative ml-1 inline-block w-12 border-l px-1">
                 <div
-                  className="pointer-events-none absolute left-0 top-0 h-full bg-blue-300 bg-opacity-25"
+                  className="pointer-events-none absolute left-0 top-0 h-full bg-teal-500/10"
                   style={{ width: `${percent}%` }}
                 />
                 <span>{percent.toFixed(0)}%</span>
@@ -93,12 +95,41 @@ export const WebsiteMetricsTable: React.FC<MetricsTableProps> = React.memo(
       },
     ];
 
+    const rankingColumns: ColumnsType<MetricsItemType> = [
+      {
+        dataIndex: 'x',
+        render: (value, item) => (
+          <div className="py-1">
+            <div className="mb-2 flex items-center justify-between gap-4">
+              <span className="min-w-0 truncate">{renderLabel(value)}</span>
+              <span className="text-muted-foreground text-[11px] tabular-nums">
+                {formatNumber(item.y)}
+              </span>
+            </div>
+            <div
+              className="bg-muted h-[3px] overflow-hidden rounded-full"
+              aria-hidden
+            >
+              <div
+                className="bg-muted-foreground/40 h-full rounded-full"
+                style={{ width: `${total > 0 ? (item.y / total) * 100 : 0}%` }}
+              />
+            </div>
+          </div>
+        ),
+      },
+    ];
+
     return (
       <LoadingView isLoading={isLoading}>
         <Table
+          className={
+            variant === 'ranking' ? 'website-metric-ranking' : undefined
+          }
+          showHeader={variant !== 'ranking'}
           rowKey="x"
           dataSource={metrics}
-          columns={columns}
+          columns={variant === 'ranking' ? rankingColumns : columns}
           pagination={{
             pageSize: 10,
             hideOnSinglePage: true,
