@@ -618,7 +618,7 @@ export async function finishOpenAIResponsesGatewayLog(args: {
     },
   });
 
-  checkQuotaAlert(args.workspaceId, args.gatewayId, Number(price)).catch(
+  await checkQuotaAlert(args.workspaceId, args.gatewayId, Number(price)).catch(
     (error) => {
       logger.error('Error checking quota alert:', error);
     }

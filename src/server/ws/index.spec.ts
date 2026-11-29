@@ -213,7 +213,13 @@ describe('AI Gateway Responses WebSocket', () => {
         socket.send(
           JSON.stringify({
             type: 'response.output_text.delta',
-            response_id: 'resp_1',
+            response_id: 'resp_other',
+            delta: 'another response',
+          })
+        );
+        socket.send(
+          JSON.stringify({
+            type: 'response.output_text.delta',
             delta: 'pong',
           })
         );
@@ -294,6 +300,7 @@ describe('AI Gateway Responses WebSocket', () => {
       });
       expect(received.map((event: any) => event.type)).toEqual([
         'response.created',
+        'response.output_text.delta',
         'response.output_text.delta',
         type,
       ]);
@@ -386,7 +393,13 @@ describe('AI Gateway Responses WebSocket', () => {
     }
   });
 
-  test('waits for active response logs while closing', async () => {
+  test.each([
+    {
+      type: 'response.done',
+      response: { id: 'resp_shutdown', status: 'completed' },
+    },
+    { type: 'error', code: 'server_error', message: 'Upstream failed' },
+  ])('delivers $type and waits for its log while closing', async (terminal) => {
     aiGatewayMocks.resolveModelApiKey.mockResolvedValue({
       gatewayInfo: null,
       modelApiKey: 'upstream-key',
@@ -431,24 +444,55 @@ describe('AI Gateway Responses WebSocket', () => {
       );
       await upstreamReceived;
 
+      const received: string[] = [];
+      client.on('message', (data) =>
+        received.push(JSON.parse(data.toString()).type)
+      );
+      const disconnected = once(client, 'close');
+      const idle = new WebSocket(client.url);
+      await once(idle, 'open');
+      const idleClosed = once(idle, 'close');
       let closed = false;
       const closing = proxyWss.close().then(() => {
         closed = true;
       });
+      expect((await idleClosed)[0]).toBe(1001);
+      const rejectedUpgrade = new WebSocket(client.url);
+      const [upgradeError] = await once(rejectedUpgrade, 'error');
+      expect(upgradeError.message).toContain('503');
+      client.send(
+        JSON.stringify({ type: 'response.create', model: 'gpt-5-mini' })
+      );
+      const [rejectedCreate] = await once(client, 'message');
+      expect(JSON.parse(rejectedCreate.toString()).error.message).toMatch(
+        /shutting down/i
+      );
+      const [upstream] = upstreamWss.clients;
+      upstream.send(
+        JSON.stringify({
+          type: 'response.created',
+          response: { id: 'resp_shutdown' },
+        })
+      );
+      upstream.send(JSON.stringify(terminal));
       await vi.waitFor(() => {
         expect(aiGatewayMocks.finishLog).toHaveBeenCalledWith(
           expect.objectContaining({
             logId: 'log_shutdown',
-            error: expect.any(Error),
+            error: terminal.type === 'error' ? terminal : undefined,
+            response: terminal.response,
           })
         );
       });
+      expect((await disconnected)[0]).toBe(1001);
+      expect(received).toEqual(['error', 'response.created', terminal.type]);
       expect(closed).toBe(false);
 
       finishLog?.();
       await closing;
       expect(closed).toBe(true);
     } finally {
+      finishLog?.();
       client.terminate();
       for (const socket of upstreamWss.clients) socket.terminate();
       proxyWss.close();

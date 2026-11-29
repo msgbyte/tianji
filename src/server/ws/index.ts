@@ -3,6 +3,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import { Server as HTTPServer, type IncomingMessage } from 'http';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { WebSocket, WebSocketServer } from 'ws';
+import type { Duplex } from 'node:stream';
 import { jwtVerify } from '../middleware/auth.js';
 import { cleanupSocketSubscriptions, socketEventBus } from './shared.js';
 import { isCuid } from '../utils/common.js';
@@ -110,8 +111,6 @@ type ResponsesLogState = {
   startedAt: number;
   ttft: number;
   outputContent: string;
-  responseId?: string;
-  settled: boolean;
 };
 
 function sendResponsesWebSocketError(socket: WebSocket, error: unknown) {
@@ -250,39 +249,24 @@ function bridgeAIGatewayResponsesWebSocket(
     trackFinalization: (finalization: Promise<void>) => void;
   }
 ) {
-  const states = new Set<ResponsesLogState>();
-  const pendingStates: ResponsesLogState[] = [];
-  const statesByResponseId = new Map<string, ResponsesLogState>();
+  let active: { responseId?: string; log?: ResponsesLogState } | undefined;
+  let draining = false;
 
-  const findState = (event: any) => {
-    const responseId =
-      typeof event?.response_id === 'string'
-        ? event.response_id
-        : typeof event?.response?.id === 'string'
-          ? event.response.id
-          : undefined;
-
-    return responseId ? statesByResponseId.get(responseId) : undefined;
+  const closeIfIdle = () => {
+    if (draining && !active && args.downstream.readyState === WebSocket.OPEN) {
+      args.downstream.close(1001, 'Server shutting down');
+    }
   };
 
-  const finishState = (
-    state: ResponsesLogState,
-    result: { response?: any; error?: unknown } = {}
-  ) => {
-    if (state.settled) {
-      return;
-    }
-
-    state.settled = true;
-    states.delete(state);
-    if (state.responseId) statesByResponseId.delete(state.responseId);
-    const pendingIndex = pendingStates.indexOf(state);
-    if (pendingIndex !== -1) pendingStates.splice(pendingIndex, 1);
+  const finishResponse = (result: { response?: any; error?: unknown }) => {
+    const state = active?.log;
+    active = undefined;
+    if (!state) return;
 
     const finalization = state.log
       .then(async ({ id: logId }) => {
         const success = result.error === undefined;
-        await Promise.all([
+        const writes = await Promise.allSettled([
           finishOpenAIResponsesGatewayLog({
             logId,
             workspaceId: args.workspaceId,
@@ -311,6 +295,9 @@ function bridgeAIGatewayResponsesWebSocket(
               })
             : Promise.resolve(),
         ]);
+        for (const write of writes) {
+          if (write.status === 'rejected') throw write.reason;
+        }
       })
       .catch((error) => {
         logger.error('[AI Gateway] Failed to finish Responses WebSocket log', {
@@ -318,12 +305,6 @@ function bridgeAIGatewayResponsesWebSocket(
         });
       });
     args.trackFinalization(finalization);
-  };
-
-  const failOpenStates = (error: unknown) => {
-    for (const state of [...states]) {
-      finishState(state, { error });
-    }
   };
 
   args.downstream.on('message', (data, isBinary) => {
@@ -337,7 +318,14 @@ function bridgeAIGatewayResponsesWebSocket(
     try {
       const event = JSON.parse(message);
       if (event?.type === 'response.create') {
-        if (states.size > 0) {
+        if (draining) {
+          sendResponsesWebSocketError(
+            args.downstream,
+            new Error('Server shutting down')
+          );
+          return;
+        }
+        if (active) {
           sendResponsesWebSocketError(
             args.downstream,
             new Error('A response is already in progress on this WebSocket')
@@ -345,6 +333,8 @@ function bridgeAIGatewayResponsesWebSocket(
           return;
         }
 
+        // Even a create outside our logging schema is forwarded to the provider.
+        active = {};
         const payload = openaiResponsesRequestSchema.safeParse(event);
         if (payload.success) {
           const modelName = args.modelOverride || payload.data.model;
@@ -352,7 +342,7 @@ function bridgeAIGatewayResponsesWebSocket(
             ...event,
             model: modelName,
           });
-          const state: ResponsesLogState = {
+          active.log = {
             log: createAIGatewayPendingLog({
               workspaceId: args.workspaceId,
               gatewayId: args.gatewayId,
@@ -367,11 +357,10 @@ function bridgeAIGatewayResponsesWebSocket(
             startedAt: Date.now(),
             ttft: -1,
             outputContent: '',
-            settled: false,
           };
+          // A long-running response may finish well after the log insert fails.
+          void active.log.log.catch(() => {});
 
-          states.add(state);
-          pendingStates.push(state);
           promAIGatewayRequestCounter.inc({
             modelProvider: args.modelProvider,
           });
@@ -403,64 +392,49 @@ function bridgeAIGatewayResponsesWebSocket(
 
     try {
       const event = JSON.parse(data.toString());
-      let state = findState(event);
-
-      if (
-        !state &&
-        (event?.type === 'response.created' ||
-          event?.type === 'response.done' ||
-          event?.type === 'response.completed' ||
-          event?.type === 'response.failed' ||
-          event?.type === 'response.incomplete')
-      ) {
-        state = pendingStates.shift();
+      if (!active) return;
+      const responseId =
+        typeof event.response?.id === 'string'
+          ? event.response.id
+          : typeof event.response_id === 'string'
+            ? event.response_id
+            : undefined;
+      const failed =
+        event.type === 'error' ||
+        event.type === 'response.failed' ||
+        event.type === 'response.incomplete' ||
+        (event.type === 'response.done' &&
+          ['failed', 'incomplete', 'cancelled'].includes(event.response?.status));
+      const terminal =
+        failed ||
+        event.type === 'response.done' ||
+        event.type === 'response.completed';
+      if (active.responseId) {
+        if (responseId && responseId !== active.responseId) return;
+      } else if (event.type !== 'response.created' && !terminal) {
+        return;
       }
-      if (event?.type === 'error' && !state) {
-        state = pendingStates[0];
-      }
+      if (responseId) active.responseId = responseId;
 
+      const state = active.log;
       if (state) {
-        const responseId =
-          typeof event?.response?.id === 'string'
-            ? event.response.id
-            : typeof event?.response_id === 'string'
-              ? event.response_id
-              : undefined;
-        if (responseId) {
-          state.responseId = responseId;
-          statesByResponseId.set(responseId, state);
-          const pendingIndex = pendingStates.indexOf(state);
-          if (pendingIndex !== -1) pendingStates.splice(pendingIndex, 1);
-        }
         if (state.ttft === -1) {
           state.ttft = Date.now() - state.startedAt;
         }
         state.outputContent += getOpenAIResponsesStreamDelta(event);
+      }
 
-        const failedDone =
-          event.type === 'response.done' &&
-          ['failed', 'incomplete', 'cancelled'].includes(event.response?.status);
-
-        if (
-          event.type === 'response.completed' ||
-          (event.type === 'response.done' && !failedDone)
-        ) {
-          finishState(state, { response: event.response });
-        } else if (
-          failedDone ||
-          event.type === 'response.failed' ||
-          event.type === 'response.incomplete' ||
-          event.type === 'error'
-        ) {
-          finishState(state, {
-            response: event.response,
-            error:
-              event.response?.error ??
+      if (terminal) {
+        finishResponse({
+          response: event.response,
+          error: failed
+            ? event.response?.error ??
               event.response?.incomplete_details ??
               event.error ??
-              event,
-          });
-        }
+              event
+            : undefined,
+        });
+        closeIfIdle();
       }
     } catch {
       // The frame was already forwarded byte-for-byte to the client.
@@ -468,7 +442,7 @@ function bridgeAIGatewayResponsesWebSocket(
   });
 
   args.downstream.on('close', () => {
-    failOpenStates(new Error('Client closed the Responses WebSocket'));
+    finishResponse({ error: new Error('Client closed the Responses WebSocket') });
     if (args.upstream.readyState === WebSocket.OPEN) {
       args.upstream.close();
     } else if (args.upstream.readyState === WebSocket.CONNECTING) {
@@ -476,7 +450,9 @@ function bridgeAIGatewayResponsesWebSocket(
     }
   });
   args.upstream.on('close', () => {
-    failOpenStates(new Error('Upstream closed the Responses WebSocket'));
+    finishResponse({
+      error: new Error('Upstream closed the Responses WebSocket'),
+    });
     if (args.downstream.readyState < WebSocket.CLOSING) {
       args.downstream.close();
     }
@@ -484,7 +460,7 @@ function bridgeAIGatewayResponsesWebSocket(
   args.upstream.on('error', (error) => {
     logger.error('[AI Gateway] Responses WebSocket upstream error', error);
     sendResponsesWebSocketError(args.downstream, error);
-    failOpenStates(error);
+    finishResponse({ error });
     if (args.downstream.readyState < WebSocket.CLOSING) {
       args.downstream.close(1011, 'Upstream WebSocket error');
     }
@@ -492,6 +468,10 @@ function bridgeAIGatewayResponsesWebSocket(
   args.downstream.on('error', (error) => {
     logger.warn('[AI Gateway] Responses WebSocket client error', error);
   });
+  return () => {
+    draining = true;
+    closeIfIdle();
+  };
 }
 
 export function initAIGatewayResponsesWebSocket(
@@ -502,10 +482,18 @@ export function initAIGatewayResponsesWebSocket(
     noServer: true,
     maxPayload: RESPONSES_WEBSOCKET_MAX_PAYLOAD,
   });
-  const pendingFinalizations = new Set<Promise<void>>();
-  const trackFinalization = (finalization: Promise<void>) => {
+  let closing: Promise<void> | undefined;
+  const drains = new Set<() => void>();
+  const handshakes = new Set<Duplex>();
+  const rejectUpgrade = (socket: Duplex) => {
+    socket.end(
+      'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'
+    );
+  };
+  const pendingFinalizations = new Set<Promise<unknown>>();
+  const trackFinalization = (finalization: Promise<unknown>) => {
     pendingFinalizations.add(finalization);
-    void finalization.finally(() => pendingFinalizations.delete(finalization));
+    return finalization.finally(() => pendingFinalizations.delete(finalization));
   };
 
   httpServer.on('upgrade', async (request, socket, head) => {
@@ -514,6 +502,11 @@ export function initAIGatewayResponsesWebSocket(
       return;
     }
 
+    if (closing) {
+      rejectUpgrade(socket);
+      return;
+    }
+    handshakes.add(socket);
     let upstream: WebSocket | undefined;
     try {
       const requestApiKey = String(request.headers.authorization ?? '').replace(
@@ -537,6 +530,7 @@ export function initAIGatewayResponsesWebSocket(
           });
         }
 
+        if (closing || socket.destroyed) return;
         let upstreamUrl: string;
         try {
           upstreamUrl = resolveResponsesWebSocketUrl(
@@ -602,6 +596,7 @@ export function initAIGatewayResponsesWebSocket(
         const handshakeAttempts: AIRouterAttemptSummary[] = [];
 
         for (const candidate of candidates) {
+          if (closing || socket.destroyed) return;
           try {
             const candidateTarget = buildAIRouterResponsesTarget({
               workspaceId: path.workspaceId,
@@ -642,23 +637,26 @@ export function initAIGatewayResponsesWebSocket(
         }
 
         if (!target || !upstream) {
+          if (closing || socket.destroyed) return;
           const error = Object.assign(
             new Error('No AI Router gateway accepted the WebSocket handshake'),
             { statusCode: 502 }
           );
-          await createAIRouterResponsesWebSocketLog({
-            workspaceId: path.workspaceId,
-            routerId: path.routerId,
-            handshakeAttempts,
-            success: false,
-            error,
-            duration: Date.now() - startedAt,
-          });
+          await trackFinalization(
+            createAIRouterResponsesWebSocketLog({
+              workspaceId: path.workspaceId,
+              routerId: path.routerId,
+              handshakeAttempts,
+              success: false,
+              error,
+              duration: Date.now() - startedAt,
+            })
+          );
           throw error;
         }
       }
 
-      if (socket.destroyed) {
+      if (closing || socket.destroyed) {
         upstream.terminate();
         return;
       }
@@ -666,15 +664,18 @@ export function initAIGatewayResponsesWebSocket(
       const connectedUpstream = upstream;
       wss.handleUpgrade(request, socket, head, (downstream) => {
         wss.emit('connection', downstream, request);
-        bridgeAIGatewayResponsesWebSocket({
+        const drain = bridgeAIGatewayResponsesWebSocket({
           downstream,
           upstream: connectedUpstream,
           trackFinalization,
           ...target,
         });
+        drains.add(drain);
+        downstream.once('close', () => drains.delete(drain));
       });
     } catch (error) {
       upstream?.terminate();
+      if (closing || socket.destroyed) return;
       logger.warn('[AI Gateway] Responses WebSocket upgrade failed', {
         error,
       });
@@ -696,18 +697,20 @@ export function initAIGatewayResponsesWebSocket(
         `HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\n\r\n`
       );
       socket.destroy();
+    } finally {
+      handshakes.delete(socket);
     }
   });
 
-  let closing: Promise<void> | undefined;
   return {
     close: () =>
       (closing ??= (async () => {
-        for (const client of wss.clients) client.terminate();
+        for (const socket of handshakes) rejectUpgrade(socket);
+        for (const drain of drains) drain();
         await new Promise<void>((resolve, reject) => {
           wss.close((error) => (error ? reject(error) : resolve()));
         });
-        await Promise.all(pendingFinalizations);
+        await Promise.allSettled(pendingFinalizations);
       })()),
   };
 }
