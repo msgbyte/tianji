@@ -144,6 +144,7 @@ function PageComponent() {
                 variant="outline"
                 size="icon"
                 Icon={LuPencil}
+                aria-label={t('Edit API key description')}
                 onClick={() => {
                   setEditingApiKey(props.row.original);
                   setDescription(props.row.original.description || '');
@@ -157,7 +158,12 @@ function PageComponent() {
                   refetchApiKeys();
                 }}
               >
-                <Button variant="outline" size="icon" Icon={LuTrash} />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  Icon={LuTrash}
+                  aria-label={t('Delete API key')}
+                />
               </AlertConfirm>
             </div>
           );
@@ -199,6 +205,7 @@ function PageComponent() {
 
                   <Button
                     Icon={LuPlus}
+                    aria-label={t('Generate API key')}
                     size="icon"
                     variant="outline"
                     onClick={handleGenerateApiKey}
@@ -225,6 +232,7 @@ function PageComponent() {
           <div className="grid gap-4 py-4">
             <Textarea
               id="description"
+              aria-label={t('Description')}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

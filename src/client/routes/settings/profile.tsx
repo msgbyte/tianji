@@ -32,7 +32,7 @@ function PageComponent() {
   return (
     <CommonWrapper header={<CommonHeader title={t('Profile')} />}>
       <ScrollArea className="h-full overflow-hidden p-4">
-        <div className="space-y-4">
+        <div className="max-w-3xl space-y-4">
           <Card>
             <Form layout="vertical">
               <Form.Item label={t('Current Workspace Id')}>
@@ -47,7 +47,7 @@ function PageComponent() {
               </Form.Item>
               <Form.Item label={t('Password')}>
                 <Button
-                  variant="destructive"
+                  variant="outline"
                   onClick={() => setOpenChangePassword(true)}
                 >
                   {t('Change Password')}
