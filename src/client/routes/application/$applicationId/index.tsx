@@ -15,8 +15,8 @@ import {
   useHasWritePermission,
 } from '@/store/user';
 import { routeAuthBeforeLoad } from '@/utils/route';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { LuPencil, LuTrash } from 'react-icons/lu';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { LuArrowLeft, LuPencil, LuTrash } from 'react-icons/lu';
 import { useTranslation } from '@i18next-toolkit/react';
 import { ApplicationOverviewCard } from '@/components/application/ApplicationOverviewCard';
 import { ApplicationDetailCard } from '@/components/application/ApplicationDetailCard';
@@ -24,7 +24,6 @@ import { ApplicationStatsChart } from '@/components/application/ApplicationStats
 import { AlertConfirm } from '@/components/AlertConfirm';
 import { message } from 'antd';
 import { ApplicationCompareTab } from '@/components/application/ApplicationCompareTab';
-import { ApplicationVersionChart } from '@/components/application/ApplicationVersionChart';
 import { ApplicationCountryChart } from '@/components/application/ApplicationCountryChart';
 import { ApplicationOSChart } from '@/components/application/ApplicationOSChart';
 import { ApplicationUsageBtn } from '@/components/application/ApplicationUsageBtn';
@@ -84,6 +83,13 @@ function PageComponent() {
       header={
         <CommonHeader
           title={application.name}
+          desc={application.id}
+          back={
+            <Link to="/application/overview">
+              <LuArrowLeft />
+              {t('All applications')}
+            </Link>
+          }
           actions={
             <div className="space-x-2">
               <ApplicationUsageBtn applicationId={applicationId} />
@@ -93,6 +99,7 @@ function PageComponent() {
                     size="icon"
                     variant="outline"
                     Icon={LuPencil}
+                    aria-label={t('Edit Application')}
                     onClick={() =>
                       navigate({
                         to: '/application/$applicationId/edit',
@@ -110,7 +117,12 @@ function PageComponent() {
                       )}
                       onConfirm={handleDeleteApplication}
                     >
-                      <Button size="icon" variant="outline" Icon={LuTrash} />
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        Icon={LuTrash}
+                        aria-label={t('Delete Application')}
+                      />
                     </AlertConfirm>
                   )}
                 </>
@@ -137,10 +149,12 @@ function PageComponent() {
             )}
             {application.applicationStoreInfos.some(
               (info) => info.storeType === 'appstore'
-            ) && <TabsTrigger value="appstore">App Store</TabsTrigger>}
+            ) && <TabsTrigger value="appstore">{t('App Store')}</TabsTrigger>}
             {application.applicationStoreInfos.some(
               (info) => info.storeType === 'googleplay'
-            ) && <TabsTrigger value="googleplay">Google Play</TabsTrigger>}
+            ) && (
+              <TabsTrigger value="googleplay">{t('Google Play')}</TabsTrigger>
+            )}
           </TabsList>
 
           {/* Overview tab content */}
@@ -149,8 +163,7 @@ function PageComponent() {
               <ApplicationStatsChart applicationId={applicationId} />
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-              <ApplicationVersionChart applicationId={applicationId} />
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <ApplicationCountryChart applicationId={applicationId} />
               <ApplicationOSChart applicationId={applicationId} />
             </div>

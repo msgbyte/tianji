@@ -113,7 +113,10 @@ export const ApplicationEventsChart: React.FC<ApplicationEventsChartProps> = ({
         <span>{t('Events')}</span>
         <span>{t('Sessions')}</span>
       </div>
-      <ChartContainer config={chartConfig} className="aspect-auto h-80 w-full">
+      <ChartContainer
+        config={chartConfig}
+        className="aspect-auto h-[240px] w-full"
+      >
         <ComposedChart
           data={chartData}
           accessibilityLayer

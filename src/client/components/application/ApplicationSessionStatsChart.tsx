@@ -111,7 +111,7 @@ export const ApplicationSessionStatsChart: React.FC<ApplicationSessionStatsChart
 
     return (
       <Card>
-        <CardHeader className="flex-row items-baseline justify-between space-y-0">
+        <CardHeader className="flex-row flex-wrap items-baseline justify-between gap-2 space-y-0">
           <CardTitle>{props.header ?? title}</CardTitle>
           <span className="text-muted-foreground text-xs tabular-nums">
             {total.toLocaleString()} {t('Sessions')}

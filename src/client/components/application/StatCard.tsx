@@ -24,20 +24,20 @@ export const StatCard: React.FC<StatCardProps> = React.memo((props) => {
   return (
     <div
       className={cn(
-        'flex-1 border-b p-4',
+        'min-w-0 flex-1 basis-40 p-4',
         borderRight && 'border-border border-r',
         className
       )}
     >
       <div className="flex flex-col">
-        <span className="text-muted-foreground text-sm">{label}</span>
-        <div className="mt-1 flex items-center justify-between">
-          <span className="text-2xl font-bold">
+        <span className="text-muted-foreground text-[11px]">{label}</span>
+        <div className="mt-1 flex flex-col items-start gap-1">
+          <span className="text-[27px] font-semibold tabular-nums tracking-tight">
             {formatter ? formatter(curr) : curr.toLocaleString()}
           </span>
           {diff !== 0 && (
             <div
-              className={`flex items-center ${diff > 0 ? 'text-green-500' : 'text-red-500'}`}
+              className={`flex items-center text-[10px] ${diff > 0 ? 'text-teal-700 dark:text-teal-400' : 'text-rose-600 dark:text-rose-400'}`}
             >
               {diff > 0 ? (
                 <LuArrowUp className="mr-1" />
