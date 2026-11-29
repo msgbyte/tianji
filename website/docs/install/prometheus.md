@@ -71,3 +71,18 @@ histogram_quantile(0.95,
 Procedure errors include validation and authorization failures, not just server errors. These metrics have no HTTP `code` label. A mixed-result HTTP batch can return `207`, and a streaming batch can return `200` even when a procedure fails; use `status="error"` to find those failures. Requests rejected before the procedure metrics middleware runs, such as calls to unknown procedures, are only visible in HTTP metrics.
 
 After deploying the change, new procedure failures are recorded as `status="error"`. Historical samples previously recorded as successful are not rewritten.
+
+## Cloudflare Workers AI Chat Images
+
+In Grafana, open **Dashboards → New → Import**, upload the <a href="/grafana/cloudflare-chat-images.json" download>Cloudflare chat images dashboard JSON</a> and select the Prometheus data source that scrapes Tianji.
+
+The panel counts remote `image_url` parts on the Cloudflare Workers AI chat route. It excludes images already supplied as data URLs.
+
+- **processing** counts all remote images in requests holding an image slot. A request with three images contributes three from admission until it releases the slot, even though it downloads one image at a time.
+- **queued** counts all remote images in requests waiting for a slot. They leave the queue when admitted, cancelled, or timed out.
+
+Configure Prometheus to scrape each Tianji instance individually. The dashboard sums their gauges by state. Activity that starts and ends between scrapes can go unobserved.
+
+```promql
+sum by (state) (tianji_ai_gateway_cloudflare_chat_images)
+```
