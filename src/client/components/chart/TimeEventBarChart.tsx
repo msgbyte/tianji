@@ -70,6 +70,7 @@ export const TimeEventBarChart: React.FC<{
           <ChartLegend
             content={
               <ChartLegendContent
+                className="max-h-24 flex-wrap gap-y-2 overflow-y-auto [&>div]:max-w-full [&>div]:break-all"
                 selectedItem={selectedItem}
                 onItemClick={(item) => {
                   setSelectedItem((selected) => {
