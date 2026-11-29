@@ -142,7 +142,7 @@
 .workspace-shell .ui-input,
 .workspace-shell .ui-select-trigger,
 .workspace-shell .ui-textarea {
-  box-shadow: none;
+  --tw-shadow: 0 0 #0000;
 }
 .workspace-shell .ui-input {
   border-color: hsl(var(--input));
