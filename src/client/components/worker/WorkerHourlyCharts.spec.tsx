@@ -44,7 +44,9 @@ describe('WorkerHourlyCharts', () => {
   test('does not show the empty state before hourly stats finish loading', () => {
     queryState.isLoading = true;
 
-    render(<WorkerHourlyCharts workspaceId="workspace_1" workerId="worker_1" />);
+    render(
+      <WorkerHourlyCharts workspaceId="workspace_1" workerId="worker_1" />
+    );
 
     expect(
       screen.queryByText('No execution data in the last 24 hours')
@@ -54,7 +56,9 @@ describe('WorkerHourlyCharts', () => {
   test('shows the empty state after hourly stats load with no rows', () => {
     queryState.data = [];
 
-    render(<WorkerHourlyCharts workspaceId="workspace_1" workerId="worker_1" />);
+    render(
+      <WorkerHourlyCharts workspaceId="workspace_1" workerId="worker_1" />
+    );
 
     expect(
       screen.getByText('No execution data in the last 24 hours')
