@@ -518,6 +518,40 @@ describe('AI Gateway Responses WebSocket', () => {
     }
   });
 
+  test('rejects the gateway upgrade when the upstream closes with its handshake', async () => {
+    const upstreamWss = new WebSocketServer({ noServer: true });
+    const upstreamServer = createServer();
+    upstreamServer.on('upgrade', (request, socket, head) => {
+      // Send the handshake and the close frame in the same write.
+      socket.cork();
+      upstreamWss.handleUpgrade(request, socket, head, (ws) => ws.close());
+      socket.uncork();
+    });
+    const upstreamPort = await listen(upstreamServer);
+    aiGatewayMocks.resolveModelApiKey.mockResolvedValue({ modelApiKey: 'test' });
+
+    const server = createServer();
+    const proxy = websocket.initAIGatewayResponsesWebSocket(
+      server,
+      `http://127.0.0.1:${upstreamPort}/v1`
+    );
+    const port = await listen(server);
+    const client = new WebSocket(
+      `ws://127.0.0.1:${port}/api/ai/workspace_1/gateway_1/openai/v1/responses`
+    );
+    try {
+      await expect(once(client, 'open')).rejects.toThrow(
+        'Unexpected server response: 502'
+      );
+    } finally {
+      client.terminate();
+      await proxy.close();
+      upstreamWss.close();
+      upstreamServer.close();
+      server.close();
+    }
+  });
+
   test('rejects a custom upstream handshake when DNS returns a link-local address', async () => {
     const resolver: {
       lookup(host: string, options: { all: true }): Promise<LookupAddress[]>;

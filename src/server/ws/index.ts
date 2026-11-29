@@ -154,11 +154,17 @@ function resolveResponsesWebSocketUrl(
   return url.toString();
 }
 
-function connectResponsesWebSocketUpstream(
+function assertResponsesWebSocketOpen(upstream: WebSocket) {
+  if (upstream.readyState !== WebSocket.OPEN) {
+    throw new Error('Upstream WebSocket closed before the client upgrade');
+  }
+}
+
+async function connectResponsesWebSocketUpstream(
   target: ResponsesWebSocketTarget,
   request: IncomingMessage
 ) {
-  return new Promise<WebSocket>((resolve, reject) => {
+  const connected = await new Promise<WebSocket>((resolve, reject) => {
     const upstream = new WebSocket(target.upstreamUrl, {
       ...(target.useCustomBaseUrl && {
         lookup: lookupAIGatewayAddress,
@@ -201,6 +207,8 @@ function connectResponsesWebSocketUpstream(
       );
     });
   });
+  assertResponsesWebSocketOpen(connected);
+  return connected;
 }
 
 function buildAIRouterResponsesTarget(args: {
