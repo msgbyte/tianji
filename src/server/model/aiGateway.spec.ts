@@ -14,6 +14,7 @@ import {
   finishOpenAIResponsesGatewayLog,
   getAIGatewayErrorStatusCode,
   getAIGatewayUsage,
+  getOpenAIResponsesFinishReason,
   mergeAIGatewayStreamUsage,
   normalizeAIGatewayFinishReason,
   getOpenAIResponsesTerminalResponse,
@@ -2142,6 +2143,7 @@ describe('Responses terminal logging', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             status: AIGatewayLogsStatus.Failed,
+            finishReason: status === 'incomplete' ? 'content_filter' : null,
             responsePayload: { content: 'Hola', response },
           }),
         })
@@ -2172,6 +2174,7 @@ describe('Responses terminal logging', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           status: AIGatewayLogsStatus.Failed,
+          finishReason: 'reason' in error ? error.reason : null,
           responsePayload: {
             content: 'Respuesta parcial',
             response,
@@ -2476,6 +2479,52 @@ describe('finishReason normalization and logging', () => {
     expect(normalizeAIGatewayFinishReason(raw)).toBe(expected);
   });
 
+  test('extracts Responses API finish reasons from status, incomplete_details, and tool calls', () => {
+    expect(
+      getOpenAIResponsesFinishReason({
+        status: 'completed',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'Hola' }] }],
+      })
+    ).toBe('stop');
+    expect(
+      getOpenAIResponsesFinishReason({
+        status: 'completed',
+        output: [{ type: 'function_call', name: 'lookup' }],
+      })
+    ).toBe('tool_calls');
+    expect(
+      getOpenAIResponsesFinishReason({
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+      })
+    ).toBe('length');
+    expect(
+      getOpenAIResponsesFinishReason({
+        status: 'incomplete',
+        incomplete_details: { reason: 'content_filter' },
+      })
+    ).toBe('content_filter');
+    expect(
+      getOpenAIResponsesFinishReason(
+        { status: 'incomplete', output: [] },
+        { error: { reason: 'content_filter' } }
+      )
+    ).toBe('content_filter');
+    expect(
+      getOpenAIResponsesFinishReason({
+        status: 'failed',
+        error: { code: 'server_error' },
+      })
+    ).toBeNull();
+    expect(
+      getOpenAIResponsesFinishReason(
+        { status: 'in_progress' },
+        { terminalEventType: 'response.done' }
+      )
+    ).toBeNull();
+    expect(getOpenAIResponsesFinishReason(undefined)).toBeNull();
+  });
+
   test.each(['stop', 'length', 'content_filter'] as const)(
     'records finishReason=%s for non-streaming OpenAI chat completions',
     async (finishReason) => {
@@ -2592,6 +2641,64 @@ describe('finishReason normalization and logging', () => {
           expect.objectContaining({
             data: expect.objectContaining({
               status: AIGatewayLogsStatus.Success,
+              finishReason: expectedReason,
+            }),
+          })
+        )
+      );
+    }
+  );
+
+  test.each([
+    ['completed', null, 'stop'],
+    ['incomplete', { reason: 'max_output_tokens' }, 'length'],
+    ['incomplete', { reason: 'content_filter' }, 'content_filter'],
+  ] as const)(
+    'records finishReason=%s for non-streaming OpenAI Responses (%s)',
+    async (status, incomplete_details, expectedReason) => {
+      vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+        id: 'gateway1',
+        workspaceId: 'workspace1',
+      } as any);
+      vi.mocked(prisma.aIGatewayLogs.create).mockResolvedValue({
+        id: 'log1',
+      } as any);
+      vi.mocked(prisma.aIGatewayLogs.update).mockResolvedValue({} as any);
+      openAIResponsesCreateMock.mockResolvedValue({
+        id: 'resp_1',
+        model: 'gpt-4.1-mini',
+        status,
+        incomplete_details,
+        output_text: 'Hola',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'Hola' }] }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+      });
+
+      const res = {
+        json: vi.fn(),
+        status: vi.fn().mockReturnThis(),
+        setHeader: vi.fn(),
+        end: vi.fn(),
+        headersSent: false,
+      };
+      await buildOpenAIResponsesHandler({ modelProvider: 'openai' })(
+        {
+          params: { workspaceId: 'workspace1', gatewayId: 'gateway1' },
+          headers: { authorization: 'Bearer sk-test' },
+          body: {
+            model: 'gpt-4.1-mini',
+            input: 'Hola',
+            stream: false,
+          },
+        } as any,
+        res as any,
+        vi.fn()
+      );
+
+      await vi.waitFor(() =>
+        expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
               finishReason: expectedReason,
             }),
           })

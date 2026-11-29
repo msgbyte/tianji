@@ -245,6 +245,13 @@ const AI_GATEWAY_TOOL_CALL_FINISH_REASONS = new Set([
   'function_call',
 ]);
 
+const OPENAI_RESPONSES_TOOL_CALL_TYPES = new Set([
+  'function_call',
+  'custom_tool_call',
+  'computer_call',
+  'local_shell_call',
+]);
+
 export function normalizeAIGatewayFinishReason(
   reason: unknown
 ): string | null {
@@ -278,6 +285,60 @@ export function normalizeAIGatewayFinishReason(
   }
 
   return normalized;
+}
+
+export function getOpenAIResponsesFinishReason(
+  response: any,
+  options?: { terminalEventType?: string; error?: unknown }
+): string | null {
+  if (!isRecord(response)) {
+    return null;
+  }
+
+  const incompleteReason = normalizeAIGatewayFinishReason(
+    (response.incomplete_details as Record<string, unknown> | undefined)?.reason
+  );
+  if (incompleteReason) {
+    return incompleteReason;
+  }
+
+  const directFinishReason = normalizeAIGatewayFinishReason(
+    response.finish_reason
+  );
+  if (directFinishReason) {
+    return directFinishReason;
+  }
+
+  if (
+    response.status === 'incomplete' &&
+    isRecord(options?.error) &&
+    typeof options.error.reason === 'string'
+  ) {
+    const errorReason = normalizeAIGatewayFinishReason(options.error.reason);
+    if (errorReason) {
+      return errorReason;
+    }
+  }
+
+  const responseStatus =
+    typeof response.status === 'string' ? response.status : undefined;
+  const isCompleted =
+    responseStatus === 'completed' ||
+    (!responseStatus &&
+      (options?.terminalEventType === 'response.completed' ||
+        options?.terminalEventType === 'response.done'));
+
+  if (isCompleted) {
+    const output = Array.isArray(response.output) ? response.output : [];
+    const hasToolCall = output.some(
+      (item: any) =>
+        typeof item?.type === 'string' &&
+        OPENAI_RESPONSES_TOOL_CALL_TYPES.has(item.type)
+    );
+    return hasToolCall ? 'tool_calls' : 'stop';
+  }
+
+  return null;
 }
 
 type CustomModelPriceValue =
@@ -607,10 +668,14 @@ export async function finishOpenAIResponsesGatewayLog(args: {
   const duration = Date.now() - args.startedAt;
 
   if (args.error !== undefined) {
+    const finishReason = getOpenAIResponsesFinishReason(args.response, {
+      error: args.error,
+    });
     await prisma.aIGatewayLogs.update({
       where: { id: args.logId },
       data: {
         status: AIGatewayLogsStatus.Failed,
+        finishReason,
         duration,
         responsePayload: {
           content:
@@ -632,6 +697,9 @@ export async function finishOpenAIResponsesGatewayLog(args: {
 
   const outputContent =
     getOpenAIResponsesOutputText(args.response) || args.outputContent || '';
+  const finishReason = getOpenAIResponsesFinishReason(args.response, {
+    terminalEventType: 'response.completed',
+  });
   const usage = getOpenAIResponsesUsage(args.response);
   const [inputToken, outputToken] = await Promise.all([
     usage.inputToken ||
@@ -669,6 +737,7 @@ export async function finishOpenAIResponsesGatewayLog(args: {
     where: { id: args.logId },
     data: {
       status: AIGatewayLogsStatus.Success,
+      finishReason,
       modelName: args.response?.model ?? args.modelName,
       inputToken,
       outputToken,
@@ -1413,6 +1482,7 @@ export function buildOpenAIResponsesHandler(
           let outputContent = '';
           let ttft = -1;
           let terminalResponse: any;
+          let terminalEventType: string | undefined;
           let responseModelName = modelName;
           let status: AIGatewayLogsStatus = AIGatewayLogsStatus.Success;
 
@@ -1425,6 +1495,7 @@ export function buildOpenAIResponsesHandler(
             const response = getOpenAIResponsesTerminalResponse(event);
             if (response) {
               terminalResponse = response;
+              terminalEventType = event.type;
               responseModelName = response.model ?? responseModelName;
               if (
                 event.type === 'response.failed' ||
@@ -1492,6 +1563,12 @@ export function buildOpenAIResponsesHandler(
               ttft,
               outputToken,
             });
+            const finishReason = getOpenAIResponsesFinishReason(
+              terminalResponse,
+              {
+                terminalEventType,
+              }
+            );
 
             await prisma.aIGatewayLogs.update({
               where: {
@@ -1499,6 +1576,7 @@ export function buildOpenAIResponsesHandler(
               },
               data: {
                 status,
+                finishReason,
                 modelName: responseModelName,
                 inputToken,
                 outputToken,
@@ -1537,6 +1615,7 @@ export function buildOpenAIResponsesHandler(
 
         finalizeAIGatewayLog(logP, async ({ id: logId }) => {
           const outputContent = getOpenAIResponsesOutputText(response);
+          const finishReason = getOpenAIResponsesFinishReason(response);
           const usage = getOpenAIResponsesUsage(response);
           const [inputToken, outputToken] = await Promise.all([
             usage.inputToken ||
@@ -1576,6 +1655,7 @@ export function buildOpenAIResponsesHandler(
             },
             data: {
               status: AIGatewayLogsStatus.Success,
+              finishReason,
               inputToken,
               outputToken,
               cacheReadInputToken: usage.cacheReadInputToken,
