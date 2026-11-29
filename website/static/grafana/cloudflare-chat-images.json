@@ -38,6 +38,27 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Cloudflare chat image download time (5m average)",
+      "description": "Average seconds per successfully downloaded remote image across all instances over the last five minutes. Includes reading and base64-encoding the image. Excludes queueing, Cloudflare authentication and inference. Gaps indicate no successful downloads or missing samples.",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 10 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum(rate(tianji_ai_gateway_cloudflare_chat_image_download_duration_seconds_sum[5m])) / (sum(rate(tianji_ai_gateway_cloudflare_chat_image_download_duration_seconds_count[5m])) > 0)",
+          "legendFormat": "Mean download time",
+          "range": true
+        }
+      ]
     }
   ]
 }

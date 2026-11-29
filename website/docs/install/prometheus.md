@@ -76,7 +76,7 @@ After deploying the change, new procedure failures are recorded as `status="erro
 
 In Grafana, open **Dashboards → New → Import**, upload the <a href="/grafana/cloudflare-chat-images.json" download>Cloudflare chat images dashboard JSON</a> and select the Prometheus data source that scrapes Tianji.
 
-The panel counts remote `image_url` parts on the Cloudflare Workers AI chat route. It excludes images already supplied as data URLs.
+The **Processing and queued images** panel counts remote `image_url` parts on the Cloudflare Workers AI chat route. It excludes images already supplied as data URLs.
 
 - **processing** counts all remote images in requests holding an image slot. A request with three images contributes three from admission until it releases the slot, even though it downloads one image at a time.
 - **queued** counts all remote images in requests waiting for a slot. They leave the queue when admitted, cancelled, or timed out.
@@ -86,3 +86,5 @@ Configure Prometheus to scrape each Tianji instance individually. The dashboard 
 ```promql
 sum by (state) (tianji_ai_gateway_cloudflare_chat_images)
 ```
+
+**Cloudflare chat image download time (5m average)** shows the mean time per successful remote image across all instances over the last five minutes. Each image is timed from the start of its download through reading and base64-encoding the last byte. Queueing, Cloudflare authentication, upload and inference are outside this interval. The graph shows a gap when there are no successful downloads or too few scrapes.
