@@ -41,7 +41,7 @@ function AIRouterComponent() {
       id: item.id,
       title: item.name,
       href: `/aiRouter/${item.id}`,
-      content: item.enabled ? t('Enabled') : t('Disabled'),
+      tags: [item.enabled ? t('Enabled') : t('Disabled')],
     }));
   }, [data, t]);
 
@@ -86,7 +86,6 @@ function AIRouterComponent() {
           <CommonList
             variant={isCollection && !inDrawer ? 'table' : 'list'}
             onCreate={hasWritePermission ? handleClickAdd : undefined}
-            contentLabel={t('Status')}
             hasSearch={true}
             items={items}
             direction="horizontal"
