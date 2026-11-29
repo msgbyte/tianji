@@ -9,12 +9,14 @@ const help = `Seed historical demo data into an existing Tianji workspace.
 Usage: pnpm seed [all|application|website] --workspace-id <id> [options]
 
   --workspace-id <id>  Required existing workspace (from Settings > Workspace)
+  --website-id <id>    Append to this existing website (website target only)
   --count <num>        Users/sessions per resource, 1–5000 (default: 200)
   --days <num>         History window in days, 1–365 (default: 1, last 24 hours)
   --dry-run           Print the plan without connecting to a database
   -h, --help          Show this help
 
-Each run creates new Demo resources. Existing data is preserved.
+By default, each run creates new Demo resources. Use --website-id to append.
+Existing data is preserved. The selected website must belong to the workspace.
 Uses DATABASE_URL from the environment or src/server/.env. Use a development database.
 All inserts and the audit log commit together; a failure rolls back the run.
 `;
@@ -39,6 +41,7 @@ export async function runSeed(args: string[]) {
       {
         dryRun: options.dryRun,
         workspaceId: options.workspaceId,
+        websiteId: options.websiteId,
         resources:
           options.target === 'all'
             ? ['application', 'website']
@@ -75,7 +78,7 @@ export async function runSeed(args: string[]) {
         : undefined;
     console.error(
       code === 'P2025'
-        ? 'Workspace not found. No demo data was created.'
+        ? 'Workspace or active website not found in this workspace. No demo data was created.'
         : `Seeding failed${code ? ` (${code})` : ''}. The transaction was rolled back. Check DATABASE_URL, migrations, and database availability.`
     );
     process.exitCode = 1;

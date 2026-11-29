@@ -13,10 +13,14 @@ workspace. Find the workspace ID in **Settings > Workspace**.
 ```sh
 pnpm test:cli seed all --workspace-id <workspace-id> --count 200 --days 1 --dry-run
 pnpm test:cli seed all --workspace-id <workspace-id> --count 200 --days 1
+pnpm test:cli seed website --workspace-id <workspace-id> --website-id <website-id> --count 200 --days 1
 ```
 
 Seeding reads `DATABASE_URL` from the environment or `src/server/.env`, creates
-new Demo resources, and prints their IDs. Session times are randomly scattered
+new Demo resources by default, and prints their IDs. To append to the website
+currently open in the dashboard, use `seed website --website-id <website-id>`;
+existing data is preserved, and the website must belong to the workspace.
+Session times are randomly scattered
 over the last 24 hours by default; use `--days` for a longer history window.
 It does not need a running server.
 The existing `pnpm seed` alias still works. See the [seed guide](../seeds/README.md)

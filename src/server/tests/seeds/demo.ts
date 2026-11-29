@@ -11,6 +11,7 @@ export function parseSeedArgs(args: string[]) {
     allowPositionals: true,
     options: {
       'workspace-id': { type: 'string' },
+      'website-id': { type: 'string' },
       count: { type: 'string', default: '200' },
       days: { type: 'string', default: '1' },
       'dry-run': { type: 'boolean', default: false },
@@ -25,6 +26,15 @@ export function parseSeedArgs(args: string[]) {
     throw new Error('Choose one target: all, application, or website.');
   }
   const workspaceId = values['workspace-id'] ?? '';
+  const websiteId = values['website-id'];
+  if (
+    websiteId !== undefined &&
+    (target !== 'website' || !/^[\w-]{1,30}$/.test(websiteId))
+  ) {
+    throw new Error(
+      '--website-id requires the website target and a valid ID (1–30 characters).'
+    );
+  }
   if (!values.help && !/^[\w-]{1,30}$/.test(workspaceId)) {
     throw new Error(
       '--workspace-id must be an existing workspace ID (1–30 characters).'
@@ -48,6 +58,7 @@ export function parseSeedArgs(args: string[]) {
   return {
     target,
     workspaceId,
+    websiteId,
     count,
     days,
     dryRun: values['dry-run'],
@@ -197,8 +208,11 @@ export async function seedDemo(
               data: { workspaceId, name: `Demo App ${suffix}`, createdAt },
             })
           : null;
-      const website =
-        target !== 'application'
+      const website = options.websiteId
+        ? await tx.website.findUniqueOrThrow({
+            where: { id: options.websiteId, workspaceId, deletedAt: null },
+          })
+        : target !== 'application'
           ? await tx.website.create({
               data: {
                 workspaceId,
@@ -368,6 +382,7 @@ export async function seedDemo(
           content: JSON.stringify({
             actor: 'CLI (database operator)',
             action: 'demo.seed',
+            mode: options.websiteId ? 'append' : 'create',
             target: workspaceId,
             days,
             ...result,
