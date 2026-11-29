@@ -1,5 +1,11 @@
 
 
+## [1.34.11](https://github.com/msgbyte/tianji/compare/v1.34.10...v1.34.11) (2026-11-29)
+
+### Bug Fixes
+
+* **docker:** wait for server pid instead of wait -n ([5357e8c](https://github.com/msgbyte/tianji/commit/5357e8c53460300225c7d9b5ae6bacd8221974c0))
+
 ## [1.34.10](https://github.com/msgbyte/tianji/compare/v1.34.9...v1.34.10) (2026-11-29)
 
 ### Features
