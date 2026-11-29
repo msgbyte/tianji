@@ -16,6 +16,7 @@ import {
   calcAIGatewayCustomModelPrice,
   calcAIGatewayTpot,
   createAIGatewayPendingLog,
+  normalizeAIGatewayFinishReason,
   resolveAIGatewayModelApiKey,
   setAIGatewayStreamHeaders,
   startAIGatewayStreamKeepAlive,
@@ -489,6 +490,7 @@ interface GeminiResponseTracker {
     responses: object[];
     usage: GeminiUsageMetadata;
     ttft: number;
+    finishReason: string | null;
   };
 }
 
@@ -498,6 +500,8 @@ function createGeminiResponseTracker(
 ): GeminiResponseTracker {
   const responses: object[] = [];
   const candidates = new Map<number, boolean>();
+  let finishReasonIndex = Infinity;
+  let finishReason: string | null = null;
   let usage: GeminiUsageMetadata = {};
   let ttft = -1;
   let blocked = false;
@@ -556,6 +560,13 @@ function createGeminiResponseTracker(
           index,
           candidates.get(index) === true || Boolean(candidate.finishReason)
         );
+        if (candidate.finishReason && index <= finishReasonIndex) {
+          const reason = normalizeAIGatewayFinishReason(candidate.finishReason);
+          if (reason) {
+            finishReasonIndex = index;
+            finishReason = reason;
+          }
+        }
       }
       blocked ||= Boolean(data.promptFeedback?.blockReason);
       if (data.usageMetadata !== undefined) {
@@ -577,7 +588,12 @@ function createGeminiResponseTracker(
       }
     },
     getSummary() {
-      return { responses, usage, ttft };
+      return {
+        responses,
+        usage,
+        ttft,
+        finishReason: finishReason ?? (blocked ? 'content_filter' : null),
+      };
     },
   };
 }
@@ -818,7 +834,7 @@ interface FinalizeGeminiLogContext {
 }
 
 async function finalizeGeminiLog(ctx: FinalizeGeminiLogContext) {
-  const { responses, usage, ttft } = ctx.tracker.getSummary();
+  const { responses, usage, ttft, finishReason } = ctx.tracker.getSummary();
   const inputToken = usage.promptTokenCount ?? 0;
   const outputToken =
     (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
@@ -845,6 +861,7 @@ async function finalizeGeminiLog(ctx: FinalizeGeminiLogContext) {
       where: { id: ctx.logId },
       data: {
         status,
+        finishReason,
         duration,
         ttft,
         inputToken,

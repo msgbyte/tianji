@@ -1021,6 +1021,103 @@ describe('Gemini native relay with the official SDK', () => {
       ).status
     ).toBe(405);
   });
+  test.each([
+    ['STOP', 'stop'],
+    ['MAX_TOKENS', 'length'],
+    ['SAFETY', 'content_filter'],
+  ] as const)(
+    'records normalized finishReason=%s for Gemini candidate finishReason=%s',
+    async (rawReason, expectedReason) => {
+      relayHandler = (_req, res) => {
+        res.json({
+          candidates: [
+            {
+              index: 0,
+              content: { role: 'model', parts: [{ text: 'Hola' }] },
+              finishReason: rawReason,
+            },
+          ],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+        });
+      };
+
+      expect((await post()).status).toBe(200);
+      await vi.waitFor(() =>
+        expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              status: 'Success',
+              finishReason: expectedReason,
+            }),
+          })
+        )
+      );
+    }
+  );
+  test('keeps the lowest valid candidate finish reason across Gemini chunks', async () => {
+    const chunks = [
+      [{ index: 2, finishReason: 'STOP' }],
+      [{ index: 1, finishReason: 'MAX_TOKENS' }],
+      [
+        { index: 1, finishReason: 'FINISH_REASON_UNSPECIFIED' },
+        { index: 0, finishReason: 'FINISH_REASON_UNSPECIFIED' },
+      ],
+    ];
+    relayHandler = (_req, res) => {
+      res.type('text/event-stream');
+      for (const candidates of chunks) {
+        res.write(`data: ${JSON.stringify({ candidates })}\n\n`);
+      }
+      res.end();
+    };
+
+    expect((await post('streamGenerateContent')).status).toBe(200);
+    await vi.waitFor(() =>
+      expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'Success', finishReason: 'length' }),
+        })
+      )
+    );
+  });
+
+  test('records finishReason=content_filter when Gemini blocks the prompt via promptFeedback', async () => {
+    relayHandler = (_req, res) => {
+      res.json({
+        promptFeedback: { blockReason: 'SAFETY' },
+        usageMetadata: { promptTokenCount: 10 },
+      });
+    };
+
+    expect((await post()).status).toBe(200);
+    await vi.waitFor(() =>
+      expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'Success',
+            finishReason: 'content_filter',
+          }),
+        })
+      )
+    );
+  });
+  test('records finishReason=null for Gemini countTokens', async () => {
+    relayHandler = (_req, res) => {
+      res.json({ totalTokens: 42 });
+    };
+
+    expect((await post('countTokens', { contents })).status).toBe(200);
+    await vi.waitFor(() =>
+      expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'Success',
+            finishReason: null,
+          }),
+        })
+      )
+    );
+  });
 });
 
 describe('Cloudflare /ai/run upstream adapter for Gemini gateway', () => {
