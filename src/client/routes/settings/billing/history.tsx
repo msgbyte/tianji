@@ -66,6 +66,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/settings/billing"
           title={t('Credit Records')}
           actions={
             <div className="flex items-center gap-2">

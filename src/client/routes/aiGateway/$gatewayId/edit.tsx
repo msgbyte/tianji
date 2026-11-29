@@ -1,4 +1,5 @@
 import { useRememberedResource } from '@/hooks/useRememberedResource';
+import { CommonHeader } from '@/components/CommonHeader';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
@@ -101,7 +102,12 @@ function AIGatewayEditComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Edit AI Gateway')}</h1>}
+      header={
+        <CommonHeader
+          backTo={`/aiGateway/${gatewayId}`}
+          title={t('Edit AI Gateway')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <AIGatewayEditForm

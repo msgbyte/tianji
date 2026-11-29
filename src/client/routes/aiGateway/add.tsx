@@ -1,3 +1,4 @@
+import { CommonHeader } from '@/components/CommonHeader';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
@@ -53,7 +54,7 @@ function AIGatewayAddComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Add AI Gateway')}</h1>}
+      header={<CommonHeader backTo="/aiGateway" title={t('Add AI Gateway')} />}
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <AIGatewayEditForm onSubmit={handleSubmit} />

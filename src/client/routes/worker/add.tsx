@@ -58,6 +58,7 @@ function WorkerAddComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/worker"
           title={t('Add Function Worker')}
           desc={t('Create a new JavaScript function worker')}
         />

@@ -85,6 +85,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo={`/worker/${workerId}`}
           title={t('Edit Worker')}
           desc={t('Modify worker configuration and code')}
         />

@@ -50,6 +50,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/worker/modules"
           title={t('Create Shared Module')}
           desc={t('Create a reusable workspace TypeScript module')}
         />

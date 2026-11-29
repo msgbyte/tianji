@@ -61,7 +61,13 @@ function PageComponent() {
 
   return (
     <CommonWrapper
-      header={<CommonHeader title={monitor.name} desc={t('Edit')} />}
+      header={
+        <CommonHeader
+          backTo={`/monitor/${monitorId}`}
+          title={monitor.name}
+          desc={t('Edit')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <Card>

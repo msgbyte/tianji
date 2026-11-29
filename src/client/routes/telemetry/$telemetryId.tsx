@@ -77,6 +77,7 @@ function TelemetryDetailComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/telemetry"
           title={info?.name ?? ''}
           actions={
             <div className="space-x-2">

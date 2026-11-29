@@ -87,7 +87,13 @@ function PageEditComponent() {
 
   return (
     <CommonWrapper
-      header={<CommonHeader title={pageInfo.title} desc={t('Edit')} />}
+      header={
+        <CommonHeader
+          backTo={`/page/${encodeURIComponent(slug)}`}
+          title={pageInfo.title}
+          desc={t('Edit')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <Card>

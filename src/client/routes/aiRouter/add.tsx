@@ -1,3 +1,4 @@
+import { CommonHeader } from '@/components/CommonHeader';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import {
   AIRouterEditForm,
@@ -46,7 +47,7 @@ function AIRouterAddComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Add AI Router')}</h1>}
+      header={<CommonHeader backTo="/aiRouter" title={t('Add AI Router')} />}
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <AIRouterEditForm onSubmit={handleSubmit} />

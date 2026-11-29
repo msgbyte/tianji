@@ -1,4 +1,5 @@
 import { useRememberedResource } from '@/hooks/useRememberedResource';
+import { CommonHeader } from '@/components/CommonHeader';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import {
   AIRouterEditForm,
@@ -76,7 +77,12 @@ function AIRouterEditComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Edit AI Router')}</h1>}
+      header={
+        <CommonHeader
+          backTo={`/aiRouter/${routerId}`}
+          title={t('Edit AI Router')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <AIRouterEditForm

@@ -95,6 +95,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/aiGateway"
           title={gateway.name}
           actions={
             <div className="flex flex-wrap items-center gap-2">

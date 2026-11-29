@@ -1,3 +1,4 @@
+import { CommonHeader } from '@/components/CommonHeader';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
@@ -43,7 +44,12 @@ function ApplicationAddComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Add Application')}</h1>}
+      header={
+        <CommonHeader
+          backTo="/application/overview"
+          title={t('Add Application')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <ApplicationEditForm onSubmit={onSubmit} />

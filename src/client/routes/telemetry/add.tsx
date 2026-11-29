@@ -1,3 +1,4 @@
+import { CommonHeader } from '@/components/CommonHeader';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { Button } from '@/components/ui/button';
@@ -66,7 +67,7 @@ function TelemetryAddComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Add Telemetry')}</h1>}
+      header={<CommonHeader backTo="/telemetry" title={t('Add Telemetry')} />}
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <Form {...form}>

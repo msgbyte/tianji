@@ -1,4 +1,7 @@
 import React from 'react';
+import { Link } from '@tanstack/react-router';
+import { useTranslation } from '@i18next-toolkit/react';
+import { LuArrowLeft } from 'react-icons/lu';
 import { TipIcon } from './TipIcon';
 
 interface CommonHeaderProps {
@@ -7,13 +10,22 @@ interface CommonHeaderProps {
   tip?: React.ReactNode;
   actions?: React.ReactNode;
   back?: React.ReactNode;
+  backTo?: string;
 }
 export const CommonHeader: React.FC<CommonHeaderProps> = React.memo((props) => {
+  const { t } = useTranslation();
+  const back =
+    props.back ??
+    (props.backTo ? (
+      <Link to={props.backTo}>
+        <LuArrowLeft aria-hidden="true" />
+        {t('Back')}
+      </Link>
+    ) : null);
+
   return (
     <div className="common-header flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-      {props.back && (
-        <div className="common-header-back w-full">{props.back}</div>
-      )}
+      {back && <div className="common-header-back w-full">{back}</div>}
       <div className="flex min-w-0 flex-1 flex-col gap-y-1.5">
         <div className="flex min-w-0 items-center gap-1">
           <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight">

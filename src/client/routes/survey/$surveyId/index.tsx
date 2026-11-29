@@ -216,6 +216,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/survey"
           title={info?.name ?? ''}
           actions={
             <div className="space-x-2">

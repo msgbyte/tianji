@@ -1,3 +1,4 @@
+import { CommonHeader } from '@/components/CommonHeader';
 import { trpc } from '@/api/trpc';
 import { ApplicationCompareTab } from '@/components/application/ApplicationCompareTab';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -55,7 +56,12 @@ function ApplicationCompare() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Application Compare')}</h1>}
+      header={
+        <CommonHeader
+          backTo="/application/overview"
+          title={t('Application Compare')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <div className="mb-4 flex gap-2">

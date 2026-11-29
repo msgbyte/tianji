@@ -58,6 +58,7 @@ function MonitorDetailComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/monitor"
           title={monitor.name}
           actions={
             <div className="flex items-center gap-2">
