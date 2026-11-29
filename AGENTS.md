@@ -39,5 +39,11 @@ When generating code, **do not modify** any JSON files in `src/client/public/loc
 - Focus on one test with `pnpm vitest run -t "<test name>"`.
 - Do not use Chinese text in test cases; use Spanish for localized test fixtures and assertions.
 
+## Demo Data Seeding
+
+- Use `pnpm seed --help` for the development data CLI in `src/server/tests/seeds/`.
+- Use `pnpm seed all --workspace-id <id> --count 200 --days 1` to create application and website fixtures randomly scattered over the last 24 hours (the default window). Use `--days` for longer history and add `--dry-run` to preview. Seeding uses `DATABASE_URL` from the environment or `src/server/.env`, creates new Demo resources, prints their IDs, and writes an audit entry in the same transaction. Use a development database; historical seeding targets PostgreSQL only.
+- Run focused checks with `pnpm --filter @tianji/server exec vitest run tests/seeds/demo.spec.ts`. These tests use a mocked database; verify real persistence separately against a disposable development database.
+
 ## PR instructions
 - Title your PR using Angular commit style, e.g. `feat: add new feature`.
