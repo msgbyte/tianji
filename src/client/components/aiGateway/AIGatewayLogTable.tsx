@@ -65,6 +65,7 @@ export const AIGatewayLogTable: React.FC<AIGatewayLogTableProps> = React.memo(
         <VirtualizedInfiniteDataTable
           columns={columns}
           data={flatData}
+          onRowClick={(_, index) => handleRowSelect(index)}
           onFetchNextPage={fetchNextPage}
           isFetching={isFetching}
           isLoading={isLoading}

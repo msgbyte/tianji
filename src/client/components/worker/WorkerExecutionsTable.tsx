@@ -3,6 +3,7 @@ import { useTranslation } from '@i18next-toolkit/react';
 import { DataTable, createColumnHelper } from '@/components/DataTable';
 import { Badge } from '@/components/ui/badge';
 import dayjs from 'dayjs';
+import { Button } from '@/components/ui/button';
 
 const columnHelper = createColumnHelper<any>();
 
@@ -32,14 +33,16 @@ export const WorkerExecutionsTable: React.FC<WorkerExecutionsTableProps> =
           const execution = props.row.original;
           const id = props.getValue();
           return (
-            <div
-              className="cursor-pointer font-mono text-sm hover:underline hover:decoration-dotted"
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto p-0 text-left font-mono text-sm font-normal hover:no-underline"
               onClick={() => {
                 onExecutionSelect?.(execution, props.row.index);
               }}
             >
               {id.slice(0, 8)}
-            </div>
+            </Button>
           );
         },
       }),
@@ -115,7 +118,13 @@ export const WorkerExecutionsTable: React.FC<WorkerExecutionsTableProps> =
       );
     }
 
-    return <DataTable columns={columns} data={executions} />;
+    return (
+      <DataTable
+        columns={columns}
+        data={executions}
+        onRowClick={onExecutionSelect}
+      />
+    );
   });
 
 WorkerExecutionsTable.displayName = 'WorkerExecutionsTable';

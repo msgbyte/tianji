@@ -38,6 +38,7 @@ interface DataTableProps<TData> {
   data: TData[];
   columnPinning?: ColumnPinningState;
   ExpandComponent?: React.ComponentType<{ row: TData }>;
+  onRowClick?: (row: TData, index: number) => void;
 }
 
 export function DataTable<TData>({
@@ -45,6 +46,7 @@ export function DataTable<TData>({
   data,
   columnPinning = { left: [], right: [] },
   ExpandComponent,
+  onRowClick,
 }: DataTableProps<TData>) {
   const [expanded, setExpanded] = React.useState<ExpandedState>({});
   const canExpand = Boolean(ExpandComponent);
@@ -115,7 +117,14 @@ export function DataTable<TData>({
           {table.getRowModel().rows?.length > 0 ? (
             table.getRowModel().rows.map((row) => {
               const renderedRow = (
-                <TableRow data-state={row.getIsSelected() && 'selected'}>
+                <TableRow
+                  data-state={row.getIsSelected() && 'selected'}
+                  onClick={
+                    onRowClick
+                      ? () => onRowClick(row.original, row.index)
+                      : undefined
+                  }
+                >
                   {row.getCanExpand() && (
                     <TableCell className="w-9">
                       <Button

@@ -201,7 +201,17 @@ function AIRouterLogRow({
   const finalGatewayName = gatewayName ?? item.finalGatewayId;
 
   return (
-    <TableRow>
+    <TableRow
+      onClick={
+        item.finalGatewayId && item.finalGatewayLogId
+          ? () =>
+              onGatewayLogSelect({
+                gatewayId: item.finalGatewayId!,
+                logId: item.finalGatewayLogId!,
+              })
+          : undefined
+      }
+    >
       <TableCell>
         <span className="rounded border px-1.5 py-0.5 text-xs">
           {item.status}
@@ -226,7 +236,7 @@ function AIRouterLogRow({
         {item.finalGatewayId && item.finalGatewayLogId ? (
           <button
             type="button"
-            className="text-primary max-w-full truncate font-mono text-xs hover:underline"
+            className="text-primary max-w-full truncate font-mono text-xs"
             onClick={() =>
               onGatewayLogSelect({
                 gatewayId: item.finalGatewayId!,
