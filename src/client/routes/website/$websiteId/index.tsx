@@ -2,7 +2,7 @@ import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { trpc } from '@/api/trpc';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
-import { DevContainer } from '@/components/DevContainer';
+import { AlphaContainer } from '@/components/AlphaContainer';
 import { ErrorTip } from '@/components/ErrorTip';
 import { Loading } from '@/components/Loading';
 import { NotFoundTip } from '@/components/NotFoundTip';
@@ -301,7 +301,7 @@ function PageComponent() {
               endAt={endAt}
             />
 
-            <DevContainer>
+            <AlphaContainer>
               <div className="mt-2 text-center">
                 <Button
                   variant="outline"
@@ -317,7 +317,7 @@ function PageComponent() {
                   {t('Insights')}
                 </Button>
               </div>
-            </DevContainer>
+            </AlphaContainer>
           </section>
           <section className="dashboard-panel wide-panel">
             <WebsiteEventAnalysis websiteId={websiteId} />
