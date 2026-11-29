@@ -23,6 +23,8 @@ pnpm seed all --workspace-id <workspace-id> --count 200 --days 1
 pnpm seed application --workspace-id <workspace-id> --count 50 --days 7
 pnpm seed website --workspace-id <workspace-id> --count 500 --days 30
 
+# Append another 200 sessions to the website currently open in the dashboard.
+pnpm seed website --workspace-id <workspace-id> --website-id <website-id> --count 200 --days 1
 ```
 
 The target defaults to `all`. `--count` is the number of users/sessions **per
@@ -34,7 +36,11 @@ the requested window, so hourly traffic varies instead of following fixed interv
 Each session's events span one minute; one session ends at the current time so
 realtime views also have data. Page/screen view counts are random as well.
 
-Each run creates new resources named `Demo App ...` and/or `Demo Website ...`.
+By default, each run creates new resources named `Demo App ...` and/or
+`Demo Website ...`. To populate an existing website, use the `website` target
+with `--website-id` from its dashboard URL. The website must be active and belong
+to the specified workspace. Repeating this command appends new sessions and
+events to that website; without `--website-id`, it creates new resources.
 Existing data is preserved, and no login accounts are created. The output includes
 the target IDs and dashboard paths. All rows and a workspace audit entry are
 written in one transaction; failure rolls back the entire run. Delete a demo
@@ -46,7 +52,7 @@ it does not seed ClickHouse, billing, monitoring, or other modules. For website
 dashboards, run the development server without `CLICKHOUSE_URL` so analytics
 queries read the seeded PostgreSQL data. Dry-run checks arguments and prints the
 intended scope; it does not validate database access or whether the workspace
-exists.
+or website exists.
 
 The old server command still works with an explicit workspace:
 

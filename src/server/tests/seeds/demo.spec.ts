@@ -45,36 +45,54 @@ describe('seed arguments', () => {
     ['--days=366'],
     ['--workspace-id= '],
     ['--unknown'],
+    ['--website-id=existing-website'],
+    ['application', '--website-id=existing-website'],
+    ['website', '--website-id='],
+    ['website', '--website-id=invalid id'],
   ])('rejects unsafe or ambiguous input: %j', (...args) => {
     expect(() =>
       parseSeedArgs(['--workspace-id=workspace-1', ...args])
     ).toThrow();
   });
-});
 
-it('previews without a usable database connection', () => {
-  const output = execFileSync(
-    process.execPath,
-    [
-      '--import',
-      'tsx',
-      fileURLToPath(new URL('./index.ts', import.meta.url)),
-      'all',
-      '--workspace-id=preview-only',
-      '--dry-run',
-    ],
-    {
-      cwd: fileURLToPath(new URL('../../', import.meta.url)),
-      env: { ...process.env, DATABASE_URL: 'invalid-connection' },
-      encoding: 'utf8',
-    }
-  );
-  expect(JSON.parse(output)).toMatchObject({
-    dryRun: true,
-    resources: ['application', 'website'],
-    usersPerResource: 200,
+  it('accepts an explicit website to append to', () => {
+    expect(
+      parseSeedArgs([
+        'website',
+        '--workspace-id=workspace-1',
+        '--website-id=existing-website',
+      ])
+    ).toMatchObject({ target: 'website', websiteId: 'existing-website' });
   });
 });
+
+it.each([undefined, 'existing-website'])(
+  'previews the target without a usable database connection: %s',
+  (websiteId) => {
+    const output = execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        fileURLToPath(new URL('./index.ts', import.meta.url)),
+        ...(websiteId ? ['website', `--website-id=${websiteId}`] : ['all']),
+        '--workspace-id=preview-only',
+        '--dry-run',
+      ],
+      {
+        cwd: fileURLToPath(new URL('../../', import.meta.url)),
+        env: { ...process.env, DATABASE_URL: 'invalid-connection' },
+        encoding: 'utf8',
+      }
+    );
+    expect(JSON.parse(output)).toMatchObject({
+      dryRun: true,
+      resources: websiteId ? ['website'] : ['application', 'website'],
+      ...(websiteId ? { websiteId } : {}),
+      usersPerResource: 200,
+    });
+  }
+);
 
 describe('demo persistence', () => {
   function database() {
@@ -94,7 +112,12 @@ describe('demo persistence', () => {
         findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'workspace-1' }),
       },
       application: { create: vi.fn().mockResolvedValue({ id: 'demo-app' }) },
-      website: { create: vi.fn().mockResolvedValue({ id: 'demo-website' }) },
+      website: {
+        create: vi.fn().mockResolvedValue({ id: 'demo-website' }),
+        findUniqueOrThrow: vi
+          .fn()
+          .mockResolvedValue({ id: 'existing-website' }),
+      },
       workspaceAuditLog: { create: vi.fn().mockResolvedValue({}) },
       ...Object.fromEntries(
         tables.map((table) => [
@@ -231,6 +254,75 @@ describe('demo persistence', () => {
       )
     ).rejects.toBe(failure);
     expect(tx.website.create).not.toHaveBeenCalled();
+    expect(tx.workspaceAuditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('appends sessions and events to the selected website without creating a resource', async () => {
+    const { tx, prisma } = database();
+    const result = await seedDemo(
+      prisma,
+      parseSeedArgs([
+        'website',
+        '--workspace-id=workspace-1',
+        '--website-id=existing-website',
+        '--count=2',
+      ])
+    );
+    expect(tx.website.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: {
+        id: 'existing-website',
+        workspaceId: 'workspace-1',
+        deletedAt: null,
+      },
+    });
+    expect(tx.website.create).not.toHaveBeenCalled();
+    expect(tx.application.create).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      applicationId: null,
+      websiteId: 'existing-website',
+      usersPerResource: 2,
+    });
+    for (const table of [
+      'websiteSession',
+      'websiteSessionData',
+      'websiteEvent',
+      'websiteEventData',
+    ] as const) {
+      const rows = vi
+        .mocked((tx[table] as typeof tx.websiteSession).createMany)
+        .mock.calls.flatMap(([args]) => args!.data as { websiteId: string }[]);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.websiteId === 'existing-website')).toBe(
+        true
+      );
+    }
+    const audit = vi.mocked(tx.workspaceAuditLog.create).mock.calls[0][0].data;
+    expect(JSON.parse(audit.content)).toMatchObject({
+      action: 'demo.seed',
+      mode: 'append',
+      websiteId: 'existing-website',
+      usersPerResource: 2,
+    });
+  });
+
+  it('rejects an unavailable website in the workspace before writing data', async () => {
+    const { tx, prisma } = database();
+    const failure = new Error('No active website in the workspace');
+    vi.mocked(tx.website.findUniqueOrThrow).mockRejectedValue(failure);
+    await expect(
+      seedDemo(
+        prisma,
+        parseSeedArgs([
+          'website',
+          '--workspace-id=workspace-1',
+          '--website-id=existing-website',
+        ])
+      )
+    ).rejects.toBe(failure);
+    expect(tx.website.create).not.toHaveBeenCalled();
+    expect(tx.application.create).not.toHaveBeenCalled();
+    expect(tx.websiteSession.createMany).not.toHaveBeenCalled();
+    expect(tx.websiteEvent.createMany).not.toHaveBeenCalled();
     expect(tx.workspaceAuditLog.create).not.toHaveBeenCalled();
   });
 });
