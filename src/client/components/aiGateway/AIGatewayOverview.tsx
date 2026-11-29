@@ -146,9 +146,9 @@ export const AIGatewayOverview: React.FC<AIGatewayOverviewProps> = React.memo(
 
     return (
       <LoadingView isLoading={isLoading}>
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-xl font-bold">{t('Statistics')}</h2>
-          <div className="flex items-center gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold">{t('Statistics')}</h2>
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="icon"
               variant="outline"
@@ -169,14 +169,14 @@ export const AIGatewayOverview: React.FC<AIGatewayOverviewProps> = React.memo(
         />
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div className="lg:col-span-2">
-            <div className="rounded-md shadow">
+          <div className="min-w-0 lg:col-span-2">
+            <div className="rounded-lg border p-4">
               <div className="mb-4 flex items-center justify-end">
                 <Select
                   value={type}
                   onValueChange={(val) => setType(val as any)}
                 >
-                  <SelectTrigger className="w-[200px]">
+                  <SelectTrigger className="w-[200px]" aria-label={t('Metric')}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

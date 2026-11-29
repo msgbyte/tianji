@@ -94,7 +94,7 @@ function PageComponent() {
         <CommonHeader
           title={gateway.name}
           actions={
-            <div className="space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <AIGatewayCodeExampleBtn gatewayId={gatewayId} />
 
               <AIGatewayActionsMenu
@@ -110,12 +110,12 @@ function PageComponent() {
         />
       }
     >
-      <div className="h-full overflow-hidden p-4">
+      <div className="h-full overflow-hidden px-4 pb-4">
         <Tabs
           defaultValue="overview"
-          className="flex h-full w-full flex-col items-start"
+          className="flex h-full min-h-0 w-full flex-col items-start"
         >
-          <TabsList>
+          <TabsList className="w-full">
             <TabsTrigger value="overview">{t('Overview')}</TabsTrigger>
             <TabsTrigger value="analytics">{t('Analytics')}</TabsTrigger>
             <TabsTrigger value="logs">{t('Logs')}</TabsTrigger>
@@ -125,7 +125,7 @@ function PageComponent() {
             value="overview"
             className="mt-4 w-full flex-1 space-y-4 overflow-hidden"
           >
-            <div className="flex h-full w-full flex-col overflow-auto rounded-lg border p-4">
+            <div className="flex h-full w-full min-w-0 flex-col overflow-auto">
               <AIGatewayOverview gatewayId={gatewayId} />
             </div>
           </TabsContent>
@@ -134,7 +134,7 @@ function PageComponent() {
             value="analytics"
             className="mt-4 w-full flex-1 space-y-4 overflow-hidden"
           >
-            <div className="flex h-full w-full flex-col overflow-auto rounded-lg border p-4">
+            <div className="flex h-full w-full min-w-0 flex-col overflow-auto">
               <AIGatewayAnalytics gatewayId={gatewayId} />
             </div>
           </TabsContent>
@@ -143,9 +143,9 @@ function PageComponent() {
             value="logs"
             className="mt-4 w-full flex-1 space-y-4 overflow-hidden"
           >
-            <div className="flex h-full w-full flex-col overflow-auto rounded-lg border p-4">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-lg font-medium">{t('Gateway Logs')}</h3>
+            <div className="flex h-full w-full min-w-0 flex-col overflow-auto">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold">{t('Gateway Logs')}</h3>
                 <div className="flex items-center space-x-2">
                   <ManualRefreshButton
                     gatewayId={gatewayId}
@@ -157,7 +157,7 @@ function PageComponent() {
                   />
                 </div>
               </div>
-              <div className="mb-4 flex items-center space-x-2">
+              <div className="mb-4 flex flex-wrap items-center gap-2">
                 <SearchInput
                   placeholder={t('Search by Log ID')}
                   value={_searchLogId}
@@ -188,6 +188,7 @@ interface ManualRefreshButtonProps {
 }
 
 function ManualRefreshButton({ gatewayId, logId }: ManualRefreshButtonProps) {
+  const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
   const trpcUtils = trpc.useUtils();
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -207,6 +208,7 @@ function ManualRefreshButton({ gatewayId, logId }: ManualRefreshButtonProps) {
 
   return (
     <Button
+      aria-label={t('Refresh logs')}
       variant="outline"
       size="icon"
       onClick={handleRefresh}

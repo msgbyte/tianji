@@ -86,9 +86,9 @@ export const AIGatewayAnalytics: React.FC<AIGatewayAnalyticsProps> = React.memo(
     return (
       <div className="space-y-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-bold">{t('Usage Analytics')}</h2>
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-semibold">{t('Usage Analytics')}</h2>
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="icon"
               variant="outline"
@@ -340,9 +340,7 @@ export const AIGatewayAnalytics: React.FC<AIGatewayAnalyticsProps> = React.memo(
               <CardHeader>
                 <CardTitle>{t('Provider Request Trend')}</CardTitle>
                 <p className="text-muted-foreground text-sm">
-                  {t(
-                    'Request volume over time grouped by upstream providers'
-                  )}
+                  {t('Request volume over time grouped by upstream providers')}
                 </p>
               </CardHeader>
               <CardContent>
@@ -490,9 +488,7 @@ export const AIGatewayAnalytics: React.FC<AIGatewayAnalyticsProps> = React.memo(
                 <CardHeader>
                   <CardTitle>{t('Cost by User')}</CardTitle>
                   <p className="text-muted-foreground text-sm">
-                    {t(
-                      'Total cost distribution across different users'
-                    )}
+                    {t('Total cost distribution across different users')}
                   </p>
                 </CardHeader>
                 <CardContent>
@@ -530,7 +526,11 @@ export const AIGatewayAnalytics: React.FC<AIGatewayAnalyticsProps> = React.memo(
                   insightType="aigateway"
                   metrics={[
                     { name: 'inputToken', math: 'events', alias: 'inputToken' },
-                    { name: 'outputToken', math: 'events', alias: 'outputToken' },
+                    {
+                      name: 'outputToken',
+                      math: 'events',
+                      alias: 'outputToken',
+                    },
                     {
                       name: 'cacheReadInputToken',
                       math: 'events',
