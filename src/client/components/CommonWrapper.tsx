@@ -3,20 +3,32 @@ import { Separator } from './ui/separator';
 
 interface CommonWrapperProps extends React.PropsWithChildren {
   header?: React.ReactNode;
+  headerPosition?: 'top' | 'bottom';
 }
 export const CommonWrapper: React.FC<CommonWrapperProps> = React.memo(
-  (props) => {
+  ({ header, headerPosition = 'top', children }) => {
+    const headerContent = header && (
+      <div className="common-wrapper-header flex min-h-14 shrink-0 items-center px-5 py-3">
+        {header}
+      </div>
+    );
     return (
-      <div className="flex h-full flex-col">
-        {props.header && (
-          <div className="flex h-[52px] items-center px-4 py-2">
-            {props.header}
-          </div>
+      <div className="common-wrapper flex h-full min-h-0 min-w-0 flex-col">
+        {headerPosition === 'top' && (
+          <>
+            {headerContent}
+            <Separator className="common-wrapper-separator" />
+          </>
         )}
-
-        <Separator />
-
-        <div className="flex-1 overflow-hidden">{props.children}</div>
+        <div className="common-wrapper-body min-h-0 min-w-0 flex-1 overflow-hidden">
+          {children}
+        </div>
+        {headerPosition === 'bottom' && (
+          <>
+            <Separator className="common-wrapper-separator" />
+            {headerContent}
+          </>
+        )}
       </div>
     );
   }

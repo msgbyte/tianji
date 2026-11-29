@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@i18next-toolkit/react', () => ({
+  t: (key: string) => key,
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

@@ -21,10 +21,13 @@ export const CommonPageEmpty: React.FC<CommonPageEmptyProps> = React.memo(
       <CommonWrapper header={<CommonHeader title={props.title ?? ''} />}>
         <DelayRender>
           <Empty
-            className="pt-8"
+            className="mx-5 my-8 rounded-lg border border-dashed px-4 py-12"
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={
               <div className="py-2">
-                <div className="mb-1">{props.text}</div>
+                <div className="text-muted-foreground mb-5 text-sm">
+                  {props.text}
+                </div>
                 <Button
                   Icon={LuPlus}
                   onClick={() =>
