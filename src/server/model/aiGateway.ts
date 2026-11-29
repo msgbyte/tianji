@@ -985,8 +985,7 @@ export function buildOpenAIHandler(
         ? options.modelPriceName(modelName)
         : modelName;
 
-      // Record request count with model provider label
-      promAIGatewayRequestCounter.inc({ modelProvider });
+      promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
 
       // Create payload with custom model name if specified
       const requestPayload = { ...payload, model: modelName };
@@ -1460,7 +1459,7 @@ export function buildOpenAIResponsesHandler(
         ? options.modelPriceName(modelName)
         : modelName;
 
-      promAIGatewayRequestCounter.inc({ modelProvider });
+      promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
 
       const requestPayload = {
         ...payload,
@@ -1917,7 +1916,7 @@ export function buildAnthropicHandler(
     let previousCR = false;
 
     try {
-      promAIGatewayRequestCounter.inc({ modelProvider });
+      promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
 
       const upstreamUrl = `${baseUrl}/messages`;
       const fetchImpl = options.fetch ?? (customBaseUrl ? fetchAIGatewayUrl : fetch);

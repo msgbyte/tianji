@@ -31,6 +31,7 @@ import { aiGatewayRouter } from '../router/aiGateway.js';
 import { env } from '../utils/env.js';
 import { prisma } from './_client.js';
 import { checkQuotaAlert } from './aiGateway/quotaAlert.js';
+import { promAIGatewayRequestCounter } from '../utils/prometheus/client.js';
 
 const { openAIChatCreateMock, openAIResponsesCreateMock, openAIConstructorMock } = vi.hoisted(() => ({
   openAIChatCreateMock: vi.fn(),
@@ -2055,6 +2056,7 @@ describe.each(['stream', 'nonstream', 'websocket'] as const)(
         });
       } else {
         const stream = transport === 'stream';
+        promAIGatewayRequestCounter.reset();
         openAIResponsesCreateMock.mockResolvedValue(
           stream
             ? (async function* () {
@@ -2075,6 +2077,12 @@ describe.each(['stream', 'nonstream', 'websocket'] as const)(
           res as any,
           vi.fn()
         );
+        expect((await promAIGatewayRequestCounter.get()).values).toEqual([
+          expect.objectContaining({
+            labels: { gatewayId: 'gateway1', modelProvider },
+            value: 1,
+          }),
+        ]);
       }
 
       await vi.waitFor(() => {

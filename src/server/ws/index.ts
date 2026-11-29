@@ -367,6 +367,7 @@ function bridgeAIGatewayResponsesWebSocket(
 
           promAIGatewayRequestCounter.inc({
             modelProvider: args.modelProvider,
+            gatewayId: args.gatewayId,
           });
         }
       }

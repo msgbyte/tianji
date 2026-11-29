@@ -109,7 +109,7 @@ export const promApplicationEventCounter = new Prometheus.Counter({
 export const promAIGatewayRequestCounter = new Prometheus.Counter({
   name: 'tianji_ai_gateway_request_total',
   help: 'Total number of AI Gateway requests',
-  labelNames: ['modelProvider'],
+  labelNames: ['modelProvider', 'gatewayId'],
 });
 
 export const promCloudflareChatImages = new Prometheus.Gauge({

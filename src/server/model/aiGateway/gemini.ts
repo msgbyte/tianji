@@ -1013,7 +1013,10 @@ export const geminiHandler = trackAIGatewayHandler(async (req, res) => {
     logId = (await pending).id;
     controller.signal.throwIfAborted();
 
-    promAIGatewayRequestCounter.inc({ modelProvider: 'custom' });
+    promAIGatewayRequestCounter.inc({
+      modelProvider: 'custom',
+      gatewayId: req.params.gatewayId,
+    });
     totalTimer = setTimeout(
       () => controller.abort(failure(504, 'Gemini upstream timed out.')),
       GEMINI_TOTAL_TIMEOUT_MS

@@ -389,6 +389,9 @@ describe('AI Gateway Responses WebSocket', () => {
       );
       expect(upstreamMessages).toHaveLength(1);
       expect(aiGatewayMocks.createPendingLog).toHaveBeenCalledTimes(1);
+      expect(aiGatewayMocks.requestCounterInc.mock.calls).toEqual([
+        [{ gatewayId: 'gateway_1', modelProvider: 'openai' }],
+      ]);
 
       upstreamSocket?.send(
         JSON.stringify({
