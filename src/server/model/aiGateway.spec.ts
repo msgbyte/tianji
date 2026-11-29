@@ -1026,6 +1026,7 @@ describe('AI Gateway stream keepalive', () => {
       expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
+            finishReason: 'tool_calls',
             responsePayload: {
               content: 'I will check.',
               usage: responseBody.usage,
@@ -2699,6 +2700,105 @@ describe('finishReason normalization and logging', () => {
         expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
           expect.objectContaining({
             data: expect.objectContaining({
+              finishReason: expectedReason,
+            }),
+          })
+        )
+      );
+    }
+  );
+
+  test.each([
+    ['end_turn', 'stop'],
+    ['max_tokens', 'length'],
+    ['refusal', 'content_filter'],
+    ['tool_use', 'tool_calls'],
+  ] as const)(
+    'records normalized finishReason for Anthropic streaming stop_reason=%s',
+    async (stopReason, expectedReason) => {
+      vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+        id: 'gateway1',
+        workspaceId: 'workspace1',
+      } as any);
+      vi.mocked(prisma.aIGatewayLogs.create).mockResolvedValue({
+        id: 'log1',
+      } as any);
+      vi.mocked(prisma.aIGatewayLogs.update).mockResolvedValue({} as any);
+
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              [
+                'event: message_start',
+                `data: ${JSON.stringify({
+                  type: 'message_start',
+                  message: {
+                    id: 'msg_1',
+                    type: 'message',
+                    role: 'assistant',
+                    model: 'claude-3-7-sonnet-latest',
+                    stop_reason: null,
+                    usage: { input_tokens: 10, output_tokens: 1 },
+                  },
+                })}`,
+                '',
+                'event: content_block_delta',
+                `data: ${JSON.stringify({
+                  type: 'content_block_delta',
+                  index: 0,
+                  delta: { type: 'text_delta', text: 'Hola' },
+                })}`,
+                '',
+                'event: message_delta',
+                `data: ${JSON.stringify({
+                  type: 'message_delta',
+                  delta: { stop_reason: stopReason, stop_sequence: null },
+                  usage: { output_tokens: 5 },
+                })}`,
+                '',
+                'event: message_stop',
+                `data: ${JSON.stringify({ type: 'message_stop' })}`,
+                '',
+                '',
+              ].join('\n')
+            )
+          );
+          controller.close();
+        },
+      });
+
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      );
+      const res = streamResponse();
+      await buildAnthropicHandler({
+        baseUrl: 'https://anthropic.example/v1',
+        fetch: fetchMock as typeof fetch,
+      })(
+        {
+          params: { workspaceId: 'workspace1', gatewayId: 'gateway1' },
+          headers: { 'x-api-key': 'sk-test' },
+          body: {
+            model: 'claude-3-7-sonnet-latest',
+            messages: [{ role: 'user', content: 'Hola' }],
+            max_tokens: 64,
+            stream: true,
+          },
+        } as any,
+        res as any,
+        vi.fn()
+      );
+
+      await vi.waitFor(() =>
+        expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              status: AIGatewayLogsStatus.Success,
               finishReason: expectedReason,
             }),
           })

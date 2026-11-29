@@ -1997,6 +1997,7 @@ export function buildAnthropicHandler(
         let ttft = -1;
         let responseModelName = modelName;
         let responseCost: number | undefined;
+        let stopReason: unknown;
         let usage: Record<string, any> | undefined;
         let streamUsage = getAIGatewayUsage(undefined);
         const responseMetadata: Record<string, any> = {};
@@ -2061,6 +2062,9 @@ export function buildAnthropicHandler(
                   if (currentEventType === 'message_start' && data.message) {
                     Object.assign(responseMetadata, data.message);
                     responseModelName = data.message.model || responseModelName;
+                    if (data.message.stop_reason) {
+                      stopReason = data.message.stop_reason;
+                    }
                     usage = {
                       ...(usage ?? {}),
                       ...(data.message.usage ?? {}),
@@ -2100,6 +2104,9 @@ export function buildAnthropicHandler(
                     }
                   } else if (currentEventType === 'message_delta') {
                     Object.assign(responseMetadata, data.delta);
+                    if (data.delta?.stop_reason) {
+                      stopReason = data.delta.stop_reason;
+                    }
                     usage = {
                       ...(usage ?? {}),
                       ...(data.usage ?? {}),
@@ -2181,11 +2188,15 @@ export function buildAnthropicHandler(
             ttft,
             outputToken: outputTokens,
           });
+          const finishReason = normalizeAIGatewayFinishReason(
+            stopReason ?? responseMetadata.stop_reason
+          );
 
           await prisma.aIGatewayLogs.update({
             where: { id: logId },
             data: {
               status,
+              finishReason,
               modelName: responseModelName,
               inputToken: inputTokens,
               outputToken: outputTokens,
@@ -2220,6 +2231,9 @@ export function buildAnthropicHandler(
 
         finalizeAIGatewayLog(logP, async ({ id: logId }) => {
           const responseModelName = responseBody.model || modelName;
+          const finishReason = normalizeAIGatewayFinishReason(
+            responseBody.stop_reason
+          );
           const usage = responseBody.usage;
           const normalizedUsage = getAIGatewayUsage(usage);
           const inputTokens = normalizedUsage.inputToken;
@@ -2264,6 +2278,7 @@ export function buildAnthropicHandler(
             where: { id: logId },
             data: {
               status: AIGatewayLogsStatus.Success,
+              finishReason,
               modelName: responseModelName,
               inputToken: inputTokens,
               outputToken: outputTokens,
