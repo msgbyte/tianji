@@ -1,16 +1,26 @@
 #!/bin/sh
 
-# Start Tianji server in background
-pnpm start:docker &
+cd ./src/server || exit 1
 
-# Wait a moment for server to start
-sleep 10
+(
+  ./node_modules/.bin/prisma migrate deploy &&
+    ./node_modules/.bin/tsx ./clickhouse/scripts/apply.ts &&
+    NODE_ENV=production exec node ./dist/src/server/main.js
+) &
+server_pid=$!
 
-# Start reporter with default workspace
-/usr/local/bin/tianji-reporter --url "http://localhost:12345" --workspace "clnzoxcy10001vy2ohi4obbi0" --name "tianji-container" --silent > /dev/null &
+# Wait for Node to drain active gateway responses before PID 1 exits.
+shutdown() {
+  trap '' TERM INT
+  kill -TERM "$server_pid" 2>/dev/null
+  wait "$server_pid"
+  exit $?
+}
+trap shutdown TERM INT
 
-# Wait for any process to exit
+(
+  sleep 10
+  exec /usr/local/bin/tianji-reporter --url "http://localhost:12345" --workspace "clnzoxcy10001vy2ohi4obbi0" --name "tianji-container" --silent > /dev/null
+) &
+
 wait -n
-
-# Exit with status of process that exited first
-exit $?
