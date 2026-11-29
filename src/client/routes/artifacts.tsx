@@ -24,7 +24,7 @@ function ArtifactsLayout() {
       (!targetWorkspaceId || targetWorkspaceId === workspaceId) &&
       user?.workspaces.some(({ workspace }) => workspace.id === workspaceId)
   );
-  const { data: artifact } = trpc.artifact.get.useQuery(
+  const { data: artifact, error } = trpc.artifact.get.useQuery(
     { workspaceId, artifactId: artifactId ?? '' },
     { enabled: canViewArtifact }
   );
@@ -32,7 +32,7 @@ function ArtifactsLayout() {
   return (
     <Layout
       resources={
-        canViewArtifact && artifact
+        canViewArtifact && artifact && !error
           ? [{ title: artifact.title, href: artifact.path }]
           : []
       }
