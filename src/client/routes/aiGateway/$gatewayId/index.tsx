@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { AIGatewayLogTable } from '@/components/aiGateway/AIGatewayLogTable';
 import { AIGatewayOverview } from '@/components/aiGateway/AIGatewayOverview';
@@ -39,10 +40,12 @@ function PageComponent() {
   const workspaceId = useCurrentWorkspaceId();
   const [_searchLogId, setSearchLogId] = useState<string>('');
   const searchLogId = useDebounce(_searchLogId);
-  const { data: gateway, isLoading } = trpc.aiGateway.info.useQuery({
+  const resourceQuery = trpc.aiGateway.info.useQuery({
     workspaceId,
     gatewayId,
   });
+  useRememberedResource(`/aiGateway/${gatewayId}`, resourceQuery);
+  const { data: gateway, isLoading } = resourceQuery;
   const navigate = useNavigate();
   const hasAdminPermission = useHasAdminPermission();
   const hasWritePermission = useHasWritePermission();

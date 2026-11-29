@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { t, useTranslation } from '@i18next-toolkit/react';
 import { Button } from '@/components/ui/button';
@@ -28,10 +29,12 @@ function PageComponent() {
   const workspaceId = useCurrentWorkspaceId();
   const navigate = useNavigate();
   const mutation = useMonitorUpsert();
-  const { data: monitor, isLoading } = trpc.monitor.get.useQuery({
+  const resourceQuery = trpc.monitor.get.useQuery({
     monitorId,
     workspaceId,
   });
+  useRememberedResource(`/monitor/${monitorId}`, resourceQuery);
+  const { data: monitor, isLoading } = resourceQuery;
 
   const handleSubmit = useEvent(async (values: MonitorInfoEditorValues) => {
     const res = await mutation.mutateAsync({

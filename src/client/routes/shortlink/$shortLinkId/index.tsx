@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { defaultErrorHandler, defaultSuccessHandler, trpc } from '@/api/trpc';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -26,10 +27,12 @@ function PageComponent() {
   const { shortLinkId } = Route.useParams<{ shortLinkId: string }>();
   const workspaceId = useCurrentWorkspaceId();
   const { t } = useTranslation();
-  const { data: shortLink } = trpc.shortlink.get.useQuery({
+  const resourceQuery = trpc.shortlink.get.useQuery({
     workspaceId,
     id: shortLinkId,
   });
+  useRememberedResource(`/shortlink/${shortLinkId}`, resourceQuery);
+  const { data: shortLink } = resourceQuery;
   const { data: stats } = trpc.shortlink.stats.useQuery({
     workspaceId,
     shortLinkId,

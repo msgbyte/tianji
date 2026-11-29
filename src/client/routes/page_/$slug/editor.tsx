@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import React, { useState, useRef, useEffect } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { trpc } from '@/api/trpc';
@@ -41,12 +42,14 @@ type LayoutMode = 'split' | 'tabs';
 function PageComponent() {
   const workspaceId = useCurrentWorkspaceId();
   const { slug } = Route.useParams();
-  const { data: pageInfo } = trpc.page.getPageInfo.useQuery(
+  const resourceQuery = trpc.page.getPageInfo.useQuery(
     { slug },
     {
       refetchOnWindowFocus: false,
     }
   );
+  useRememberedResource(`/page/${slug}`, resourceQuery);
+  const { data: pageInfo } = resourceQuery;
   const editPage = trpc.page.editPage.useMutation();
   const [htmlCode, setHtmlCode] = useState('');
   const { t } = useTranslation();

@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { ArtifactDetail } from './ArtifactDetail';
+import { rememberResource, useSettingsStore } from '@/store/settings';
 
 const mocks = vi.hoisted(() => ({
   workspaceId: 'workspace-a',
@@ -30,6 +31,8 @@ vi.mock('@/components/WorkspaceSwitcher', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
+  useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
+    select({ location: { pathname: '/artifacts/artifact-a' }, isLoading: false }),
 }));
 vi.mock('copy-to-clipboard', () => ({ default: mocks.copy }));
 vi.mock('@/api/trpc', () => ({
@@ -58,11 +61,15 @@ const artifact = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
+  useSettingsStore.setState({ rememberedResources: {} });
   mocks.workspaceId = 'workspace-a';
   mocks.admin = false;
   mocks.query.mockReturnValue({
     data: artifact,
     isLoading: false,
+    isSuccess: true,
+    isFetching: false,
+    isPlaceholderData: false,
     error: null,
     refetch: vi.fn(),
   });
@@ -113,6 +120,7 @@ test('copies a stable workspace link and restricts deletion to administrators', 
   );
   expect(screen.queryByRole('button', { name: 'Delete artifact' })).toBeNull();
   mocks.admin = true;
+  rememberResource('workspace-a', artifact.path);
   rerender(
     <ArtifactDetail artifactId="artifact-a" workspaceId="workspace-a" />
   );
@@ -125,6 +133,22 @@ test('copies a stable workspace link and restricts deletion to administrators', 
     artifactId: 'artifact-a',
   });
   expect(mocks.invalidate).toHaveBeenCalled();
+  expect(
+    useSettingsStore.getState().rememberedResources['workspace-a']?.['/artifacts']
+  ).toBe('/artifacts/artifact-a');
+});
+
+test('keeps the remembered artifact when deletion fails', async () => {
+  mocks.admin = true;
+  mocks.remove.mockRejectedValueOnce(new Error('offline'));
+  rememberResource('workspace-a', artifact.path);
+  render(<ArtifactDetail artifactId="artifact-a" workspaceId="workspace-a" />);
+  await userEvent.click(screen.getByRole('button', { name: 'Delete artifact' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  expect(
+    useSettingsStore.getState().rememberedResources['workspace-a']?.['/artifacts']
+  ).toBe('/artifacts/artifact-a');
+  expect(mocks.navigate).not.toHaveBeenCalled();
 });
 
 test('downloads the original HTML without the preview wrapper', async () => {
@@ -171,12 +195,29 @@ test.each([
       data: error ? artifact : undefined,
       error,
       isLoading,
+      isSuccess: false,
+      isFetching: isLoading,
+      isPlaceholderData: false,
       refetch: vi.fn(),
     });
+    rememberResource('workspace-a', artifact.path);
     const { container } = render(
       <ArtifactDetail artifactId="artifact-a" workspaceId="workspace-a" />
     );
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(container.querySelector('iframe')).toBeNull();
+    const missing = error && 'data' in error && error.data.code === 'NOT_FOUND';
+    expect(
+      useSettingsStore.getState().rememberedResources['workspace-a']?.[
+        '/artifacts'
+      ]
+    ).toBe(missing ? undefined : '/artifacts/artifact-a');
+    expect(mocks.navigate).toHaveBeenCalledTimes(missing ? 1 : 0);
+    if (missing) {
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: '/artifacts',
+        replace: true,
+      });
+    }
   }
 );

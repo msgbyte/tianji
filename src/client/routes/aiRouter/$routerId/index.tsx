@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { AppRouterOutput, defaultErrorHandler, trpc } from '@/api/trpc';
 import { AIRouterLogTable } from '@/components/aiRouter/AIRouterLogTable';
 import { AIRouterRouteEditor } from '@/components/aiRouter/AIRouterRouteEditor';
@@ -31,10 +32,12 @@ export const Route = createFileRoute('/aiRouter/$routerId/')({
 function PageComponent() {
   const { routerId } = Route.useParams<{ routerId: string }>();
   const workspaceId = useCurrentWorkspaceId();
-  const { data: router, isLoading } = trpc.aiRouter.info.useQuery({
+  const resourceQuery = trpc.aiRouter.info.useQuery({
     workspaceId,
     routerId,
   });
+  useRememberedResource(`/aiRouter/${routerId}`, resourceQuery);
+  const { data: router, isLoading } = resourceQuery;
   const navigate = useNavigate();
   const hasAdminPermission = useHasAdminPermission();
   const hasWritePermission = useHasWritePermission();

@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { trpc } from '@/api/trpc';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -48,10 +49,12 @@ function PageComponent() {
   const { websiteId } = Route.useParams<{ websiteId: string }>();
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
-  const { data: website, isLoading } = trpc.website.info.useQuery({
+  const resourceQuery = trpc.website.info.useQuery({
     workspaceId,
     websiteId,
   });
+  useRememberedResource(`/website/${websiteId}`, resourceQuery);
+  const { data: website, isLoading } = resourceQuery;
   const { startDate, endDate } = useGlobalRangeDate();
   const navigate = useNavigate();
   const hasWritePermission = useHasWritePermission();

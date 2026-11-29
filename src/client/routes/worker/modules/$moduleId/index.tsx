@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { useState } from 'react';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
@@ -51,6 +52,7 @@ function PageComponent() {
   const utils = trpc.useUtils();
   const input = { workspaceId, moduleId };
   const moduleQuery = trpc.sharedModule.get.useQuery(input);
+  useRememberedResource(`/worker/modules/${moduleId}`, moduleQuery);
   const revisionsQuery = trpc.sharedModule.revisions.useQuery(input);
   const consumersQuery = trpc.sharedModule.consumers.useQuery(input);
   const publishMutation = trpc.sharedModule.publish.useMutation({

@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
@@ -39,10 +40,12 @@ function PageComponent() {
       onError: defaultErrorHandler,
     }
   );
-  const { data: channel, isLoading } = trpc.feed.channelInfo.useQuery({
+  const resourceQuery = trpc.feed.channelInfo.useQuery({
     workspaceId,
     channelId,
   });
+  useRememberedResource(`/feed/${channelId}`, resourceQuery);
+  const { data: channel, isLoading } = resourceQuery;
   const trpcUtils = trpc.useUtils();
 
   const handleSubmit = useEvent(async (values: FeedChannelEditFormValues) => {

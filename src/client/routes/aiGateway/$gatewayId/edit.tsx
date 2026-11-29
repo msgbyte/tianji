@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
@@ -30,10 +31,12 @@ function AIGatewayEditComponent() {
   const navigate = useNavigate();
   const trpcUtils = trpc.useUtils();
 
-  const { data: gatewayInfo, isLoading } = trpc.aiGateway.info.useQuery({
+  const resourceQuery = trpc.aiGateway.info.useQuery({
     workspaceId,
     gatewayId,
   });
+  useRememberedResource(`/aiGateway/${gatewayId}`, resourceQuery);
+  const { data: gatewayInfo, isLoading } = resourceQuery;
 
   const updateGatewayMutation = trpc.aiGateway.update.useMutation({
     onError: defaultErrorHandler,
