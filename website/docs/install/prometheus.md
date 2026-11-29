@@ -88,3 +88,12 @@ sum by (state) (tianji_ai_gateway_cloudflare_chat_images)
 ```
 
 **Cloudflare chat image download time (5m average)** shows the mean time per successful remote image across all instances over the last five minutes. Each image is timed from the start of its download through reading and base64-encoding the last byte. Queueing, Cloudflare authentication, upload and inference are outside this interval. The graph shows a gap when there are no successful downloads or too few scrapes.
+
+## AI Gateway usage
+
+The <a href="/grafana/cloudflare-chat-images.json" download>dashboard JSON</a> includes two panels you can copy into an existing dashboard. Both aggregate across scraped Tianji instances by `gatewayId` over the selected time range.
+
+- **Requests by gateway** counts metered attempts on the OpenAI Chat, OpenAI Responses, Anthropic Messages and Gemini routes, including upstream failures. Each metered WebSocket `response.create` counts once. AI Router attributes each attempt to the gateway handling it.
+- **Cost by gateway (USD)** sums the USD prices saved in gateway logs, including fractional cents. The cost appears when the log is finalized, which can fall in a later time range than the request.
+
+Prometheus estimates these totals from counter increases between scrapes. Per-gateway history starts with the first scrape of the updated server. Activity before a series is first scraped can be missed.

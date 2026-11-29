@@ -59,6 +59,50 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Requests by gateway",
+      "description": "Metered request attempts per gateway in the selected time range. Each Responses WebSocket response.create accepted for logging counts once.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": { "decimals": 0 },
+        "overrides": []
+      },
+      "options": { "textMode": "value_and_name", "graphMode": "none", "colorMode": "none" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (gatewayId) (increase(tianji_ai_gateway_request_total{gatewayId!=\"\"}[$__range]))",
+          "legendFormat": "{{gatewayId}}",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Cost by gateway (USD)",
+      "description": "Total USD recorded when gateway logs are finalized in the selected time range.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": { "unit": "currencyUSD", "decimals": 6 },
+        "overrides": []
+      },
+      "options": { "textMode": "value_and_name", "graphMode": "none", "colorMode": "none" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (gatewayId) (increase(tianji_ai_gateway_cost_usd_total{gatewayId!=\"\"}[$__range]))",
+          "legendFormat": "{{gatewayId}}",
+          "instant": true,
+          "range": false
+        }
+      ]
     }
   ]
 }
