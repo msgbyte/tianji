@@ -6,6 +6,7 @@ import { useCurrentWorkspaceId } from '@/store/user';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { CommonWrapper } from '@/components/CommonWrapper';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { z } from 'zod';
 import {
@@ -67,7 +68,7 @@ function TelemetryAddComponent() {
     <CommonWrapper
       header={<h1 className="text-xl font-bold">{t('Add Telemetry')}</h1>}
     >
-      <div className="p-4">
+      <ScrollArea className="h-full overflow-hidden p-4">
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
             <Card>
@@ -97,7 +98,7 @@ function TelemetryAddComponent() {
             </Card>
           </form>
         </Form>
-      </div>
+      </ScrollArea>
     </CommonWrapper>
   );
 }

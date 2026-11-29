@@ -4,6 +4,7 @@ import { useEvent } from '@/hooks/useEvent';
 import { useCurrentWorkspaceId } from '@/store/user';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import { CommonWrapper } from '@/components/CommonWrapper';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import {
   FeedChannelEditForm,
@@ -44,9 +45,9 @@ function PageComponent() {
     <CommonWrapper
       header={<h1 className="text-xl font-bold">{t('Add Channel')}</h1>}
     >
-      <div className="p-4">
+      <ScrollArea className="h-full overflow-hidden p-4">
         <FeedChannelEditForm onSubmit={onSubmit} />
-      </div>
+      </ScrollArea>
     </CommonWrapper>
   );
 }

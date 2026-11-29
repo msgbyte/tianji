@@ -5,6 +5,7 @@ import { useEvent } from '@/hooks/useEvent';
 import { useCurrentWorkspaceId } from '@/store/user';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import { CommonWrapper } from '@/components/CommonWrapper';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ApplicationEditForm,
   ApplicationEditFormValues,
@@ -44,9 +45,9 @@ function ApplicationAddComponent() {
     <CommonWrapper
       header={<h1 className="text-xl font-bold">{t('Add Application')}</h1>}
     >
-      <div className="p-4">
+      <ScrollArea className="h-full overflow-hidden p-4">
         <ApplicationEditForm onSubmit={onSubmit} />
-      </div>
+      </ScrollArea>
     </CommonWrapper>
   );
 }
