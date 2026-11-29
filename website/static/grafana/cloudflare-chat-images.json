@@ -90,23 +90,30 @@
     },
     {
       "id": 4,
-      "type": "stat",
+      "type": "timeseries",
       "title": "Cost by gateway (USD)",
-      "description": "Total USD recorded when gateway logs are finalized in the selected time range.",
+      "description": "Estimated cost in USD per time interval, stacked by gateway. Cost is recorded when the gateway log is finalized.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "interval": "5m",
+      "maxDataPoints": 48,
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "fieldConfig": {
-        "defaults": { "unit": "currencyUSD", "decimals": 6 },
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 6,
+          "min": 0,
+          "color": { "mode": "palette-classic-by-name" },
+          "custom": { "drawStyle": "bars", "barAlignment": -1, "fillOpacity": 85, "stacking": { "mode": "normal", "group": "A" } }
+        },
         "overrides": []
       },
-      "options": { "textMode": "value_and_name", "graphMode": "none", "colorMode": "none" },
+      "options": { "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (gatewayId) (increase(tianji_ai_gateway_cost_usd_total{gatewayId!=\"\"}[$__range]))",
+          "expr": "sum by (gatewayId) (increase(tianji_ai_gateway_cost_usd_total{gatewayId!=\"\"}[$__interval]))",
           "legendFormat": "{{gatewayId}}",
-          "instant": true,
-          "range": false
+          "range": true
         }
       ]
     }

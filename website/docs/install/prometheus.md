@@ -91,7 +91,7 @@ sum by (state) (tianji_ai_gateway_cloudflare_chat_images)
 
 ## AI Gateway usage
 
-The <a href="/grafana/cloudflare-chat-images.json" download>dashboard JSON</a> includes two panels you can copy into an existing dashboard. Both aggregate across scraped Tianji instances by `gatewayId`. The request chart stacks gateways in time intervals starting at five minutes and widening for longer time ranges. The cost panel shows the total for the selected time range.
+The <a href="/grafana/cloudflare-chat-images.json" download>dashboard JSON</a> includes two stacked bar charts you can copy into an existing dashboard. Each bar shows one time interval, with a colored segment for each gateway across all scraped Tianji instances. Intervals start at five minutes and grow for longer time ranges.
 
 - **Requests by gateway** counts metered attempts on the OpenAI Chat, OpenAI Responses, Anthropic Messages and Gemini routes, including upstream failures. Each metered WebSocket `response.create` counts once. AI Router attributes each attempt to the gateway handling it.
 - **Cost by gateway (USD)** sums the USD prices saved in gateway logs, including fractional cents. The cost appears when the log is finalized, which can fall in a later time range than the request.
