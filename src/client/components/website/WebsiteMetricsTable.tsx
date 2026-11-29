@@ -102,8 +102,11 @@ export const WebsiteMetricsTable: React.FC<MetricsTableProps> = React.memo(
           <div className="py-1">
             <div className="mb-2 flex items-center justify-between gap-4">
               <span className="min-w-0 truncate">{renderLabel(value)}</span>
-              <span className="text-muted-foreground text-[11px] tabular-nums">
-                {formatNumber(item.y)}
+              <span className="text-muted-foreground flex shrink-0 gap-2 text-[11px] tabular-nums">
+                <span>{formatNumber(item.y)}</span>
+                <span>
+                  {(total > 0 ? (item.y / total) * 100 : 0).toFixed(0)}%
+                </span>
               </span>
             </div>
             <div
