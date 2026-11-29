@@ -1069,9 +1069,11 @@ model AIRouterNode {
   weight               Int      @default(100) @db.Integer
   modelOverride        String?
   timeoutMs            Int      @default(30000) @db.Integer
-  retryableStatusCodes Int[]    @default([])
-  failOnEmptyContent   Boolean  @default(false) @db.Boolean
-  createdAt            DateTime @default(now()) @db.Timestamptz(6)
+  retryableStatusCodes     Int[]    @default([])
+  failOnEmptyContent       Boolean  @default(false) @db.Boolean
+  circuitFailureThreshold  Int      @default(3) @db.Integer
+  circuitCooldownMs        Int      @default(300000) @db.Integer
+  createdAt                DateTime @default(now()) @db.Timestamptz(6)
   updatedAt            DateTime @updatedAt @db.Timestamptz(6)
 
   workspace Workspace    @relation(fields: [workspaceId], references: [id], onUpdate: Cascade, onDelete: Cascade)

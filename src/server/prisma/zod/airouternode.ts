@@ -16,6 +16,8 @@ export const AIRouterNodeModelSchema = z.object({
   timeoutMs: z.number().int(),
   retryableStatusCodes: z.number().int().array(),
   failOnEmptyContent: z.boolean(),
+  circuitFailureThreshold: z.number().int(),
+  circuitCooldownMs: z.number().int(),
   createdAt: z.date(),
   updatedAt: z.date(),
 })
