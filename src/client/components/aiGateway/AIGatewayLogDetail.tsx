@@ -9,6 +9,7 @@ import { ImagePreview } from '../ImagePreview';
 import { SheetDataSection } from '../ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { AIGatewayStatus } from './AIGatewayStatus';
+import { AIGatewayFinishReason } from './AIGatewayFinishReason';
 import {
   extractAIGatewayResponseContent,
   parseAIGatewayResponseContent,
@@ -32,6 +33,14 @@ export const AIGatewayLogDetail: React.FC<AIGatewayLogDetailProps> = React.memo(
         <SheetDataSection label="ID">{item.id}</SheetDataSection>
         <SheetDataSection label={t('Statue')}>
           <AIGatewayStatus status={item.status} />
+        </SheetDataSection>
+
+        <SheetDataSection label={t('Finish Reason')}>
+          {item.finishReason ? (
+            <AIGatewayFinishReason finishReason={item.finishReason} />
+          ) : (
+            <span className="opacity-40">-</span>
+          )}
         </SheetDataSection>
 
         <SheetDataSection label={t('Model')}>

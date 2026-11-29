@@ -349,6 +349,42 @@ describe('AIGatewayLogDetail', () => {
     expect(screen.getByText(/"provider": "Google"/)).toBeVisible();
   });
 
+  test.each(['stop', 'length', 'content_filter'] as const)(
+    'renders finishReason badge for %s',
+    (finishReason) => {
+      render(
+        <AIGatewayLogDetail
+          item={mockDetail({
+            id: `log_${finishReason}`,
+            workspaceId: 'workspace_1',
+            gatewayId: 'gateway_1',
+            inputToken: 12,
+            outputToken: 34,
+            cacheReadInputToken: 0,
+            cacheWriteInputToken: 0,
+            stream: false,
+            modelName: 'gpt-5',
+            modelProvider: 'openai',
+            status: 'Success',
+            finishReason,
+            duration: 234,
+            ttft: -1,
+            tpot: -1,
+            price: 0.001,
+            requestPayload: {},
+            responsePayload: { content: 'Hola' },
+            userId: null,
+            createdAt: '2026-08-29T00:00:00.000Z',
+            updatedAt: '2026-08-29T00:00:01.000Z',
+          } as AIGatewayLogDetailItem)}
+        />
+      );
+
+      expect(screen.getByText('Finish Reason')).toBeVisible();
+      expect(screen.getByText(finishReason)).toBeVisible();
+    }
+  );
+
   test('parses JSON response content into formatted JSON while keeping raw response intact', async () => {
     const jsonContent = JSON.stringify({
       plan: {

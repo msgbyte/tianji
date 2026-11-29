@@ -42,6 +42,7 @@ const logSummarySelect = {
   modelName: true,
   modelProvider: true,
   status: true,
+  finishReason: true,
   duration: true,
   ttft: true,
   tpot: true,

@@ -4,6 +4,7 @@ import { useTranslation } from '@i18next-toolkit/react';
 import { useMemo } from 'react';
 import dayjs from 'dayjs';
 import { AIGatewayStatus } from './AIGatewayStatus';
+import { AIGatewayFinishReason } from './AIGatewayFinishReason';
 
 type AIGatewayLogItem = AppRouterOutput['aiGateway']['logs']['items'][number];
 
@@ -84,6 +85,19 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
         cell: (props) => {
           const status = props.getValue();
           return <AIGatewayStatus status={status} />;
+        },
+      }),
+      columnHelper.accessor('finishReason', {
+        header: t('Finish Reason'),
+        size: 130,
+        cell: (props) => {
+          const val = props.getValue();
+          if (!val) {
+            return (
+              <span className="text-muted-foreground opacity-50">-</span>
+            );
+          }
+          return <AIGatewayFinishReason finishReason={val} />;
         },
       }),
       columnHelper.accessor('inputToken', {
