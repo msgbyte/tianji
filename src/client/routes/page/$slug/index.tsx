@@ -74,6 +74,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/page"
           title={pageInfo.title}
           actions={
             <div className="space-x-2">

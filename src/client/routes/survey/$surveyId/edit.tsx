@@ -62,7 +62,13 @@ function PageComponent() {
 
   return (
     <CommonWrapper
-      header={<CommonHeader title={survey.name} desc={t('Edit')} />}
+      header={
+        <CommonHeader
+          backTo={`/survey/${surveyId}`}
+          title={survey.name}
+          desc={t('Edit')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <Card>

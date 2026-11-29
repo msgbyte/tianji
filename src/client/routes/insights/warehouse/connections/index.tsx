@@ -128,7 +128,13 @@ function PageComponent() {
 
   return (
     <CommonWrapper
-      header={<CommonHeader title={t('Connections')} actions={headerActions} />}
+      header={
+        <CommonHeader
+          backTo="/insights/warehouse"
+          title={t('Connections')}
+          actions={headerActions}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         {isLoading ? (

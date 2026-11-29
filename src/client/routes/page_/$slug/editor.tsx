@@ -4,6 +4,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { trpc } from '@/api/trpc';
 import { useLocalStorageState, useDebounce } from 'ahooks';
 import { CommonWrapper } from '@/components/CommonWrapper';
+import { CommonHeader } from '@/components/CommonHeader';
 import { HtmlEditor, HtmlEditorRef } from '@/components/CodeEditor';
 import { Allotment } from 'allotment';
 import {
@@ -394,13 +395,16 @@ function PageComponent() {
   // Render header with title and toolbar
   const renderHeader = (centerContent?: React.ReactNode) => (
     <div className="border-b px-4 py-3">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">{t('HTML Editor')}</h1>
-
-        {centerContent}
-
-        <div className="flex items-center gap-3">{renderToolbarButtons()}</div>
-      </div>
+      <CommonHeader
+        title={t('HTML Editor')}
+        backTo={`/page/${encodeURIComponent(slug)}`}
+        actions={
+          <>
+            {centerContent}
+            {renderToolbarButtons()}
+          </>
+        }
+      />
     </div>
   );
 

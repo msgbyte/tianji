@@ -43,7 +43,9 @@ function PageComponent() {
   });
 
   return (
-    <CommonWrapper header={<CommonHeader title={t('Add Survey')} />}>
+    <CommonWrapper
+      header={<CommonHeader backTo="/survey" title={t('Add Survey')} />}
+    >
       <ScrollArea className="h-full overflow-hidden p-4">
         <SurveyEditForm onSubmit={onSubmit} />
       </ScrollArea>

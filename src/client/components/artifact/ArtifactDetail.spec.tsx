@@ -33,6 +33,9 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
     select({ location: { pathname: '/artifacts/artifact-a' }, isLoading: false }),
+  Link: ({ to, children }: React.PropsWithChildren<{ to: string }>) => (
+    <a href={to}>{children}</a>
+  ),
 }));
 vi.mock('copy-to-clipboard', () => ({ default: mocks.copy }));
 vi.mock('@/api/trpc', () => ({
@@ -205,6 +208,10 @@ test.each([
       <ArtifactDetail artifactId="artifact-a" workspaceId="workspace-a" />
     );
     expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back' })).toHaveAttribute(
+      'href',
+      '/artifacts'
+    );
     expect(container.querySelector('iframe')).toBeNull();
     const missing = error && 'data' in error && error.data.code === 'NOT_FOUND';
     expect(

@@ -216,6 +216,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/worker"
           desc={`${t('Creator')}: ${worker.creator?.nickname ?? worker.creator?.username ?? t('Unknown')} · ${t('Owner')}: ${worker.owner?.nickname ?? worker.owner?.username ?? t('Unknown')}`}
           title={
             <div className="flex items-center space-x-2">

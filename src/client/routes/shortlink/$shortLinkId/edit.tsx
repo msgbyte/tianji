@@ -1,4 +1,5 @@
 import { useRememberedResource } from '@/hooks/useRememberedResource';
+import { CommonHeader } from '@/components/CommonHeader';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
@@ -56,7 +57,12 @@ function PageComponent() {
   if (!shortLink) {
     return (
       <CommonWrapper
-        header={<h1 className="text-xl font-bold">{t('Edit Short Link')}</h1>}
+        header={
+          <CommonHeader
+            backTo={`/shortlink/${shortLinkId}`}
+            title={t('Edit Short Link')}
+          />
+        }
       >
         <div className="flex h-full items-center justify-center">
           <div className="text-muted-foreground">{t('Loading...')}</div>
@@ -67,7 +73,12 @@ function PageComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Edit Short Link')}</h1>}
+      header={
+        <CommonHeader
+          backTo={`/shortlink/${shortLinkId}`}
+          title={t('Edit Short Link')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <ShortLinkEditForm

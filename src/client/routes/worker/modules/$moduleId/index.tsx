@@ -107,6 +107,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/worker/modules"
           title={module.name}
           desc={module.importAlias}
           actions={

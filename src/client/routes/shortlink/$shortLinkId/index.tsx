@@ -67,7 +67,9 @@ function PageComponent() {
 
   if (!shortLink) {
     return (
-      <CommonWrapper header={<CommonHeader title={t('Short Link')} />}>
+      <CommonWrapper
+        header={<CommonHeader backTo="/shortlink" title={t('Short Link')} />}
+      >
         <div className="flex h-full items-center justify-center">
           <div className="text-muted-foreground">{t('Loading...')}</div>
         </div>
@@ -79,6 +81,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/shortlink"
           title={shortLink.title || shortLink.code}
           actions={
             <div className="space-x-2">

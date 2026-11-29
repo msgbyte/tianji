@@ -46,7 +46,9 @@ function MonitorAddComponent() {
   });
 
   return (
-    <CommonWrapper header={<CommonHeader title={t('Add Monitor')} />}>
+    <CommonWrapper
+      header={<CommonHeader backTo="/monitor" title={t('Add Monitor')} />}
+    >
       <ScrollArea className="h-full overflow-hidden p-4">
         <Card>
           <CardContent className="pt-4">

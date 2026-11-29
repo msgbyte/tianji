@@ -1,3 +1,4 @@
+import { CommonHeader } from '@/components/CommonHeader';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
@@ -43,7 +44,7 @@ function PageComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Add Channel')}</h1>}
+      header={<CommonHeader backTo="/feed" title={t('Add Channel')} />}
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <FeedChannelEditForm onSubmit={onSubmit} />

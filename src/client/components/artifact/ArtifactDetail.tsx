@@ -35,7 +35,9 @@ export function ArtifactDetail({
 
   if (!membership || workspaceId !== currentWorkspaceId) {
     return (
-      <CommonWrapper header={<CommonHeader title={t('Artifacts')} />}>
+      <CommonWrapper
+        header={<CommonHeader backTo="/artifacts" title={t('Artifacts')} />}
+      >
         <div className="mx-auto max-w-md space-y-4 p-6">
           {!membership ? (
             <p>{t('You do not have access to this workspace.')}</p>
@@ -93,7 +95,9 @@ function ArtifactContent({
             ? t('Loading...')
             : t('Unable to load artifact.');
     return (
-      <CommonWrapper header={<CommonHeader title={t('Artifacts')} />}>
+      <CommonWrapper
+        header={<CommonHeader backTo="/artifacts" title={t('Artifacts')} />}
+      >
         <div className="space-y-4 p-6" role={error ? 'alert' : 'status'}>
           <p>{message}</p>
           {error && (
@@ -127,7 +131,9 @@ function ArtifactContent({
   };
 
   return (
-    <CommonWrapper header={<CommonHeader title={artifact.title} />}>
+    <CommonWrapper
+      header={<CommonHeader backTo="/artifacts" title={artifact.title} />}
+    >
       <div className="flex h-full min-h-0 flex-col">
         <div className="max-h-[40%] shrink-0 space-y-2 overflow-auto p-4">
           {artifact.description && (

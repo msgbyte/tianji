@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { CommonWrapper } from '@/components/CommonWrapper';
 import { CommonHeader } from '@/components/CommonHeader';
@@ -23,13 +23,7 @@ import {
   useHasWritePermission,
 } from '@/store/user';
 import { useEvent } from '@/hooks/useEvent';
-import {
-  LuFilePen,
-  LuPlus,
-  LuTrash2,
-  LuArrowLeft,
-  LuRefreshCw,
-} from 'react-icons/lu';
+import { LuFilePen, LuPlus, LuTrash2, LuRefreshCw } from 'react-icons/lu';
 import { z } from 'zod';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -69,7 +63,6 @@ type TableFormValues = z.infer<typeof tableSchema>;
 
 function PageComponent() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const workspaceId = useCurrentWorkspaceId();
   const hasAdminPermission = useHasAdminPermission();
   const hasWritePermission = useHasWritePermission();
@@ -183,18 +176,15 @@ function PageComponent() {
   return (
     <CommonWrapper
       header={
-        <CommonHeader title={t('Database Tables')} actions={headerActions} />
+        <CommonHeader
+          backTo="/insights/warehouse/connections"
+          title={t('Database Tables')}
+          actions={headerActions}
+        />
       }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
-        <div className="mb-3 flex items-center justify-between gap-2 p-1">
-          <Button
-            variant="ghost"
-            Icon={LuArrowLeft}
-            onClick={() => navigate({ to: '/insights/warehouse/connections' })}
-          >
-            {t('Back')}
-          </Button>
+        <div className="mb-3 flex items-center justify-end gap-2 p-1">
           <div className="flex items-center gap-2">
             <Input
               className="w-96"

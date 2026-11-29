@@ -287,13 +287,19 @@
 }
 .common-header-back {
   margin-bottom: 6px;
-  font-size: 11px;
+  font-size: 13px;
   color: hsl(var(--muted-foreground));
 }
 .common-header-back a {
   display: inline-flex;
+  min-height: 28px;
   align-items: center;
   gap: 6px;
+  border-radius: 4px;
+}
+.common-header-back a:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 4px;
 }
 .common-header-back a:hover {
   color: hsl(var(--foreground));

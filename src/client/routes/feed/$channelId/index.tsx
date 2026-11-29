@@ -126,6 +126,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/feed"
           title={info?.name ?? ''}
           actions={
             <div className="space-x-2">

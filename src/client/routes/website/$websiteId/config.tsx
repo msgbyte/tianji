@@ -42,7 +42,13 @@ function PageComponent() {
 
   return (
     <CommonWrapper
-      header={<CommonHeader title={website.name} desc={t('Config')} />}
+      header={
+        <CommonHeader
+          backTo={`/website/${websiteId}`}
+          title={website.name}
+          desc={t('Config')}
+        />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <WebsiteConfig websiteId={websiteId} />

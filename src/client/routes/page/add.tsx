@@ -1,3 +1,4 @@
+import { CommonHeader } from '@/components/CommonHeader';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
@@ -47,7 +48,7 @@ function PageAddComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Add Page')}</h1>}
+      header={<CommonHeader backTo="/page" title={t('Add Page')} />}
     >
       <ScrollArea className="h-full">
         <div className="p-4">

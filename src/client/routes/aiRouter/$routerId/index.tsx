@@ -82,6 +82,7 @@ function PageComponent() {
     <CommonWrapper
       header={
         <CommonHeader
+          backTo="/aiRouter"
           title={router.name}
           desc={router.enabled ? t('Enabled') : t('Disabled')}
           actions={

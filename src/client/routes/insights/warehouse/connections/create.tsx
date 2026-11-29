@@ -67,7 +67,14 @@ function PageComponent() {
   };
 
   return (
-    <CommonWrapper header={<CommonHeader title={t('Create connection')} />}>
+    <CommonWrapper
+      header={
+        <CommonHeader
+          backTo="/insights/warehouse/connections"
+          title={t('Create connection')}
+        />
+      }
+    >
       <ScrollArea className="h-full overflow-hidden p-4">
         <Form {...form}>
           <form

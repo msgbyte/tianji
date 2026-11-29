@@ -1,3 +1,4 @@
+import { CommonHeader } from '@/components/CommonHeader';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
@@ -70,7 +71,9 @@ function WebsiteAddComponent() {
 
   return (
     <CommonWrapper
-      header={<h1 className="text-xl font-bold">{t('Add Website')}</h1>}
+      header={
+        <CommonHeader backTo="/website/overview" title={t('Add Website')} />
+      }
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <Form {...form}>
