@@ -19,7 +19,6 @@ import { trpc } from '@/api/trpc';
 import { useCurrentWorkspaceId } from '@/store/user';
 import { useSettingsStore } from '@/store/settings';
 import { useGlobalConfig } from '@/hooks/useConfig';
-import { isDev } from '@/utils/env';
 import { NavLink } from './Nav';
 
 export function useWorkspaceNavigation(): {
@@ -56,7 +55,7 @@ export function useWorkspaceNavigation(): {
           icon: LuTabletSmartphone,
           label: label('application'),
         },
-        ...(isDev
+        ...(alphaMode
           ? [
               {
                 title: t('Insights'),

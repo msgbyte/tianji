@@ -84,7 +84,7 @@ function paths() {
 }
 
 describe('Workspace navigation', () => {
-  it('keeps all stable modules available while respecting development and alpha gates', () => {
+  it('keeps all stable modules available while respecting alpha gates', () => {
     expect(paths()).toEqual([
       '/website',
       '/application',
@@ -99,6 +99,7 @@ describe('Workspace navigation', () => {
       '/aiRouter',
     ]);
     state.alphaMode = true;
+    expect(paths()).toContain('/insights');
     expect(paths()).toContain('/artifacts');
     expect(paths()).not.toContain('/worker');
     state.serverAlphaMode = true;
@@ -111,6 +112,10 @@ describe('Workspace navigation', () => {
     expect(paths()).toEqual(
       expect.arrayContaining(['/insights', '/worker', '/artifacts'])
     );
+    state.alphaMode = false;
+    expect(paths()).not.toContain('/insights');
+    state.isDev = false;
+    expect(paths()).not.toContain('/insights');
   });
 
   it('marks a child route active, but does not match a different path with the same prefix', () => {
