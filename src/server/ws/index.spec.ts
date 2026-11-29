@@ -932,6 +932,75 @@ describe('AI Gateway Responses WebSocket', () => {
     }
   });
 
+  test.each([
+    { gateways: ['primary', 'backup'], outcome: 'uses the backup' },
+    { gateways: ['primary'], outcome: 'rejects the upgrade with 502' },
+  ])(
+    '$outcome when the upstream closes during the circuit write',
+    async ({ gateways }) => {
+      const upstreamServer = createServer();
+      const upstreamWss = new WebSocketServer({ server: upstreamServer });
+      const upstreamPort = await listen(upstreamServer);
+      upstreamWss.on('connection', (socket, request) => {
+        socket.on('message', () => socket.send(request.url ?? ''));
+      });
+
+      userMocks.verifyApiKey.mockResolvedValue({ id: 'user_router' });
+      aiRouterMocks.finishLog.mockResolvedValue(undefined);
+      aiRouterMocks.resolveCandidates.mockResolvedValue(
+        gateways.map((id) => ({
+          modelProvider: 'custom',
+          node: {
+            id,
+            gatewayId: id,
+            gateway: {
+              modelApiKey: id,
+              customModelBaseUrl: `http://127.0.0.1:${upstreamPort}/${id}`,
+            },
+          },
+        }))
+      );
+      aiRouterMocks.recordSuccess.mockImplementationOnce(async () => {
+        const [primary] = upstreamWss.clients;
+        const closed = once(primary, 'close');
+        primary.close();
+        await closed;
+      });
+
+      const routerServer = createServer();
+      const proxy = websocket.initAIGatewayResponsesWebSocket(routerServer);
+      const routerPort = await listen(routerServer);
+      const client = new WebSocket(
+        `ws://127.0.0.1:${routerPort}/api/ai-router/workspace_1/router_1/custom/v1/responses`,
+        { headers: { Authorization: 'Bearer router-key' } }
+      );
+
+      try {
+        const opened = once(client, 'open');
+        if (gateways.includes('backup')) {
+          await opened;
+          expect(aiRouterMocks.recordFailure).toHaveBeenCalledWith(
+            expect.objectContaining({ id: 'primary' }),
+            expect.anything()
+          );
+          const reply = once(client, 'message');
+          client.send('{}');
+          const [data] = await reply;
+          expect(data.toString()).toBe('/backup/responses');
+        } else {
+          await expect(opened).rejects.toThrow('Unexpected server response: 502');
+        }
+      } finally {
+        client.terminate();
+        for (const socket of upstreamWss.clients) socket.terminate();
+        await proxy.close();
+        upstreamWss.close();
+        upstreamServer.close();
+        routerServer.close();
+      }
+    }
+  );
+
   test('stops AI Router fallback after a non-retryable handshake rejection', async () => {
     const rejectedServer = createServer();
     rejectedServer.on('upgrade', (_request, socket) => {

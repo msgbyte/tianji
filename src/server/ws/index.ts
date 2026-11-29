@@ -644,6 +644,7 @@ export function initAIGatewayResponsesWebSocket(
                 request
               );
             await recordAIRouterNodeCircuitSuccess(circuitNode);
+            assertResponsesWebSocketOpen(candidateUpstream);
             return {
               status: 'connected',
               target: candidateTarget,
