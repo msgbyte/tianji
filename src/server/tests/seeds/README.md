@@ -1,5 +1,8 @@
 # Demo data CLI
 
+Historical seeding is also available as `pnpm test:cli seed`. For continuous
+server heartbeats and application/website events, use the [testing CLI](../cli/README.md).
+
 Run from the repository root after `pnpm install`. Use a development PostgreSQL
 database with Tianji migrations applied. The command reads `DATABASE_URL` from
 your environment, falling back to `src/server/.env`, just like the server.

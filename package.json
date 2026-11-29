@@ -15,6 +15,7 @@
     "storybook": "cd src/client && pnpm storybook",
     "test": "vitest",
     "seed": "pnpm --filter @tianji/server db:seed",
+    "test:cli": "pnpm --filter @tianji/server test:cli",
     "build": "pnpm build:tracker && pnpm build:app && pnpm build:geo",
     "build:static": "pnpm build:tracker && pnpm build:client && pnpm build:geo",
     "build:app": "pnpm build:server && pnpm build:client",

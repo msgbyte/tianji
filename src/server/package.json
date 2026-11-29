@@ -19,6 +19,7 @@
     "db:studio": "prisma studio",
     "db:seed": "tsx ./tests/seeds/index.ts",
     "db:seed:website": "tsx ./tests/seeds/index.ts website",
+    "test:cli": "tsx ./tests/cli/index.ts",
     "ch:migrate:dev": "tsx ./clickhouse/scripts/generate.ts",
     "ch:migrate:apply": "tsx ./clickhouse/scripts/apply.ts",
     "test": "vitest",
