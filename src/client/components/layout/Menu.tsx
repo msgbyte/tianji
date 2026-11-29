@@ -28,9 +28,10 @@ export const ResourceSelector: React.FC<
     select: (state) => state.location.pathname,
   });
   const { t } = useTranslation();
-  const selected = resources.find(
-    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
-  );
+  const selected = resources.find((item) => {
+    const resourcePath = item.href.split(/[?#]/)[0];
+    return pathname === resourcePath || pathname.startsWith(`${resourcePath}/`);
+  });
   useWatch([href], () => setOpen(false));
   useGlobalEventSubscribe('commonListSelected', () => setOpen(false));
   const trigger = (

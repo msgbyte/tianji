@@ -143,6 +143,24 @@ describe('Workspace navigation', () => {
 });
 
 describe('Resource selector', () => {
+  it('shows the current resource when its link includes a workspace query', () => {
+    state.pathname = '/artifacts/report-1';
+    render(
+      <ResourceSelector
+        resources={[
+          {
+            title: 'Report',
+            href: '/artifacts/report-1?workspaceId=workspace-1',
+          },
+        ]}
+        renderList={() => <div>Resources</div>}
+      />
+    );
+    expect(
+      screen.getByRole('button', { name: 'Select resource' })
+    ).toHaveTextContent('Report');
+  });
+
   it('opens a non-modal desktop picker that keeps the page available', () => {
     render(
       <>
