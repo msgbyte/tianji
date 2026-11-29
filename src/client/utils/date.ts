@@ -61,7 +61,7 @@ export function formatDateWithUnit(val: dayjs.ConfigType, unit: DateUnit) {
   if (unit === 'minute') {
     return dayjs(val).format('HH:mm');
   } else if (unit === 'hour') {
-    return dayjs(val).format('HA');
+    return dayjs(val).format('hA');
   } else if (unit === 'day') {
     return dayjs(val).format('MMM DD');
   } else if (unit === 'month') {
