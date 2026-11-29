@@ -28,6 +28,7 @@ interface VirtualizedInfiniteDataTableProps<TData> {
   isLoading: boolean;
   hasNextPage: boolean | undefined;
   allowWrap?: boolean;
+  onRowClick?: (row: TData, index: number) => void;
 }
 
 export function VirtualizedInfiniteDataTable<TData>(
@@ -42,6 +43,7 @@ export function VirtualizedInfiniteDataTable<TData>(
     isLoading,
     hasNextPage,
     allowWrap = false,
+    onRowClick,
   } = props;
   const { t } = useTranslation();
 
@@ -181,6 +183,11 @@ export function VirtualizedInfiniteDataTable<TData>(
                   ref={(node) => rowVirtualizer.measureElement(node)} //measure dynamic row height
                   key={row.id}
                   className="absolute flex w-full"
+                  onClick={
+                    onRowClick
+                      ? () => onRowClick(row.original, row.index)
+                      : undefined
+                  }
                   style={{
                     transform: `translateY(${virtualRow.start}px)`, //this should always be a `style` as it changes on scroll
                   }}
@@ -209,7 +216,8 @@ export function VirtualizedInfiniteDataTable<TData>(
                         {useSystemTooltip ? (
                           <div
                             className={cn(
-                              'w-full cursor-default text-left',
+                              'w-full text-left',
+                              onRowClick ? 'cursor-pointer' : 'cursor-default',
                               allowWrap
                                 ? 'break-words'
                                 : 'overflow-hidden text-ellipsis whitespace-nowrap'
@@ -223,7 +231,8 @@ export function VirtualizedInfiniteDataTable<TData>(
                             <TooltipTrigger asChild={true}>
                               <div
                                 className={cn(
-                                  'w-full cursor-default text-left',
+                                  'w-full text-left',
+                                  onRowClick ? 'cursor-pointer' : 'cursor-default',
                                   allowWrap
                                     ? 'break-words'
                                     : 'overflow-hidden text-ellipsis whitespace-nowrap'

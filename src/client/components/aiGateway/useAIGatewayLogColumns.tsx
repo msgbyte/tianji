@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 import dayjs from 'dayjs';
 import { AIGatewayStatus } from './AIGatewayStatus';
 import { AIGatewayFinishReason } from './AIGatewayFinishReason';
+import { Button } from '@/components/ui/button';
 
 type AIGatewayLogItem = AppRouterOutput['aiGateway']['logs']['items'][number];
 
@@ -36,8 +37,10 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
         size: 100,
         cell: (props) => {
           return (
-            <div
-              className="cursor-pointer hover:underline hover:decoration-dotted"
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto p-0 text-left font-normal hover:no-underline"
               onClick={() => {
                 if (onRowSelect) {
                   onRowSelect(props.row.index);
@@ -45,7 +48,7 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
               }}
             >
               {props.getValue().substring(0, 8)}
-            </div>
+            </Button>
           );
         },
       }),

@@ -6,6 +6,7 @@ import { createColumnHelper } from '@tanstack/react-table';
 import dayjs from 'dayjs';
 import { compact } from 'lodash-es';
 import { useMemo, useState } from 'react';
+import { Button } from '@/components/ui/button';
 
 type SurveyResultItem =
   AppRouterOutput['survey']['resultList']['items'][number];
@@ -30,14 +31,16 @@ export function useSurveyListColumns(surveyId: string) {
         size: 230,
         cell: (props) => {
           return (
-            <div
-              className="cursor-pointer hover:underline hover:decoration-dotted"
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto p-0 text-left font-normal hover:no-underline"
               onClick={() => {
                 setSelectedIndex(props.row.index);
               }}
             >
               {props.getValue()}
-            </div>
+            </Button>
           );
         },
       }),

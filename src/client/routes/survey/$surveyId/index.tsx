@@ -347,6 +347,7 @@ function PageComponent() {
               selectedIndex={selectedIndex}
               columns={columns}
               data={flatData}
+              onRowClick={(_, index) => setSelectedIndex(index)}
               onFetchNextPage={fetchNextPage}
               isFetching={isFetching}
               isLoading={isLoading}

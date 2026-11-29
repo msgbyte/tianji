@@ -1,7 +1,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { AIRouterLogTable } from './AIRouterLogTable';
 
 const aiGatewayLogDetailUseQuery = vi.hoisted(() =>
@@ -150,58 +150,63 @@ aiGatewayLogsUseInfiniteQuery.mockImplementation((_input, options) =>
 );
 
 describe('AIRouterLogTable', () => {
-  test('links final gateway names and opens the final gateway log detail sheet', async () => {
-    render(
-      <AIRouterLogTable
-        routerId="router_1"
-        gateways={[{ id: 'gateway_1', name: 'Primary Gateway' }]}
-      />
-    );
+  beforeEach(() => vi.clearAllMocks());
 
-    const gatewayLink = screen.getByRole('link', {
-      name: 'Primary Gateway',
-    });
-    expect(aiGatewayLogDetailUseQuery).not.toHaveBeenCalled();
-    expect(gatewayLink).toHaveAttribute('href', '/aiGateway/gateway_1');
-    expect(aiGatewayLogsUseInfiniteQuery).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        workspaceId: 'workspace_1',
-        gatewayId: '',
-        limit: 1,
-      }),
-      expect.objectContaining({
-        enabled: false,
-      })
-    );
+  test.each(['button', 'row'])(
+    'links final gateway names and opens the final gateway log detail sheet from the %s',
+    async (target) => {
+      render(
+        <AIRouterLogTable
+          routerId="router_1"
+          gateways={[{ id: 'gateway_1', name: 'Primary Gateway' }]}
+        />
+      );
 
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'gateway_log_1',
-      })
-    );
-
-    await waitFor(() => {
+      const gatewayLink = screen.getByRole('link', {
+        name: 'Primary Gateway',
+      });
+      expect(aiGatewayLogDetailUseQuery).not.toHaveBeenCalled();
+      expect(gatewayLink).toHaveAttribute('href', '/aiGateway/gateway_1');
       expect(aiGatewayLogsUseInfiniteQuery).toHaveBeenLastCalledWith(
         expect.objectContaining({
           workspaceId: 'workspace_1',
-          gatewayId: 'gateway_1',
-          logId: 'gateway_log_1',
+          gatewayId: '',
           limit: 1,
         }),
+        expect.objectContaining({
+          enabled: false,
+        })
+      );
+
+      fireEvent.click(
+        target === 'button'
+          ? screen.getByRole('button', { name: 'gateway_log_1' })
+          : screen.getByRole('cell', { name: '123ms' })
+      );
+
+      await waitFor(() => {
+        expect(aiGatewayLogsUseInfiniteQuery).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            workspaceId: 'workspace_1',
+            gatewayId: 'gateway_1',
+            logId: 'gateway_log_1',
+            limit: 1,
+          }),
+          expect.any(Object)
+        );
+      });
+
+      expect(screen.getByRole('dialog')).toHaveTextContent('gateway_log_1');
+      expect(screen.getByRole('dialog')).toHaveTextContent('gpt-5.5');
+      expect(screen.getByRole('status')).toHaveTextContent('Loading payloads…');
+      expect(aiGatewayLogDetailUseQuery).toHaveBeenCalledWith(
+        {
+          workspaceId: 'workspace_1',
+          gatewayId: 'gateway_1',
+          logId: 'gateway_log_1',
+        },
         expect.any(Object)
       );
-    });
-
-    expect(screen.getByRole('dialog')).toHaveTextContent('gateway_log_1');
-    expect(screen.getByRole('dialog')).toHaveTextContent('gpt-5.5');
-    expect(screen.getByRole('status')).toHaveTextContent('Loading payloads…');
-    expect(aiGatewayLogDetailUseQuery).toHaveBeenCalledWith(
-      {
-        workspaceId: 'workspace_1',
-        gatewayId: 'gateway_1',
-        logId: 'gateway_log_1',
-      },
-      expect.any(Object)
-    );
-  });
+    }
+  );
 });
