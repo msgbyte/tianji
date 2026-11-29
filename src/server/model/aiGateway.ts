@@ -653,7 +653,7 @@ function stringifyResponseInput(input: unknown): string {
 }
 
 export async function finishOpenAIResponsesGatewayLog(args: {
-  logId: string;
+  log: Pick<AIGatewayLogs, 'id' | 'requestPayload'>;
   workspaceId: string;
   gatewayId: string;
   modelName: string;
@@ -674,25 +674,22 @@ export async function finishOpenAIResponsesGatewayLog(args: {
     const finishReason = getOpenAIResponsesFinishReason(args.response, {
       error: args.error,
     });
-    await updateAIGatewayLog({
-      where: { id: args.logId },
-      data: {
-        status: AIGatewayLogsStatus.Failed,
-        finishReason,
-        duration,
-        responsePayload: {
-          content:
-            getOpenAIResponsesOutputText(args.response) ||
-            args.outputContent ||
-            '',
-          ...(args.response && { response: args.response }),
-          error:
-            typeof args.error === 'object' &&
-            args.error !== null &&
-            !(args.error instanceof Error)
-              ? (args.error as Prisma.InputJsonObject)
-              : String(args.error),
-        },
+    await updateAIGatewayLog(args.log, {
+      status: AIGatewayLogsStatus.Failed,
+      finishReason,
+      duration,
+      responsePayload: {
+        content:
+          getOpenAIResponsesOutputText(args.response) ||
+          args.outputContent ||
+          '',
+        ...(args.response && { response: args.response }),
+        error:
+          typeof args.error === 'object' &&
+          args.error !== null &&
+          !(args.error instanceof Error)
+            ? (args.error as Prisma.InputJsonObject)
+            : String(args.error),
       },
     });
     return;
@@ -736,30 +733,27 @@ export async function finishOpenAIResponsesGatewayLog(args: {
           usage.cacheWriteInputToken
         ));
 
-  await updateAIGatewayLog({
-    where: { id: args.logId },
-    data: {
+  await updateAIGatewayLog(args.log, {
+    status: AIGatewayLogsStatus.Success,
+    finishReason,
+    modelName: args.response?.model ?? args.modelName,
+    inputToken,
+    outputToken,
+    cacheReadInputToken: usage.cacheReadInputToken,
+    cacheWriteInputToken: usage.cacheWriteInputToken,
+    duration,
+    ttft: args.ttft,
+    tpot: calcAIGatewayTpot({
+      stream: true,
       status: AIGatewayLogsStatus.Success,
-      finishReason,
-      modelName: args.response?.model ?? args.modelName,
-      inputToken,
-      outputToken,
-      cacheReadInputToken: usage.cacheReadInputToken,
-      cacheWriteInputToken: usage.cacheWriteInputToken,
       duration,
       ttft: args.ttft,
-      tpot: calcAIGatewayTpot({
-        stream: true,
-        status: AIGatewayLogsStatus.Success,
-        duration,
-        ttft: args.ttft,
-        outputToken,
-      }),
-      price,
-      responsePayload: {
-        content: outputContent,
-        response: args.response ?? {},
-      },
+      outputToken,
+    }),
+    price,
+    responsePayload: {
+      content: outputContent,
+      response: args.response ?? {},
     },
   });
 
@@ -859,6 +853,13 @@ export async function createAIGatewayPendingLog(args: {
   requestPayload: unknown;
   userId: string | null;
 }): Promise<AIGatewayLogs> {
+  // Read the current policy for every request, including messages on an open WebSocket.
+  const gateway = await prisma.aIGateway.findUnique({
+    where: { workspaceId: args.workspaceId, id: args.gatewayId },
+    select: { zeroDataRetention: true },
+  });
+  if (!gateway) throw new Error('Gateway not found.');
+
   return prisma.aIGatewayLogs.create({
     data: {
       workspaceId: args.workspaceId,
@@ -873,8 +874,10 @@ export async function createAIGatewayPendingLog(args: {
       duration: 0,
       ttft: 0,
       tpot: -1,
-      requestPayload: args.requestPayload as any,
-      responsePayload: {},
+      requestPayload: gateway.zeroDataRetention
+        ? Prisma.JsonNull
+        : (args.requestPayload as Prisma.InputJsonValue),
+      responsePayload: gateway.zeroDataRetention ? Prisma.JsonNull : {},
       userId: args.userId,
       status: AIGatewayLogsStatus.Pending,
     },
@@ -882,10 +885,26 @@ export async function createAIGatewayPendingLog(args: {
 }
 
 export async function updateAIGatewayLog(
-  args: Pick<Prisma.AIGatewayLogsUpdateArgs, 'where' | 'data'>
+  log: Pick<AIGatewayLogs, 'id' | 'requestPayload'>,
+  data: Omit<Prisma.AIGatewayLogsUpdateInput, 'requestPayload'>
 ) {
-  const updated = await prisma.aIGatewayLogs.update(args);
-  if (args.data.price !== undefined) {
+  // A JSON null request body records the retention policy at request start.
+  if (log.requestPayload === null) {
+    data.responsePayload = Prisma.JsonNull;
+    // Custom providers can return free text in place of a finish reason.
+    if (
+      !['stop', 'length', 'content_filter', 'tool_calls'].includes(
+        String(data.finishReason)
+      )
+    ) {
+      data.finishReason = null;
+    }
+  }
+  const updated = await prisma.aIGatewayLogs.update({
+    where: { id: log.id },
+    data,
+  });
+  if (data.price !== undefined) {
     const cost = Number(updated.price);
     if (Number.isFinite(cost) && cost >= 0) {
       promAIGatewayCostCounter.inc({ gatewayId: updated.gatewayId }, cost);
@@ -1182,7 +1201,7 @@ export function buildOpenAIHandler(
             (responseChoices.get(0) ?? choices[0])?.finish_reason
           );
 
-          finalizeAIGatewayLog(logP, async ({ id: logId }) => {
+          finalizeAIGatewayLog(logP, async (log) => {
             const normalizedUsage = getAIGatewayUsage(usage);
             const [inputToken, outputToken] = await Promise.all([
               normalizedUsage.inputToken ||
@@ -1236,32 +1255,27 @@ export function buildOpenAIHandler(
               outputToken,
             });
 
-            await updateAIGatewayLog({
-              where: {
-                id: logId,
-              },
-              data: {
-                status: AIGatewayLogsStatus.Success,
-                finishReason,
-                modelName: responseModelName,
-                inputToken,
-                outputToken,
-                cacheReadInputToken,
-                cacheWriteInputToken,
-                duration,
-                ttft,
-                tpot,
-                price,
-                responsePayload: {
-                  ...responseMetadata,
-                  choices,
-                  content: outputContent,
-                  usage,
-                  provider: openrouterProviderName,
-                  ...(firstMessage?.tool_calls && {
-                    tool_calls: firstMessage.tool_calls,
-                  }),
-                },
+            await updateAIGatewayLog(log, {
+              status: AIGatewayLogsStatus.Success,
+              finishReason,
+              modelName: responseModelName,
+              inputToken,
+              outputToken,
+              cacheReadInputToken,
+              cacheWriteInputToken,
+              duration,
+              ttft,
+              tpot,
+              price,
+              responsePayload: {
+                ...responseMetadata,
+                choices,
+                content: outputContent,
+                usage,
+                provider: openrouterProviderName,
+                ...(firstMessage?.tool_calls && {
+                  tool_calls: firstMessage.tool_calls,
+                }),
               },
             });
 
@@ -1288,7 +1302,7 @@ export function buildOpenAIHandler(
         res.json(response);
         const duration = Date.now() - start;
 
-        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async (log) => {
           const primaryChoice =
             response.choices?.find((choice) => choice?.index === 0) ??
             response.choices?.[0];
@@ -1345,22 +1359,17 @@ export function buildOpenAIHandler(
                       cacheWriteInputToken
                     );
 
-          await updateAIGatewayLog({
-            where: {
-              id: logId,
-            },
-            data: {
-              status: AIGatewayLogsStatus.Success,
-              finishReason,
-              inputToken,
-              outputToken,
-              cacheReadInputToken,
-              cacheWriteInputToken,
-              duration,
-              modelName: responseModelName,
-              price,
-              responsePayload: { ...response },
-            },
+          await updateAIGatewayLog(log, {
+            status: AIGatewayLogsStatus.Success,
+            finishReason,
+            inputToken,
+            outputToken,
+            cacheReadInputToken,
+            cacheWriteInputToken,
+            duration,
+            modelName: responseModelName,
+            price,
+            responsePayload: { ...response },
           });
 
           // Check quota alert after successful request
@@ -1383,7 +1392,6 @@ export function buildOpenAIHandler(
               : `Cloudflare chat completion failed (status ${status}).`
           )
         : cause;
-      console.error('OpenAI API error:', error);
       if (res.headersSent) {
         writeAIGatewayStreamError(res, error);
       } else if (!res.destroyed) {
@@ -1396,17 +1404,16 @@ export function buildOpenAIHandler(
       }
 
       const duration = Date.now() - start;
-      finalizeAIGatewayLog(logP, async ({ id: logId }) => {
-        await updateAIGatewayLog({
-          where: {
-            id: logId,
-          },
-          data: {
-            status: AIGatewayLogsStatus.Failed,
-            duration,
-            responsePayload: {
-              error: String(error),
-            },
+      finalizeAIGatewayLog(logP, async (log) => {
+        console.error(
+          'OpenAI API error:',
+          log.requestPayload === null ? status : error
+        );
+        await updateAIGatewayLog(log, {
+          status: AIGatewayLogsStatus.Failed,
+          duration,
+          responsePayload: {
+            error: String(error),
           },
         });
       });
@@ -1532,7 +1539,7 @@ export function buildOpenAIResponsesHandler(
           res.end();
           const duration = Date.now() - start;
 
-          finalizeAIGatewayLog(logP, async ({ id: logId }) => {
+          finalizeAIGatewayLog(logP, async (log) => {
             const finalOutputContent =
               getOpenAIResponsesOutputText(terminalResponse) || outputContent;
             const usage = getOpenAIResponsesUsage(terminalResponse);
@@ -1585,26 +1592,21 @@ export function buildOpenAIResponsesHandler(
               }
             );
 
-            await updateAIGatewayLog({
-              where: {
-                id: logId,
-              },
-              data: {
-                status,
-                finishReason,
-                modelName: responseModelName,
-                inputToken,
-                outputToken,
-                cacheReadInputToken: usage.cacheReadInputToken,
-                cacheWriteInputToken: usage.cacheWriteInputToken,
-                duration,
-                ttft,
-                tpot,
-                price,
-                responsePayload: {
-                  content: finalOutputContent,
-                  response: terminalResponse ?? {},
-                },
+            await updateAIGatewayLog(log, {
+              status,
+              finishReason,
+              modelName: responseModelName,
+              inputToken,
+              outputToken,
+              cacheReadInputToken: usage.cacheReadInputToken,
+              cacheWriteInputToken: usage.cacheWriteInputToken,
+              duration,
+              ttft,
+              tpot,
+              price,
+              responsePayload: {
+                content: finalOutputContent,
+                response: terminalResponse ?? {},
               },
             });
 
@@ -1628,7 +1630,7 @@ export function buildOpenAIResponsesHandler(
         res.json(response);
         const duration = Date.now() - start;
 
-        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async (log) => {
           const outputContent = getOpenAIResponsesOutputText(response);
           const finishReason = getOpenAIResponsesFinishReason(response);
           const usage = getOpenAIResponsesUsage(response);
@@ -1664,22 +1666,17 @@ export function buildOpenAIResponsesHandler(
                     usage.cacheWriteInputToken
                   );
 
-          await updateAIGatewayLog({
-            where: {
-              id: logId,
-            },
-            data: {
-              status: AIGatewayLogsStatus.Success,
-              finishReason,
-              inputToken,
-              outputToken,
-              cacheReadInputToken: usage.cacheReadInputToken,
-              cacheWriteInputToken: usage.cacheWriteInputToken,
-              duration,
-              modelName: responseModelName,
-              price,
-              responsePayload: { ...response },
-            },
+          await updateAIGatewayLog(log, {
+            status: AIGatewayLogsStatus.Success,
+            finishReason,
+            inputToken,
+            outputToken,
+            cacheReadInputToken: usage.cacheReadInputToken,
+            cacheWriteInputToken: usage.cacheWriteInputToken,
+            duration,
+            modelName: responseModelName,
+            price,
+            responsePayload: { ...response },
           });
 
           await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
@@ -1690,7 +1687,6 @@ export function buildOpenAIResponsesHandler(
         });
       }
     } catch (error) {
-      console.error('OpenAI Responses API error:', error);
       if (res.headersSent) {
         writeAIGatewayStreamError(res, error);
       } else {
@@ -1703,17 +1699,16 @@ export function buildOpenAIResponsesHandler(
       }
 
       const duration = Date.now() - start;
-      finalizeAIGatewayLog(logP, async ({ id: logId }) => {
-        await updateAIGatewayLog({
-          where: {
-            id: logId,
-          },
-          data: {
-            status: AIGatewayLogsStatus.Failed,
-            duration,
-            responsePayload: {
-              error: String(error),
-            },
+      finalizeAIGatewayLog(logP, async (log) => {
+        console.error(
+          'OpenAI Responses API error:',
+          log.requestPayload === null ? getAIGatewayErrorStatusCode(error) : error
+        );
+        await updateAIGatewayLog(log, {
+          status: AIGatewayLogsStatus.Failed,
+          duration,
+          responsePayload: {
+            error: String(error),
           },
         });
       });
@@ -1990,14 +1985,11 @@ export function buildAnthropicHandler(
         }
 
         const duration = Date.now() - start;
-        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
-          await updateAIGatewayLog({
-            where: { id: logId },
-            data: {
-              status: AIGatewayLogsStatus.Failed,
-              duration,
-              responsePayload: { error: errorBody },
-            },
+        finalizeAIGatewayLog(logP, async (log) => {
+          await updateAIGatewayLog(log, {
+            status: AIGatewayLogsStatus.Failed,
+            duration,
+            responsePayload: { error: errorBody },
           });
         });
         return;
@@ -2170,7 +2162,7 @@ export function buildAnthropicHandler(
             }
           });
 
-        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async (log) => {
           const customPrice = options.isCustomRoute
             ? calcAIGatewayCustomModelPrice({
                 inputToken: inputTokens,
@@ -2207,28 +2199,25 @@ export function buildAnthropicHandler(
             stopReason ?? responseMetadata.stop_reason
           );
 
-          await updateAIGatewayLog({
-            where: { id: logId },
-            data: {
-              status,
-              finishReason,
-              modelName: responseModelName,
-              inputToken: inputTokens,
-              outputToken: outputTokens,
-              cacheReadInputToken: cacheReadInputTokens,
-              cacheWriteInputToken: cacheWriteInputTokens,
-              duration,
-              ttft,
-              tpot,
-              price,
-              responsePayload: {
-                ...responseMetadata,
-                content: outputContent,
-                usage: {
-                  ...usage,
-                },
-                ...(toolUse.length > 0 && { tool_use: toolUse }),
+          await updateAIGatewayLog(log, {
+            status,
+            finishReason,
+            modelName: responseModelName,
+            inputToken: inputTokens,
+            outputToken: outputTokens,
+            cacheReadInputToken: cacheReadInputTokens,
+            cacheWriteInputToken: cacheWriteInputTokens,
+            duration,
+            ttft,
+            tpot,
+            price,
+            responsePayload: {
+              ...responseMetadata,
+              content: outputContent,
+              usage: {
+                ...usage,
               },
+              ...(toolUse.length > 0 && { tool_use: toolUse }),
             },
           });
 
@@ -2244,7 +2233,7 @@ export function buildAnthropicHandler(
         res.json(responseBody);
         const duration = Date.now() - start;
 
-        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async (log) => {
           const responseModelName = responseBody.model || modelName;
           const finishReason = normalizeAIGatewayFinishReason(
             responseBody.stop_reason
@@ -2289,23 +2278,20 @@ export function buildAnthropicHandler(
                     cacheWriteInputTokens
                   );
 
-          await updateAIGatewayLog({
-            where: { id: logId },
-            data: {
-              status: AIGatewayLogsStatus.Success,
-              finishReason,
-              modelName: responseModelName,
-              inputToken: inputTokens,
-              outputToken: outputTokens,
-              cacheReadInputToken: cacheReadInputTokens,
-              cacheWriteInputToken: cacheWriteInputTokens,
-              duration,
-              price,
-              responsePayload: {
-                content: outputContent,
-                usage,
-                response: responseBody,
-              },
+          await updateAIGatewayLog(log, {
+            status: AIGatewayLogsStatus.Success,
+            finishReason,
+            modelName: responseModelName,
+            inputToken: inputTokens,
+            outputToken: outputTokens,
+            cacheReadInputToken: cacheReadInputTokens,
+            cacheWriteInputToken: cacheWriteInputTokens,
+            duration,
+            price,
+            responsePayload: {
+              content: outputContent,
+              usage,
+              response: responseBody,
             },
           });
 
@@ -2317,7 +2303,6 @@ export function buildAnthropicHandler(
         });
       }
     } catch (error) {
-      console.error('Anthropic proxy error:', error);
       stopKeepAlive?.();
 
       if (!res.headersSent) {
@@ -2336,14 +2321,15 @@ export function buildAnthropicHandler(
       }
 
       const duration = Date.now() - start;
-      finalizeAIGatewayLog(logP, async ({ id: logId }) => {
-        await updateAIGatewayLog({
-          where: { id: logId },
-          data: {
-            status: AIGatewayLogsStatus.Failed,
-            duration,
-            responsePayload: { error: String(error) },
-          },
+      finalizeAIGatewayLog(logP, async (log) => {
+        console.error(
+          'Anthropic proxy error:',
+          log.requestPayload === null ? getAIGatewayErrorStatusCode(error) : error
+        );
+        await updateAIGatewayLog(log, {
+          status: AIGatewayLogsStatus.Failed,
+          duration,
+          responsePayload: { error: String(error) },
         });
       });
     }

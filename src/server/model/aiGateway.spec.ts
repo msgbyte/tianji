@@ -106,16 +106,16 @@ test('exports only persisted prices, grouped by gateway', async () => {
   ] as const) {
     const price = new Prisma.Decimal(cost);
     update.mockResolvedValueOnce({ gatewayId, price } as any);
-    await updateAIGatewayLog({ where: { id }, data: { price: 1 } });
+    await updateAIGatewayLog({ id, requestPayload: {} }, { price: 1 });
   }
   update.mockResolvedValueOnce({
     gatewayId: 'gateway-a',
     price: new Prisma.Decimal(0.125),
   } as any);
-  await updateAIGatewayLog({ where: { id: 'log-1' }, data: { duration: 42 } });
+  await updateAIGatewayLog({ id: 'log-1', requestPayload: {} }, { duration: 42 });
   update.mockRejectedValueOnce(new Error('Write failed'));
   await expect(
-    updateAIGatewayLog({ where: { id: 'log-4' }, data: { price: 1 } })
+    updateAIGatewayLog({ id: 'log-4', requestPayload: {} }, { price: 1 })
   ).rejects.toThrow('Write failed');
   expect((await promAIGatewayCostCounter.get()).values).toEqual([
     expect.objectContaining({ labels: { gatewayId: 'gateway-a' }, value: 0.375 }),
@@ -418,6 +418,80 @@ describe('calcAIGatewayTpot', () => {
     ).toBe(1);
   });
 });
+
+test.each([false, true])(
+  'omits bodies from pending and final logs with zero data retention (upstream failed: %s)',
+  async (failed) => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      id: 'gateway1',
+      workspaceId: 'workspace1',
+      zeroDataRetention: true,
+    } as any);
+    vi.mocked(prisma.aIGatewayLogs.create).mockResolvedValue({
+      id: 'log1',
+      requestPayload: null,
+    } as any);
+    vi.mocked(prisma.aIGatewayLogs.update).mockResolvedValue({} as any);
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const response = {
+      model: 'gpt-4o',
+      choices: [
+        {
+          message: { role: 'assistant', content: 'private output' },
+          finish_reason: 'private finish reason',
+        },
+      ],
+      usage: { prompt_tokens: 7, completion_tokens: 3, cost: 0.25 },
+    };
+    if (failed) {
+      openAIChatCreateMock.mockRejectedValue(
+        new Error('private provider echo')
+      );
+    } else {
+      openAIChatCreateMock.mockResolvedValue(response);
+    }
+    const res = Object.assign(streamResponse(), {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    });
+    await buildOpenAIHandler({ modelProvider: 'openai' })(
+      {
+        params: { workspaceId: 'workspace1', gatewayId: 'gateway1' },
+        headers: { authorization: 'Bearer sk-test' },
+        body: {
+          model: 'gpt-4o',
+          messages: [{ role: 'user', content: 'private prompt' }],
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+    expect(prisma.aIGatewayLogs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: 'Pending',
+        requestPayload: Prisma.JsonNull,
+        responsePayload: Prisma.JsonNull,
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith({
+        where: { id: 'log1' },
+        data: expect.objectContaining({
+          status: failed ? 'Failed' : 'Success',
+          responsePayload: Prisma.JsonNull,
+          finishReason: null,
+          ...(failed ? {} : { inputToken: 7, outputToken: 3 }),
+        }),
+      })
+    );
+    expect(res.json).toHaveBeenCalledWith(
+      failed
+        ? { error: { message: 'private provider echo', type: 'server_error' } }
+        : response
+    );
+    if (failed) expect(stderr).toHaveBeenCalledWith('OpenAI API error:', 500);
+  }
+);
 
 describe('AI Gateway stream keepalive', () => {
   test('preserves terminal metadata after an Azure filter annotation', async () => {
@@ -2078,7 +2152,7 @@ describe.each(['stream', 'nonstream', 'websocket'] as const)(
 
       if (transport === 'websocket') {
         await finishOpenAIResponsesGatewayLog({
-          logId: 'log1',
+          log: { id: 'log1', requestPayload: {} },
           workspaceId: 'workspace1',
           gatewayId: 'gateway1',
           modelName,
@@ -2203,7 +2277,7 @@ describe('Responses terminal logging', () => {
   ])('retains failure details and partial output in WebSocket logs: %j', async (error) => {
     const response = { id: 'resp_failed', status: 'incomplete', output: [] };
     await finishOpenAIResponsesGatewayLog({
-      logId: 'log1',
+      log: { id: 'log1', requestPayload: {} },
       workspaceId: 'workspace1',
       gatewayId: 'gateway1',
       modelName: 'gpt-4.1-mini',

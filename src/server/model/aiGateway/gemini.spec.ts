@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
 import request from 'supertest';
 import { GoogleGenAI } from '@google/genai';
+import { Prisma } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { aiGatewayRouter } from '../../router/aiGateway.js';
 import { prisma } from '../_client.js';
@@ -572,6 +573,41 @@ describe('Gemini native relay with the official SDK', () => {
           }),
         })
       )
+    );
+  });
+
+  test('streams content and records usage with zero data retention', async () => {
+    gateway.zeroDataRetention = true;
+    vi.mocked(prisma.aIGatewayLogs.create).mockResolvedValue({
+      id: 'log',
+      requestPayload: null,
+    } as any);
+    const frame = `data: ${JSON.stringify(response)}\n\n`;
+    relayHandler = (_req, res) => {
+      res.type('text/event-stream').end(frame);
+    };
+
+    const wire = await post('streamGenerateContent');
+    expect(
+      parseLegacyGeminiStream([new TextEncoder().encode(wire.text)])
+    ).toEqual([response]);
+    expect(prisma.aIGatewayLogs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        requestPayload: Prisma.JsonNull,
+        responsePayload: Prisma.JsonNull,
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(prisma.aIGatewayLogs.update).toHaveBeenCalledWith({
+        where: { id: 'log' },
+        data: expect.objectContaining({
+          status: 'Success',
+          inputToken: 100,
+          outputToken: 20,
+          finishReason: 'stop',
+          responsePayload: Prisma.JsonNull,
+        }),
+      })
     );
   });
 

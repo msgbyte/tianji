@@ -122,6 +122,7 @@ describe('AI Gateway secret boundaries', () => {
   };
   const gateway = {
     ...settings,
+    zeroDataRetention: false,
     id: 'gateway_1',
     workspaceId: createId(),
     createdAt: new Date(),
@@ -142,6 +143,27 @@ describe('AI Gateway secret boundaries', () => {
     expect(mocks.createGateway).not.toHaveBeenCalled();
     expect(mocks.updateGateway).not.toHaveBeenCalled();
     expect(mocks.testConnection).not.toHaveBeenCalled();
+  });
+
+  test('accepts retention settings on create and preserves them on partial updates', async () => {
+    const caller = await createCaller();
+    mocks.createGateway.mockResolvedValue({
+      ...gateway,
+      zeroDataRetention: true,
+    });
+    mocks.updateGateway.mockResolvedValue(gateway);
+    await caller.create({ ...settings, ...target, zeroDataRetention: true });
+    expect(mocks.createGateway.mock.calls[0][0].data.zeroDataRetention).toBe(
+      true
+    );
+    await caller.update({ ...settings, ...target });
+    expect(
+      mocks.updateGateway.mock.calls[0][0].data.zeroDataRetention
+    ).toBeUndefined();
+    await caller.update({ ...settings, ...target, zeroDataRetention: false });
+    expect(mocks.updateGateway.mock.calls[1][0].data.zeroDataRetention).toBe(
+      false
+    );
   });
 
   test('trims customModelBaseUrl before validating and saving it', async () => {
@@ -500,6 +522,7 @@ describe('aiGatewayRouter.duplicate', () => {
     expect(mocks.findGateway).toHaveBeenCalledWith({
       where: { id: 'gateway_1', workspaceId },
       select: {
+        zeroDataRetention: true,
         modelApiKey: true,
         customModelBaseUrl: true,
         customModelName: true,
@@ -515,6 +538,7 @@ describe('aiGatewayRouter.duplicate', () => {
     const workspaceId = createId();
     const apiKey = 'sk-sensitive-duplicate';
     mocks.findGateway.mockResolvedValue({
+      zeroDataRetention: true,
       modelApiKey: apiKey,
       customModelBaseUrl: 'https://1.1.1.1/v1',
       customModelName: 'model-a',
@@ -538,6 +562,7 @@ describe('aiGatewayRouter.duplicate', () => {
       data: {
         workspaceId,
         name: 'Gateway Copy',
+        zeroDataRetention: true,
         modelApiKey: apiKey,
         customModelBaseUrl: 'https://1.1.1.1/v1',
         customModelName: 'model-a',

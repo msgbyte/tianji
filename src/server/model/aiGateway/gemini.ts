@@ -7,7 +7,7 @@ import {
   type Content,
   type GenerateContentResponse,
 } from '@google/genai/node';
-import { Prisma, type AIGateway } from '@prisma/client';
+import { Prisma, type AIGateway, type AIGatewayLogs } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { once } from 'node:events';
 import { z } from 'zod';
@@ -820,7 +820,7 @@ function normalizeGeminiError(
 }
 
 interface FinalizeGeminiLogContext {
-  logId: string;
+  log: AIGatewayLogs;
   workspaceId: string;
   gatewayId: string;
   gateway: AIGateway;
@@ -857,58 +857,55 @@ async function finalizeGeminiLog(ctx: FinalizeGeminiLogContext) {
   const status = ctx.errorPayload ? 'Failed' : 'Success';
   const duration = Date.now() - ctx.startedAt;
   try {
-    await updateAIGatewayLog({
-      where: { id: ctx.logId },
-      data: {
+    await updateAIGatewayLog(ctx.log, {
+      status,
+      finishReason,
+      duration,
+      ttft,
+      inputToken,
+      outputToken,
+      cacheReadInputToken,
+      tpot: calcAIGatewayTpot({
         status,
-        finishReason,
         duration,
         ttft,
-        inputToken,
         outputToken,
-        cacheReadInputToken,
-        tpot: calcAIGatewayTpot({
-          status,
-          duration,
-          ttft,
-          outputToken,
-          stream: ctx.stream,
-        }),
-        price: price ?? 0,
-        responsePayload: JSON.parse(
-          JSON.stringify({
-            response: ctx.stream ? responses : responses[0],
-            usage,
-            ...ctx.errorPayload,
-            gateway: {
-              protocol: 'gemini',
-              action: ctx.action,
-              requestedModel: ctx.requestedModel,
-              ...(ctx.upstreamFormat === 'cloudflare-ai-run' && {
-                upstreamFormat: ctx.upstreamFormat,
-              }),
-              usageSource:
-                ctx.action === 'countTokens'
-                  ? 'countTokens'
-                  : Object.keys(usage).length
-                    ? 'upstream'
-                    : 'unknown',
-              priceKnown:
-                ctx.action === 'countTokens' ||
-                (price !== null &&
-                  usage.promptTokenCount !== undefined &&
-                  usage.candidatesTokenCount !== undefined),
-            },
-          })
-        ),
-      },
+        stream: ctx.stream,
+      }),
+      price: price ?? 0,
+      responsePayload: JSON.parse(
+        JSON.stringify({
+          response: ctx.stream ? responses : responses[0],
+          usage,
+          ...ctx.errorPayload,
+          gateway: {
+            protocol: 'gemini',
+            action: ctx.action,
+            requestedModel: ctx.requestedModel,
+            ...(ctx.upstreamFormat === 'cloudflare-ai-run' && {
+              upstreamFormat: ctx.upstreamFormat,
+            }),
+            usageSource:
+              ctx.action === 'countTokens'
+                ? 'countTokens'
+                : Object.keys(usage).length
+                  ? 'upstream'
+                  : 'unknown',
+            priceKnown:
+              ctx.action === 'countTokens' ||
+              (price !== null &&
+                usage.promptTokenCount !== undefined &&
+                usage.candidatesTokenCount !== undefined),
+          },
+        })
+      ),
     });
     if (price?.greaterThan(0)) {
       await checkQuotaAlert(ctx.workspaceId, ctx.gatewayId, Number(price));
     }
   } catch {
     logger.error('[Gemini Gateway] Failed to finalize request log', {
-      logId: ctx.logId,
+      logId: ctx.log.id,
     });
   }
 }
@@ -918,7 +915,7 @@ export const geminiHandler = trackAIGatewayHandler(async (req, res) => {
   const controller = new AbortController();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let totalTimer: ReturnType<typeof setTimeout> | undefined;
-  let logId: string | undefined;
+  let log: AIGatewayLogs | undefined;
   let gateway: AIGateway | undefined;
   let parsed: ParsedGeminiRequest | undefined;
   let upstreamKey = '';
@@ -1010,7 +1007,7 @@ export const geminiHandler = trackAIGatewayHandler(async (req, res) => {
         },
       })
     );
-    logId = (await pending).id;
+    log = await pending;
     controller.signal.throwIfAborted();
 
     promAIGatewayRequestCounter.inc({
@@ -1078,9 +1075,9 @@ export const geminiHandler = trackAIGatewayHandler(async (req, res) => {
     sseWriter.stop();
     res.off('close', disconnect);
     controller.abort();
-    if (logId && gateway && parsed) {
+    if (log && gateway && parsed) {
       await finalizeGeminiLog({
-        logId,
+        log,
         workspaceId: req.params.workspaceId,
         gatewayId: req.params.gatewayId,
         gateway,

@@ -296,7 +296,7 @@ describe('AI Gateway Responses WebSocket', () => {
       await vi.waitFor(() => {
         expect(aiGatewayMocks.finishLog).toHaveBeenCalledWith(
           expect.objectContaining({
-            logId: 'log_1',
+            log: { id: 'log_1' },
             outputContent: 'pong',
             response: expect.objectContaining({ id: 'resp_1', status }),
           })
@@ -494,7 +494,7 @@ describe('AI Gateway Responses WebSocket', () => {
       await vi.waitFor(() => {
         expect(aiGatewayMocks.finishLog).toHaveBeenCalledWith(
           expect.objectContaining({
-            logId: 'log_shutdown',
+            log: { id: 'log_shutdown' },
             error: terminal.type === 'error' ? terminal : undefined,
             response: terminal.response,
           })
@@ -702,7 +702,7 @@ describe('AI Gateway Responses WebSocket', () => {
       await vi.waitFor(() => {
         expect(aiGatewayMocks.finishLog).toHaveBeenCalledWith(
           expect.objectContaining({
-            logId: 'log_custom',
+            log: { id: 'log_custom' },
             modelName: 'configured-model',
             modelProvider: 'custom',
             customModelInputPrice: 1,
@@ -784,6 +784,7 @@ describe('AI Gateway Responses WebSocket', () => {
           timeoutMs: 1_000,
           gateway: {
             id: 'gateway_rejected',
+            zeroDataRetention: true,
             modelApiKey: 'rejected-key',
             customModelBaseUrl: `http://127.0.0.1:${rejectedPort}/v1`,
           },
@@ -846,7 +847,10 @@ describe('AI Gateway Responses WebSocket', () => {
             gatewayLogId: 'log_router',
             success: true,
             handshakeAttempts: [
-              expect.objectContaining({ gatewayId: 'gateway_rejected' }),
+              expect.objectContaining({
+                gatewayId: 'gateway_rejected',
+                message: undefined,
+              }),
             ],
           })
         );
@@ -859,6 +863,7 @@ describe('AI Gateway Responses WebSocket', () => {
           routerId: 'router_1',
         }),
         expect.objectContaining({
+          errorMessage: undefined,
           isProbe: false,
           forcedFallback: false,
         })

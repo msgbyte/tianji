@@ -268,11 +268,11 @@ function bridgeAIGatewayResponsesWebSocket(
     if (!state) return;
 
     const finalization = state.log
-      .then(async ({ id: logId }) => {
+      .then(async (log) => {
         const success = result.error === undefined;
         const writes = await Promise.allSettled([
           finishOpenAIResponsesGatewayLog({
-            logId,
+            log,
             workspaceId: args.workspaceId,
             gatewayId: args.gatewayId,
             modelName: state.modelName,
@@ -291,10 +291,10 @@ function bridgeAIGatewayResponsesWebSocket(
                 workspaceId: args.workspaceId,
                 routerId: args.router.routerId,
                 gatewayId: args.gatewayId,
-                gatewayLogId: logId,
+                gatewayLogId: log.id,
                 handshakeAttempts: args.router.handshakeAttempts,
                 success,
-                error: result.error,
+                error: log.requestPayload === null ? undefined : result.error,
                 duration: Date.now() - state.startedAt,
               })
             : Promise.resolve(),
@@ -652,8 +652,11 @@ export function initAIGatewayResponsesWebSocket(
               errorType,
               retryableStatusCodes: candidate.node.retryableStatusCodes,
             });
-            const message =
-              error instanceof Error ? error.message : String(error);
+            const message = candidate.node.gateway?.zeroDataRetention
+              ? undefined
+              : error instanceof Error
+                ? error.message
+                : String(error);
 
             if (retryable) {
               await recordAIRouterNodeCircuitFailure(circuitNode, {

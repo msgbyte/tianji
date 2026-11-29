@@ -1534,8 +1534,8 @@ describe('AI Router attempt request isolation', () => {
     expect(sharedReq.body).toEqual({
       model: 'shared-model',
     });
-    await expect(first.getGatewayLogId()).resolves.toBe('late-log1');
-    await expect(second.getGatewayLogId()).resolves.toBe('late-log2');
+    await expect(first.getGatewayLog()).resolves.toEqual({ id: 'late-log1' });
+    await expect(second.getGatewayLog()).resolves.toEqual({ id: 'late-log2' });
     await expect(sharedReq.__aiGatewayLogPromise).resolves.toEqual({
       id: 'shared-log',
     });
@@ -2907,7 +2907,7 @@ describe('AI Router orchestration', () => {
     ]);
   });
 
-  test('fails over after retryable failures and writes one success router log', async () => {
+  test.each([false, true])('fails over and respects gateway zero data retention (%s) in the router log', async (zeroDataRetention) => {
     const attemptedGatewayIds: string[] = [];
     const payloadModels: unknown[] = [];
     const createdLogs: any[] = [];
@@ -2935,6 +2935,7 @@ describe('AI Router orchestration', () => {
             gateway: {
               id: 'gw1',
               modelApiKey: 'sk-first',
+              zeroDataRetention,
               modelProvider: 'openai',
               modelProtocols: [AI_ROUTER_PROTOCOLS.OPENAI_CHAT],
             },
@@ -3021,7 +3022,7 @@ describe('AI Router orchestration', () => {
         statusCode: 429,
         retryable: true,
         errorType: 'upstream',
-        message: 'rate limited',
+        message: zeroDataRetention ? undefined : 'rate limited',
       },
       {
         gatewayId: 'gw2',

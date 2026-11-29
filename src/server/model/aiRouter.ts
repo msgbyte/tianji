@@ -1,5 +1,5 @@
 import { CustomGatewayOpenAI, fetchAIGatewayUrl } from '../utils/aiGatewayUrl.js';
-import { AIRouterLogsStatus, type Prisma } from '@prisma/client';
+import { AIRouterLogsStatus, type AIGatewayLogs, type Prisma } from '@prisma/client';
 import {
   type NextFunction,
   type Request,
@@ -151,6 +151,7 @@ export function applyAIRouterModelOverride<T extends { model?: unknown }>(
 }
 
 export interface AIRouterGatewayEligibility {
+  zeroDataRetention?: boolean;
   id?: string;
   modelApiKey?: string | null;
   customModelBaseUrl?: string | null;
@@ -534,6 +535,7 @@ export interface AIRouterAttemptTier<
 }
 
 export interface AIRouterAttemptResult {
+  zeroDataRetention?: boolean;
   ok: boolean;
   committed: boolean;
   gatewayId: string;
@@ -811,6 +813,10 @@ export async function runAIRouterAttempts<
     }
 
     finalResult = result;
+    const logMessage =
+      node.gateway?.zeroDataRetention || result.zeroDataRetention
+        ? undefined
+        : result.failure?.message;
     const retryable = result.ok
       ? false
       : isAIRouterRetryableFailure({
@@ -826,7 +832,7 @@ export async function runAIRouterAttempts<
       await circuitBreaker.recordFailure(circuitNode, {
         now: now(),
         errorMessage:
-          result.failure?.message ??
+          logMessage ??
           (result.statusCode ? `HTTP ${result.statusCode}` : undefined),
         isProbe: options.isProbe,
         forcedFallback: options.forcedFallback,
@@ -844,7 +850,7 @@ export async function runAIRouterAttempts<
       statusCode: result.statusCode,
       retryable,
       errorType: result.failure?.errorType,
-      message: result.failure?.message,
+      message: logMessage,
     });
 
     if (result.ok || result.committed || !retryable) {
@@ -1599,8 +1605,7 @@ function buildAIRouterRuntimeHandler(args: {
           writeAIRouterStreamError(
             res,
             args.protocol,
-            result.failure?.message ??
-              getBufferedFailureMessage(result.response),
+            result.failure?.message ?? getBufferedFailureMessage(result.response),
             'router_failed'
           );
           return;
@@ -1625,7 +1630,9 @@ function buildAIRouterRuntimeHandler(args: {
           stream,
           statusCode: lastAttempt?.statusCode ?? 502,
           message:
-            lastAttempt?.message ?? 'AI Router exhausted all gateway attempts',
+            result?.failure?.message ??
+            lastAttempt?.message ??
+            'AI Router exhausted all gateway attempts',
           type: 'router_failed',
         });
       } finally {
@@ -1939,7 +1946,7 @@ interface BufferedAIRouterAttemptResult extends AIRouterAttemptResult {
 
 export interface AIRouterAttemptRequestContext {
   attemptReq: Request & AIGatewayLogAwareRequest;
-  getGatewayLogId: () => Promise<string | undefined>;
+  getGatewayLog: () => Promise<AIGatewayLogs | undefined>;
 }
 
 export function createAIRouterAttemptRequest(args: {
@@ -1949,7 +1956,7 @@ export function createAIRouterAttemptRequest(args: {
 }): AIRouterAttemptRequestContext {
   const attemptReq = Object.create(args.req) as Request &
     AIGatewayLogAwareRequest;
-  let capturedGatewayLogId: string | undefined;
+  let capturedGatewayLog: AIGatewayLogs | undefined;
 
   attemptReq.params = {
     ...args.req.params,
@@ -1958,13 +1965,19 @@ export function createAIRouterAttemptRequest(args: {
   attemptReq.body = args.payload;
   attemptReq.__aiGatewayLogPromise = undefined;
   attemptReq.__onAIGatewayLogCreated = (log) => {
-    capturedGatewayLogId = log.id;
+    capturedGatewayLog = log;
   };
 
   return {
     attemptReq,
-    getGatewayLogId: () =>
-      getBufferedAIGatewayLogId(attemptReq, capturedGatewayLogId),
+    getGatewayLog: async () => {
+      try {
+        return (await attemptReq.__aiGatewayLogPromise) ?? capturedGatewayLog;
+      } catch (error) {
+        logger.warn('[ai-router] gateway log promise rejected', error);
+        return capturedGatewayLog;
+      }
+    },
   };
 }
 
@@ -2098,59 +2111,36 @@ async function executeBufferedAIGatewayAttempt(args: {
   });
   const bufferedResponse = new BufferedExpressResponse();
 
+  let error: unknown;
   try {
-    try {
-      await runGatewayHandlerWithTimeout({
-        handler: args.gatewayHandler,
-        req: attemptRequest.attemptReq,
-        res: bufferedResponse as unknown as Response,
-        timeoutMs: args.node.timeoutMs ?? undefined,
-      });
-    } finally {
-      // Timed-out handlers may settle later; release their stream resources now.
-      bufferedResponse.destroy();
-    }
-
-    const response = bufferedResponse.snapshot();
-    const logId = await attemptRequest.getGatewayLogId();
-
-    return buildBufferedAIGatewayAttemptResult({
-      protocol: args.protocol,
-      failOnEmptyContent: args.node.failOnEmptyContent,
-      gatewayId: args.node.gatewayId,
-      logId,
-      response,
+    await runGatewayHandlerWithTimeout({
+      handler: args.gatewayHandler,
+      req: attemptRequest.attemptReq,
+      res: bufferedResponse as unknown as Response,
+      timeoutMs: args.node.timeoutMs ?? undefined,
     });
-  } catch (error) {
-    const logId = await attemptRequest.getGatewayLogId();
+  } catch (cause) {
+    error = cause;
+  } finally {
+    // Timed-out handlers may settle later; release their stream resources now.
+    bufferedResponse.destroy();
+  }
 
-    return buildBufferedAIGatewayAttemptResult({
+  const log = await attemptRequest.getGatewayLog();
+  return {
+    ...buildBufferedAIGatewayAttemptResult({
       protocol: args.protocol,
       failOnEmptyContent: args.node.failOnEmptyContent,
       gatewayId: args.node.gatewayId,
-      logId,
+      logId: log?.id,
       error,
-      response: bufferedResponse.wroteBody
-        ? bufferedResponse.snapshot()
-        : undefined,
-    });
-  }
-}
-
-async function getBufferedAIGatewayLogId(
-  req: AIGatewayLogAwareRequest,
-  capturedGatewayLogId?: string
-): Promise<string | undefined> {
-  if (req.__aiGatewayLogPromise) {
-    try {
-      const log = await req.__aiGatewayLogPromise;
-      return log.id;
-    } catch (error) {
-      logger.warn('[ai-router] gateway log promise rejected', error);
-    }
-  }
-
-  return capturedGatewayLogId;
+      response:
+        !error || bufferedResponse.wroteBody
+          ? bufferedResponse.snapshot()
+          : undefined,
+    }),
+    zeroDataRetention: log?.requestPayload === null,
+  };
 }
 
 async function runGatewayHandlerWithTimeout(args: {

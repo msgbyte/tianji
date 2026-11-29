@@ -1003,6 +1003,7 @@ model AIGateway {
   id                     String   @id @default(cuid()) @db.VarChar(30)
   workspaceId            String   @db.VarChar(30)
   name                   String
+  zeroDataRetention      Boolean  @default(false)
   modelApiKey            String? // optional, if set, user can use this api key to request model
   customModelBaseUrl     String? // optional, if set, user can use this base url to request model in custom model
   customModelName        String? // optional, if set, user can use this name to request model in custom model

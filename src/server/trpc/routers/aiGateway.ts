@@ -117,6 +117,7 @@ async function validateCustomBaseUrl(value: string | null) {
 }
 
 const aiGatewayCreateSchema = z.object({
+  zeroDataRetention: z.boolean().optional(),
   name: z.string().max(100),
   modelApiKey: z.string().nullable(),
   customModelBaseUrl: z.string().trim().nullable(),
@@ -203,6 +204,7 @@ export const aiGatewayRouter = router({
       const {
         workspaceId,
         name,
+        zeroDataRetention,
         modelApiKey,
         customModelBaseUrl,
         customModelName,
@@ -217,6 +219,7 @@ export const aiGatewayRouter = router({
         data: {
           workspaceId,
           name,
+          zeroDataRetention,
           modelApiKey,
           customModelBaseUrl,
           customModelName,
@@ -250,6 +253,7 @@ export const aiGatewayRouter = router({
         workspaceId,
         gatewayId,
         name,
+        zeroDataRetention,
         modelApiKey,
         customModelBaseUrl,
         customModelName,
@@ -267,6 +271,7 @@ export const aiGatewayRouter = router({
         },
         data: {
           name,
+          zeroDataRetention,
           modelApiKey,
           customModelBaseUrl,
           customModelName,
@@ -374,6 +379,7 @@ export const aiGatewayRouter = router({
       const source = await prisma.aIGateway.findFirst({
         where: { id: gatewayId, workspaceId },
         select: {
+          zeroDataRetention: true,
           modelApiKey: true,
           customModelBaseUrl: true,
           customModelName: true,
@@ -396,6 +402,7 @@ export const aiGatewayRouter = router({
         data: {
           workspaceId,
           name,
+          zeroDataRetention: source.zeroDataRetention,
           modelApiKey: source.modelApiKey,
           customModelBaseUrl: source.customModelBaseUrl,
           customModelName: source.customModelName,

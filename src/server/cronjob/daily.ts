@@ -480,6 +480,7 @@ export async function clearAIGatewayPayloadDaily() {
       createdAt: {
         lte: date,
       },
+      requestPayload: { not: Prisma.JsonNull },
       OR: [
         { requestPayload: { not: {} } },
         { responsePayload: { not: {} } },
