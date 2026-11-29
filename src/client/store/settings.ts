@@ -5,6 +5,7 @@ import { persist } from 'zustand/middleware';
 interface SettingsState {
   colorScheme: 'light' | 'dark' | 'system';
   alphaMode: boolean;
+  rememberedResources: Record<string, Record<string, string>>;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -13,12 +14,47 @@ export const useSettingsStore = create<SettingsState>()(
       ({
         colorScheme: 'dark' as const,
         alphaMode: false,
+        rememberedResources: {},
       }) as SettingsState,
     {
       name: 'settings',
     }
   )
 );
+
+export function rememberResource(workspaceId: string, href: string) {
+  const path = href.split(/[?#]/)[0];
+  const resourceType = `/${path.split('/')[1]}`;
+  const { rememberedResources } = useSettingsStore.getState();
+  if (rememberedResources[workspaceId]?.[resourceType] === path) {
+    return;
+  }
+
+  useSettingsStore.setState({
+    rememberedResources: {
+      ...rememberedResources,
+      [workspaceId]: {
+        ...rememberedResources[workspaceId],
+        [resourceType]: path,
+      },
+    },
+  });
+}
+
+export function forgetResource(workspaceId: string, href: string) {
+  const path = href.split(/[?#]/)[0];
+  const resourceType = `/${path.split('/')[1]}`;
+  const { rememberedResources } = useSettingsStore.getState();
+  if (rememberedResources[workspaceId]?.[resourceType] !== path) {
+    return;
+  }
+
+  const resources = { ...rememberedResources[workspaceId] };
+  delete resources[resourceType];
+  useSettingsStore.setState({
+    rememberedResources: { ...rememberedResources, [workspaceId]: resources },
+  });
+}
 
 export function useThemeInit() {
   const colorScheme = useSettingsStore((state) => state.colorScheme);

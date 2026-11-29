@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { trpc } from '@/api/trpc';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -30,10 +31,12 @@ export const Route = createFileRoute('/monitor/$monitorId/')({
 function MonitorDetailComponent() {
   const { monitorId } = Route.useParams<{ monitorId: string }>();
   const workspaceId = useCurrentWorkspaceId();
-  const { data: monitor, isLoading } = trpc.monitor.get.useQuery({
+  const resourceQuery = trpc.monitor.get.useQuery({
     workspaceId,
     monitorId,
   });
+  useRememberedResource(`/monitor/${monitorId}`, resourceQuery);
+  const { data: monitor, isLoading } = resourceQuery;
   const { t } = useTranslation();
   const navigate = useNavigate();
   const hasWritePermission = useHasWritePermission();

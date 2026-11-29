@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { trpc } from '@/api/trpc';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -38,10 +39,12 @@ function PageComponent() {
   const { applicationId } = Route.useParams<{ applicationId: string }>();
   const workspaceId = useCurrentWorkspaceId();
   const alphaMode = useSettingsStore((state) => state.alphaMode);
-  const { data: application, isLoading } = trpc.application.info.useQuery({
+  const resourceQuery = trpc.application.info.useQuery({
     workspaceId,
     applicationId,
   });
+  useRememberedResource(`/application/${applicationId}`, resourceQuery);
+  const { data: application, isLoading } = resourceQuery;
   const navigate = useNavigate();
   const hasAdminPermission = useHasAdminPermission();
   const hasWritePermission = useHasWritePermission();

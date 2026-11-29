@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
@@ -28,10 +29,12 @@ function PageComponent() {
   const mutation = trpc.application.update.useMutation({
     onError: defaultErrorHandler,
   });
-  const { data: application, isLoading } = trpc.application.info.useQuery({
+  const resourceQuery = trpc.application.info.useQuery({
     workspaceId,
     applicationId,
   });
+  useRememberedResource(`/application/${applicationId}`, resourceQuery);
+  const { data: application, isLoading } = resourceQuery;
   const utils = trpc.useUtils();
 
   const defaultValues = useMemo(() => {

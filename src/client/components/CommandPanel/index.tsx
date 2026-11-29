@@ -137,7 +137,10 @@ export const CommandPanel: React.FC<CommandPanelProps> = React.memo((props) => {
                 {group.links.map((link) => (
                   <CommandItem
                     key={link.to}
-                    onSelect={handleJump({ to: link.to })}
+                    onSelect={() => {
+                      setOpen(false);
+                      navigate({ to: link.resourceTo ?? link.to });
+                    }}
                   >
                     <link.icon className="mr-2 h-4 w-4" />
                     {link.title}

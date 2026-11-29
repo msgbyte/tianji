@@ -29,6 +29,9 @@ vi.mock('@i18next-toolkit/react', () => ({
 }));
 
 vi.mock('@/utils/route', () => ({ routeAuthBeforeLoad: vi.fn() }));
+vi.mock('@/hooks/useRememberedResource', () => ({
+  useRememberedResource: vi.fn(),
+}));
 vi.mock('@/store/user', () => ({
   useCurrentWorkspaceId: () => 'workspace_1',
   useHasAdminPermission: () => mocks.hasAdminPermission,

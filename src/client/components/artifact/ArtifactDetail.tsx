@@ -16,6 +16,7 @@ import {
   useUserInfo,
 } from '@/store/user';
 import { ArtifactViewer } from './ArtifactViewer';
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 
 export function ArtifactDetail({
   artifactId,
@@ -73,12 +74,9 @@ function ArtifactContent({
   const navigate = useNavigate();
   const utils = trpc.useUtils();
   const admin = useHasAdminPermission();
-  const {
-    data: artifact,
-    isLoading,
-    error,
-    refetch,
-  } = trpc.artifact.get.useQuery({ workspaceId, artifactId });
+  const artifactQuery = trpc.artifact.get.useQuery({ workspaceId, artifactId });
+  useRememberedResource(`/artifacts/${artifactId}`, artifactQuery);
+  const { data: artifact, isLoading, error, refetch } = artifactQuery;
   const remove = trpc.artifact.delete.useMutation({
     onError: defaultErrorHandler,
     onSuccess: defaultSuccessHandler,

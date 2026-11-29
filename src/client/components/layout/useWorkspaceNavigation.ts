@@ -33,11 +33,14 @@ export function useWorkspaceNavigation(): {
     { enabled: !!workspaceId }
   );
   const alphaMode = useSettingsStore((state) => state.alphaMode);
+  const rememberedResources = useSettingsStore(
+    (state) => state.rememberedResources[workspaceId]
+  );
   const { alphaMode: serverAlphaMode, enableFunctionWorker } =
     useGlobalConfig();
   const label = (key: keyof NonNullable<typeof counts>) =>
     counts ? String(counts[key]) : undefined;
-  return [
+  const groups: { title: string; links: NavLink[] }[] = [
     {
       title: t('Analytics'),
       links: [
@@ -153,4 +156,16 @@ export function useWorkspaceNavigation(): {
       ],
     },
   ];
+  return groups.map((group) => ({
+    ...group,
+    links: group.links.map((link) => {
+      const resourceTo = rememberedResources?.[link.to];
+      return {
+        ...link,
+        resourceTo: resourceTo?.startsWith(`${link.to}/`)
+          ? resourceTo
+          : undefined,
+      };
+    }),
+  }));
 }

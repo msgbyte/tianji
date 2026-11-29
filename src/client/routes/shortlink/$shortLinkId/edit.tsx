@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
@@ -21,10 +22,12 @@ function PageComponent() {
   const { shortLinkId } = Route.useParams<{ shortLinkId: string }>();
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
-  const { data: shortLink } = trpc.shortlink.get.useQuery({
+  const resourceQuery = trpc.shortlink.get.useQuery({
     workspaceId,
     id: shortLinkId,
   });
+  useRememberedResource(`/shortlink/${shortLinkId}`, resourceQuery);
+  const { data: shortLink } = resourceQuery;
   const updateMutation = trpc.shortlink.update.useMutation({
     onError: defaultErrorHandler,
   });

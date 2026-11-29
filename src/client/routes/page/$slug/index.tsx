@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { trpc } from '@/api/trpc';
 import { AlertConfirm } from '@/components/AlertConfirm';
 import { CommonHeader } from '@/components/CommonHeader';
@@ -25,9 +26,11 @@ function PageComponent() {
   const { slug } = Route.useParams<{ slug: string }>();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { data: pageInfo, isLoading } = trpc.page.getPageInfo.useQuery({
+  const resourceQuery = trpc.page.getPageInfo.useQuery({
     slug,
   });
+  useRememberedResource(`/page/${slug}`, resourceQuery);
+  const { data: pageInfo, isLoading } = resourceQuery;
   const trpcUtils = trpc.useUtils();
   const hasAdminPermission = useHasAdminPermission();
   const hasWritePermission = useHasWritePermission();

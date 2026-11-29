@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import {
   AppRouterOutput,
   defaultErrorHandler,
@@ -56,10 +57,12 @@ function PageComponent() {
   const { channelId } = Route.useParams<{ channelId: string }>();
   const workspaceId = useCurrentWorkspaceId();
   const { t } = useTranslation();
-  const { data: info } = trpc.feed.channelInfo.useQuery({
+  const resourceQuery = trpc.feed.channelInfo.useQuery({
     workspaceId,
     channelId,
   });
+  useRememberedResource(`/feed/${channelId}`, resourceQuery);
+  const { data: info } = resourceQuery;
   const hasAdminPermission = useHasAdminPermission();
   const hasWritePermission = useHasWritePermission();
 

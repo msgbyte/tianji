@@ -16,6 +16,7 @@ import { IconType } from 'react-icons';
 export interface NavLink {
   title: string;
   label?: string;
+  resourceTo?: string;
   icon: IconType;
   to: Exclude<
     RoutePaths<RegisteredRouter['routeTree']>,
@@ -42,7 +43,7 @@ export const Nav: React.FC<{
           pathname === link.to || pathname.startsWith(`${link.to}/`);
         const item = (
           <Link
-            to={link.to as string}
+            to={link.resourceTo ?? (link.to as string)}
             onClick={onNavigate}
             aria-current={selected ? 'page' : undefined}
             className={cn(

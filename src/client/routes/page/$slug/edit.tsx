@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
@@ -26,9 +27,11 @@ function PageEditComponent() {
   const navigate = useNavigate();
   const utils = trpc.useUtils();
 
-  const { data: pageInfo, isLoading } = trpc.page.getPageInfo.useQuery({
+  const resourceQuery = trpc.page.getPageInfo.useQuery({
     slug,
   });
+  useRememberedResource(`/page/${slug}`, resourceQuery);
+  const { data: pageInfo, isLoading } = resourceQuery;
 
   const editPageMutation = trpc.page.editPage.useMutation({
     onError: defaultErrorHandler,

@@ -28,6 +28,9 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('@/utils/route', () => ({ routeAuthBeforeLoad: vi.fn() }));
+vi.mock('@/hooks/useRememberedResource', () => ({
+  useRememberedResource: vi.fn(),
+}));
 vi.mock('@/store/user', () => ({ useCurrentWorkspaceId: () => 'workspace_1' }));
 
 vi.mock('@/api/trpc', () => ({

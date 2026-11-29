@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { trpc } from '@/api/trpc';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -19,10 +20,12 @@ export const Route = createFileRoute('/website/$websiteId/config')({
 function PageComponent() {
   const { websiteId } = Route.useParams<{ websiteId: string }>();
   const workspaceId = useCurrentWorkspaceId();
-  const { data: website, isLoading } = trpc.website.info.useQuery({
+  const resourceQuery = trpc.website.info.useQuery({
     workspaceId,
     websiteId,
   });
+  useRememberedResource(`/website/${websiteId}`, resourceQuery);
+  const { data: website, isLoading } = resourceQuery;
   const { t } = useTranslation();
 
   if (!websiteId) {

@@ -17,6 +17,7 @@ import { ResourceSelector } from './Menu';
 const state = vi.hoisted(() => ({
   pathname: '/application/app-1',
   alphaMode: false,
+  rememberedResources: {},
   serverAlphaMode: false,
   enableFunctionWorker: false,
   isDev: false,
@@ -28,6 +29,8 @@ vi.mock('@i18next-toolkit/react', () => ({
 vi.mock('@/store/user', () => ({ useCurrentWorkspaceId: () => 'workspace-1' }));
 vi.mock('@/store/settings', () => ({
   useSettingsStore: (select: (value: typeof state) => unknown) => select(state),
+  rememberResource: vi.fn(),
+  forgetResource: vi.fn(),
 }));
 vi.mock('@/hooks/useConfig', () => ({
   useGlobalConfig: () => ({
@@ -46,6 +49,7 @@ vi.mock('@/api/trpc', () => ({
   },
 }));
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
   useRouterState: ({ select }: { select: (value: unknown) => unknown }) =>
     select({ location: { pathname: state.pathname, href: state.pathname } }),
   Link: React.forwardRef<

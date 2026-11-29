@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
@@ -28,10 +29,12 @@ function PageComponent() {
   const mutation = trpc.survey.update.useMutation({
     onError: defaultErrorHandler,
   });
-  const { data: survey, isLoading } = trpc.survey.get.useQuery({
+  const resourceQuery = trpc.survey.get.useQuery({
     workspaceId,
     surveyId,
   });
+  useRememberedResource(`/survey/${surveyId}`, resourceQuery);
+  const { data: survey, isLoading } = resourceQuery;
 
   const handleSubmit = useEvent(async (values: SurveyEditFormValues) => {
     const res = await mutation.mutateAsync({

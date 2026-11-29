@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import {
   AIRouterEditForm,
@@ -26,10 +27,12 @@ function AIRouterEditComponent() {
   const navigate = useNavigate();
   const trpcUtils = trpc.useUtils();
 
-  const { data: routerInfo, isLoading } = trpc.aiRouter.info.useQuery({
+  const resourceQuery = trpc.aiRouter.info.useQuery({
     workspaceId,
     routerId,
   });
+  useRememberedResource(`/aiRouter/${routerId}`, resourceQuery);
+  const { data: routerInfo, isLoading } = resourceQuery;
 
   const updateRouterMutation = trpc.aiRouter.update.useMutation({
     onError: defaultErrorHandler,

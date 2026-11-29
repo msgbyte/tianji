@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import {
   AppRouterOutput,
   defaultErrorHandler,
@@ -82,10 +83,12 @@ function PageComponent() {
     surveyId,
   });
   const config = useGlobalConfig();
-  const { data: info } = trpc.survey.get.useQuery({
+  const resourceQuery = trpc.survey.get.useQuery({
     workspaceId,
     surveyId,
   });
+  useRememberedResource(`/survey/${surveyId}`, resourceQuery);
+  const { data: info } = resourceQuery;
   const { data: count } = trpc.survey.count.useQuery({
     workspaceId,
     surveyId,

@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
@@ -76,14 +77,16 @@ function PageComponent() {
 
   const pageSize = 10;
 
+  const resourceQuery = trpc.worker.get.useQuery({
+    workspaceId,
+    workerId,
+  });
+  useRememberedResource(`/worker/${workerId}`, resourceQuery);
   const {
     data: worker,
     isLoading: isLoadingWorker,
     refetch: refetchWorker,
-  } = trpc.worker.get.useQuery({
-    workspaceId,
-    workerId,
-  });
+  } = resourceQuery;
   const { extraLibraries } = useWorkerSharedModuleTypes(workerId);
 
   const {

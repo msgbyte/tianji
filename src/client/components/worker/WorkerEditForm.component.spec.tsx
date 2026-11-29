@@ -131,6 +131,10 @@ vi.mock('@/store/user', () => ({
   useHasAdminPermission: () => true,
 }));
 
+vi.mock('@/hooks/useRememberedResource', () => ({
+  useRememberedResource: vi.fn(),
+}));
+
 vi.mock('@tanstack/react-router', () => ({
   createFileRoute:
     () =>

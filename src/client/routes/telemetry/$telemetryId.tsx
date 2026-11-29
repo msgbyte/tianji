@@ -1,3 +1,4 @@
+import { useRememberedResource } from '@/hooks/useRememberedResource';
 import { defaultErrorHandler, defaultSuccessHandler, trpc } from '@/api/trpc';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -40,10 +41,12 @@ function TelemetryDetailComponent() {
   const hasAdminPermission = useHasAdminPermission();
   const { t } = useTranslation();
   const { startDate, endDate } = useGlobalRangeDate();
-  const { data: info } = trpc.telemetry.info.useQuery({
+  const resourceQuery = trpc.telemetry.info.useQuery({
     workspaceId,
     telemetryId,
   });
+  useRememberedResource(`/telemetry/${telemetryId}`, resourceQuery);
+  const { data: info } = resourceQuery;
   const { data: eventCount } = trpc.telemetry.eventCount.useQuery({
     workspaceId,
     telemetryId,
