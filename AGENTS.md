@@ -39,11 +39,15 @@ When generating code, **do not modify** any JSON files in `src/client/public/loc
 - Focus on one test with `pnpm vitest run -t "<test name>"`.
 - Do not use Chinese text in test cases; use Spanish for localized test fixtures and assertions.
 
-## Demo Data Seeding
+## Development Testing CLI
 
-- Use `pnpm seed --help` for the development data CLI in `src/server/tests/seeds/`.
-- Use `pnpm seed all --workspace-id <id> --count 200 --days 1` to create application and website fixtures randomly scattered over the last 24 hours (the default window). Use `--days` for longer history and add `--dry-run` to preview. Seeding uses `DATABASE_URL` from the environment or `src/server/.env`, creates new Demo resources, prints their IDs, and writes an audit entry in the same transaction. Use a development database; historical seeding targets PostgreSQL only.
-- Run focused checks with `pnpm --filter @tianji/server exec vitest run tests/seeds/demo.spec.ts`. These tests use a mocked database; verify real persistence separately against a disposable development database.
+- Use `pnpm test:cli --help` for the dedicated repository testing CLI. Implementation and documentation are in `src/server/tests/cli/`; this is separate from the published Worker management CLI.
+- Use `pnpm test:cli seed all --workspace-id <id> --count 200 --days 1` to create application and website fixtures randomly scattered over the last 24 hours (the default window). Use `--days` for longer history and add `--dry-run` to preview. `pnpm seed` remains an alias. Seeding uses `DATABASE_URL` from the environment or `src/server/.env`, creates new Demo resources, prints their IDs, and writes an audit entry in the same transaction. Use a development database; historical seeding targets PostgreSQL only.
+- Use `pnpm test:cli server --url http://localhost:12345 --workspace-id <id>` to continuously report synthetic server heartbeats and changing metrics. `--name` selects the stable server identity; reserve test names to avoid replacing an existing server's status. Stopping heartbeats makes the server offline after `--offline-after` seconds (default: interval times ten).
+- Use `pnpm test:cli application --url http://localhost:12345 --application-id <id>` or `pnpm test:cli website --url http://localhost:12345 --website-id <id>` to continuously report identified users, views, and custom events through the real HTTP ingestion routes. These commands require existing resource IDs and a running Tianji server.
+- Live modes support `--interval`, `--duration` (seconds; default unlimited), and `--request-timeout`. Event modes support `--users`. Run server and event commands in separate terminals to exercise them together. Ctrl+C/SIGTERM stops the loop and prints counts; any failed request makes the exit code nonzero. There is no automatic cleanup.
+- Keep HTTP acceptance, persistence, and dashboard verification distinct. Heartbeats use the cache and do not validate workspace existence; website events are queued for batch persistence. These commands cover server status and application/website analytics, not every Tianji module.
+- Run focused checks with `pnpm --filter @tianji/server exec vitest run tests/cli/live.spec.ts tests/seeds/demo.spec.ts`. These tests use a local HTTP fixture or mocked database; verify real persistence and online/offline transitions separately against disposable services.
 
 ## PR instructions
 - Title your PR using Angular commit style, e.g. `feat: add new feature`.

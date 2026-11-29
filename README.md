@@ -89,6 +89,23 @@ DATABASE_URL="postgresql://tianji:tianji@localhost:5432/tianji?schema=public"
 
 `OPENAPI_KEY` is only needed for the translation auto-generation command below.
 
+### Development testing CLI
+
+Create historical fixtures or continuously simulate server heartbeats and
+application/website events with the dedicated repository testing CLI:
+
+```bash
+pnpm test:cli --help
+pnpm test:cli seed all --workspace-id <workspace-id> --count 200 --days 30 --dry-run
+pnpm test:cli server --url http://localhost:12345 --workspace-id <workspace-id>
+pnpm test:cli application --url http://localhost:12345 --application-id <application-id>
+```
+
+Remove `--dry-run` to create new Demo resources. Live simulations run until Ctrl+C
+or a configured `--duration`. The `pnpm seed` alias remains available. See the
+[testing CLI guide](./src/server/tests/cli/README.md) for website events, intervals,
+online/offline testing, and verification boundaries.
+
 ## Translation
 
 ### Add a new translation
