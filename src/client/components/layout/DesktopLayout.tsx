@@ -27,14 +27,17 @@ export const DesktopLayout: React.FC<LayoutProps> = React.memo((props) => {
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="workspace-topbar">
-            {props.persistentSidebar ? (
-              <span className="px-2 text-sm font-medium">{t('Settings')}</span>
-            ) : props.renderList ? (
-              <ResourceSelector
-                renderList={props.renderList}
-                resources={props.resources}
-              />
-            ) : null}
+            {props.topbar ??
+              (props.persistentSidebar ? (
+                <span className="px-2 text-sm font-medium">
+                  {t('Settings')}
+                </span>
+              ) : props.renderList ? (
+                <ResourceSelector
+                  renderList={props.renderList}
+                  resources={props.resources}
+                />
+              ) : null)}
           </header>
           <div className="workspace-panel flex min-h-0 min-w-0 flex-1 overflow-hidden">
             {props.persistentSidebar && props.renderList && (

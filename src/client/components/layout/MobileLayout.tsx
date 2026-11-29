@@ -46,13 +46,14 @@ export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
           </SheetContent>
         </Sheet>
         <div className="min-w-0 flex-1">
-          {props.renderList && (
-            <ResourceSelector
-              mobile
-              renderList={props.renderList}
-              resources={props.resources}
-            />
-          )}
+          {props.topbar ??
+            (props.renderList && (
+              <ResourceSelector
+                mobile
+                renderList={props.renderList}
+                resources={props.resources}
+              />
+            ))}
         </div>
         <CommandPanel isCollapsed />
       </header>
