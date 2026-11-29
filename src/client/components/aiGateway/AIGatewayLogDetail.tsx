@@ -175,6 +175,16 @@ function PayloadContent({ item }: { item: AIGatewayLogDetailItem }) {
     () => parseAIGatewayResponseContent(responseContent),
     [responseContent]
   );
+  if (item.requestPayload === null && item.responsePayload === null) {
+    return (
+      <p className="text-muted-foreground p-4 text-sm">
+        {t(
+          'Request and response bodies were omitted because Zero Data Retention was enabled.'
+        )}
+      </p>
+    );
+  }
+
   const defaultResponseTab =
     responseContent !== undefined
       ? 'content'

@@ -104,6 +104,12 @@ describe('AIGatewayLogDetail', () => {
     expect(screen.getByText(/Hola/)).toBeVisible();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
+    mockDetail({ ...item, requestPayload: null, responsePayload: null });
+    rerender(<AIGatewayLogDetail item={{ ...item }} />);
+    expect(screen.getByText(/Zero Data Retention was enabled/)).toBeVisible();
+    expect(screen.getByText('234 ms')).toBeVisible();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+
     detailQuery.mockReturnValue({ data: undefined, error: null, refetch });
     rerender(
       <AIGatewayLogDetail
