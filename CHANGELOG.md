@@ -1,5 +1,22 @@
 
 
+## [1.34.10](https://github.com/msgbyte/tianji/compare/v1.34.9...v1.34.10) (2026-11-29)
+
+### Features
+
+* **ai-gateway:** measure Cloudflare chat image download time ([14c4827](https://github.com/msgbyte/tianji/commit/14c482759bf65275d58e6b5d5a584759f0b0024d))
+* **ai-router:** add circuit breaker controls and cooldown badges in route editor ([3a0a720](https://github.com/msgbyte/tianji/commit/3a0a72088141d976c413d5e2fb0260223b144535))
+* **ai-router:** add node circuit breaker schema fields ([c5468d0](https://github.com/msgbyte/tianji/commit/c5468d0a4ed1f17bd828c9a02d6e7df30f5950d5))
+* **ai-router:** add node circuit breaker to HTTP and WebSocket routing ([8a2d6d3](https://github.com/msgbyte/tianji/commit/8a2d6d3ebd0dc284f2b1184df04780c699f5eabb))
+* **ai-router:** expose circuit breaker configuration and reset endpoints ([f5da23f](https://github.com/msgbyte/tianji/commit/f5da23f03d5e9b7716dabcae638177f1ee4c7cd7))
+* **grafana:** chart average Cloudflare chat image download time ([4dd3e5d](https://github.com/msgbyte/tianji/commit/4dd3e5dc96c354be28fd25b49a4d325c5252a588))
+
+### Bug Fixes
+
+* **ai-gateway:** drain active responses websocket sessions ([f2f0bb7](https://github.com/msgbyte/tianji/commit/f2f0bb777ce406b801842761b6b26c5d85db9273))
+* **ai-gateway:** wait for in-flight http responses on shutdown ([c6e50ca](https://github.com/msgbyte/tianji/commit/c6e50ca33d7763aa72e0ad5cff12080f3a4d7580))
+* **docker:** forward shutdown signals to the server ([7474c49](https://github.com/msgbyte/tianji/commit/7474c49c57d4b475bf5abc539942a0f412571258))
+
 ## [1.34.9](https://github.com/msgbyte/tianji/compare/v1.34.8...v1.34.9) (2026-11-29)
 
 ### Features
