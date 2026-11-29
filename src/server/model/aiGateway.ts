@@ -10,6 +10,10 @@ import { getLLMCostDecimalV2, getOpenRouterCostDecimal } from '../utils/llm.js';
 import { get } from 'lodash-es';
 import { verifyUserApiKey } from '../model/user.js';
 import { getWorkspaceUser } from './workspace.js';
+import {
+  trackAIGatewayHandler,
+  trackAIGatewayWork,
+} from './aiGateway/shutdown.js';
 import { checkQuotaAlert } from './aiGateway/quotaAlert.js';
 import { getCloudflareChatImageRequest } from './aiGateway/cloudflareChatImages.js';
 import { logger } from '../utils/logger.js';
@@ -766,14 +770,24 @@ export function trackAIGatewayPendingLog(
   });
 
   (req as AIGatewayLogAwareRequest).__aiGatewayLogPromise = trackedLogPromise;
-
+  // The finalizer observes this error after the upstream response ends.
+  void trackedLogPromise.catch(() => {});
   return trackedLogPromise;
+}
+
+function finalizeAIGatewayLog(
+  pendingLog: Promise<AIGatewayLogs>,
+  update: (log: AIGatewayLogs) => Promise<void>
+) {
+  void trackAIGatewayWork(pendingLog.then(update)).catch((error) => {
+    logger.error('[AI Gateway] Failed to finalize gateway log', error);
+  });
 }
 
 export function buildOpenAIHandler(
   options: OpenaiHandlerOptions
 ): RequestHandler {
-  return async (req, res) => {
+  return trackAIGatewayHandler(async (req, res) => {
     const payload = openaiRequestSchema.parse(req.body);
     const { messages, stream } = payload;
     const { workspaceId, gatewayId } = z
@@ -1012,7 +1026,7 @@ export function buildOpenAIHandler(
           const firstMessage = responseChoices.get(0)?.message;
           const outputContent = String(firstMessage?.content ?? '');
 
-          logP.then(async ({ id: logId }) => {
+          finalizeAIGatewayLog(logP, async ({ id: logId }) => {
             const normalizedUsage = getAIGatewayUsage(usage);
             const [inputToken, outputToken] = await Promise.all([
               normalizedUsage.inputToken ||
@@ -1095,7 +1109,7 @@ export function buildOpenAIHandler(
             });
 
             // Check quota alert after successful request
-            checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+            await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
               (error) => {
                 logger.error('Error checking quota alert:', error);
               }
@@ -1117,7 +1131,7 @@ export function buildOpenAIHandler(
         res.json(response);
         const duration = Date.now() - start;
 
-        logP.then(async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
           const content = get(response, ['choices', 0, 'message', 'content']);
           const normalizedUsage = getAIGatewayUsage(response.usage);
 
@@ -1186,7 +1200,7 @@ export function buildOpenAIHandler(
           });
 
           // Check quota alert after successful request
-          checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
             (error) => {
               logger.error('Error checking quota alert:', error);
             }
@@ -1218,7 +1232,7 @@ export function buildOpenAIHandler(
       }
 
       const duration = Date.now() - start;
-      logP.then(async ({ id: logId }) => {
+      finalizeAIGatewayLog(logP, async ({ id: logId }) => {
         await prisma.aIGatewayLogs.update({
           where: {
             id: logId,
@@ -1236,13 +1250,13 @@ export function buildOpenAIHandler(
       if (imageController) res.off('close', abortImages);
       imageRequest?.release();
     }
-  };
+  });
 }
 
 export function buildOpenAIResponsesHandler(
   options: OpenaiHandlerOptions
 ): RequestHandler {
-  return async (req, res) => {
+  return trackAIGatewayHandler(async (req, res) => {
     const payload = openaiResponsesRequestSchema.parse(req.body);
     const { stream } = payload;
     const { workspaceId, gatewayId } = z
@@ -1352,7 +1366,7 @@ export function buildOpenAIResponsesHandler(
           res.end();
           const duration = Date.now() - start;
 
-          logP.then(async ({ id: logId }) => {
+          finalizeAIGatewayLog(logP, async ({ id: logId }) => {
             const finalOutputContent =
               getOpenAIResponsesOutputText(terminalResponse) || outputContent;
             const usage = getOpenAIResponsesUsage(terminalResponse);
@@ -1421,7 +1435,7 @@ export function buildOpenAIResponsesHandler(
               },
             });
 
-            checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+            await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
               (error) => {
                 logger.error('Error checking quota alert:', error);
               }
@@ -1441,7 +1455,7 @@ export function buildOpenAIResponsesHandler(
         res.json(response);
         const duration = Date.now() - start;
 
-        logP.then(async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
           const outputContent = getOpenAIResponsesOutputText(response);
           const usage = getOpenAIResponsesUsage(response);
           const [inputToken, outputToken] = await Promise.all([
@@ -1493,7 +1507,7 @@ export function buildOpenAIResponsesHandler(
             },
           });
 
-          checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
             (error) => {
               logger.error('Error checking quota alert:', error);
             }
@@ -1514,7 +1528,7 @@ export function buildOpenAIResponsesHandler(
       }
 
       const duration = Date.now() - start;
-      logP.then(async ({ id: logId }) => {
+      finalizeAIGatewayLog(logP, async ({ id: logId }) => {
         await prisma.aIGatewayLogs.update({
           where: {
             id: logId,
@@ -1529,7 +1543,7 @@ export function buildOpenAIResponsesHandler(
         });
       });
     }
-  };
+  });
 }
 
 interface ModelsHandlerOptions {
@@ -1692,7 +1706,7 @@ interface AnthropicHandlerOptions {
 export function buildAnthropicHandler(
   options: AnthropicHandlerOptions
 ): RequestHandler {
-  return async (req, res) => {
+  return trackAIGatewayHandler(async (req, res) => {
     const payload = anthropicRequestSchema.parse(req.body);
     const { stream } = payload;
     const { workspaceId, gatewayId } = z
@@ -1801,7 +1815,7 @@ export function buildAnthropicHandler(
         }
 
         const duration = Date.now() - start;
-        logP.then(async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
           await prisma.aIGatewayLogs.update({
             where: { id: logId },
             data: {
@@ -1974,7 +1988,7 @@ export function buildAnthropicHandler(
             }
           });
 
-        logP.then(async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
           const customPrice = options.isCustomRoute
             ? calcAIGatewayCustomModelPrice({
                 inputToken: inputTokens,
@@ -2032,7 +2046,7 @@ export function buildAnthropicHandler(
             },
           });
 
-          checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
             (error) => {
               logger.error('Error checking quota alert:', error);
             }
@@ -2044,7 +2058,7 @@ export function buildAnthropicHandler(
         res.json(responseBody);
         const duration = Date.now() - start;
 
-        logP.then(async ({ id: logId }) => {
+        finalizeAIGatewayLog(logP, async ({ id: logId }) => {
           const responseModelName = responseBody.model || modelName;
           const usage = responseBody.usage;
           const normalizedUsage = getAIGatewayUsage(usage);
@@ -2105,7 +2119,7 @@ export function buildAnthropicHandler(
             },
           });
 
-          checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
             (error) => {
               logger.error('Error checking quota alert:', error);
             }
@@ -2132,7 +2146,7 @@ export function buildAnthropicHandler(
       }
 
       const duration = Date.now() - start;
-      logP.then(async ({ id: logId }) => {
+      finalizeAIGatewayLog(logP, async ({ id: logId }) => {
         await prisma.aIGatewayLogs.update({
           where: { id: logId },
           data: {
@@ -2143,5 +2157,5 @@ export function buildAnthropicHandler(
         });
       });
     }
-  };
+  });
 }

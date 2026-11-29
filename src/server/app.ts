@@ -27,6 +27,7 @@ import { prometheusApiVersion } from './middleware/prometheus/index.js';
 import { billingRouter } from './router/billing.js';
 import { aiGatewayImageRouter, aiGatewayRouter } from './router/aiGateway.js';
 import { aiRouterRouter } from './router/aiRouter.js';
+import { admitAIGatewayRequest } from './model/aiGateway/shutdown.js';
 import { pushRouter } from './router/push.js';
 import { workerRouter } from './router/worker.js';
 import { insightsRouter } from './router/insights.js';
@@ -61,6 +62,7 @@ app.use(cors());
 // http://expressjs.com/en/advanced/best-practice-security.html#at-a-minimum-disable-x-powered-by-header
 app.disable('x-powered-by');
 
+app.use(['/api/ai', '/api/ai-router'], admitAIGatewayRequest);
 // Stream image uploads before JSON parsing consumes the request body.
 app.use('/api/ai', aiGatewayImageRouter);
 app.use(

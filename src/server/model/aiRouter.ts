@@ -24,6 +24,7 @@ import {
   writeAIGatewayAnthropicStreamError,
 } from './aiGateway.js';
 import type { AIGatewayLogAwareRequest } from './aiGateway.js';
+import { trackAIGatewayHandler } from './aiGateway/shutdown.js';
 import { prisma } from './_client.js';
 import { logger } from '../utils/logger.js';
 import { verifyUserApiKey } from './user.js';
@@ -1185,7 +1186,7 @@ function buildAIRouterRuntimeHandler(args: {
   schema: z.ZodType<Record<string, unknown>>;
   runAttempts?: AIRouterRuntimeAttemptRunner;
 }): RequestHandler {
-  return async (req, res) => {
+  return trackAIGatewayHandler(async (req, res) => {
     const start = Date.now();
     const { workspaceId, routerId } = z
       .object({
@@ -1351,7 +1352,7 @@ function buildAIRouterRuntimeHandler(args: {
 
       throw error;
     }
-  };
+  });
 }
 
 function shouldReplayAIRouterAttemptResponse(result: AIRouterAttemptResult) {

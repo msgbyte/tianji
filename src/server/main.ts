@@ -9,6 +9,7 @@ import { env } from './utils/env.js';
 import { initCronjob } from './cronjob/index.js';
 import { logger } from './utils/logger.js';
 import { app } from './app.js';
+import { drainAIGatewayRequests } from './model/aiGateway/shutdown.js';
 import { runMQWorker } from './mq/worker.js';
 import { initCounter } from './utils/prometheus/index.js';
 import { initClickHouse } from './clickhouse/index.js';
@@ -97,15 +98,22 @@ async function gracefulShutdown(signal: string) {
   // Stop accepting new connections
   httpServer.close();
 
-  await Promise.all([
+  const results = await Promise.allSettled([
+    drainAIGatewayRequests(),
     aiGatewayResponsesWebSocket.close(),
     monitorBroadcast.close(),
     workerCronBroadcast.close(),
   ]);
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      logger.error('Error during graceful shutdown:', result.reason);
+      process.exitCode = 1;
+    }
+  }
 
   // Flush all pending batch writes
   await flushAllBatchWriters();
 
   logger.info('Graceful shutdown complete.');
-  process.exit(0);
+  process.exit();
 }

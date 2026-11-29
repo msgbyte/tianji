@@ -8,7 +8,7 @@ import {
   type GenerateContentResponse,
 } from '@google/genai/node';
 import { Prisma, type AIGateway } from '@prisma/client';
-import type { Request, RequestHandler, Response } from 'express';
+import type { Request, Response } from 'express';
 import { once } from 'node:events';
 import { z } from 'zod';
 import {
@@ -22,6 +22,7 @@ import {
   trackAIGatewayPendingLog,
 } from '../aiGateway.js';
 import { prisma } from '../_client.js';
+import { trackAIGatewayHandler } from './shutdown.js';
 import { checkQuotaAlert } from './quotaAlert.js';
 import { redactSecret } from './redactSecret.js';
 import { logger } from '../../utils/logger.js';
@@ -895,7 +896,7 @@ async function finalizeGeminiLog(ctx: FinalizeGeminiLogContext) {
   }
 }
 
-export const geminiHandler: RequestHandler = async (req, res) => {
+export const geminiHandler = trackAIGatewayHandler(async (req, res) => {
   const startedAt = Date.now();
   const controller = new AbortController();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1073,4 +1074,4 @@ export const geminiHandler: RequestHandler = async (req, res) => {
       });
     }
   }
-};
+});
