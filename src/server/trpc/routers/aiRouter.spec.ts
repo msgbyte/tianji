@@ -105,6 +105,8 @@ test('omits gateway secrets from router options, nested info and saved tiers', a
     timeoutMs: 30000,
     retryableStatusCodes: [],
     failOnEmptyContent: false,
+    circuitFailureThreshold: 3,
+    circuitCooldownMs: 60000,
     gateway,
   };
   const tier = {
@@ -187,5 +189,209 @@ describe('aiRouterRouter.logs', () => {
       finalGatewayLogId: 'gateway_log_1',
     });
     expect('finalGateway' in result.items[0]).toBe(false);
+  });
+});
+
+describe('aiRouterRouter circuit breaker controls', () => {
+  test('persists circuit breaker settings in replaceTiers and resets stale circuit state', async () => {
+    const workspaceId = createId();
+    const timestamps = { createdAt: new Date(), updatedAt: new Date() };
+    const { recordAIRouterNodeCircuitFailure, resetAIRouterCircuitBreaker } =
+      await import('../../model/aiRouter.js');
+    resetAIRouterCircuitBreaker();
+
+    const gateway = {
+      ...timestamps,
+      id: 'gateway_cb_1',
+      workspaceId,
+      name: 'Gateway CB',
+      modelApiKey: 'sk-test',
+      customModelInputPrice: null,
+      customModelOutputPrice: null,
+      customModelStrategy: null,
+    };
+    const savedNode = {
+      ...timestamps,
+      id: 'node_cb_new',
+      workspaceId,
+      routerId: 'router_cb',
+      tierId: 'tier_cb',
+      gatewayId: gateway.id,
+      provider: 'openai' as const,
+      order: 0,
+      enabled: true,
+      weight: 100,
+      modelOverride: null,
+      timeoutMs: 30000,
+      retryableStatusCodes: [429, 503],
+      failOnEmptyContent: false,
+      circuitFailureThreshold: 2,
+      circuitCooldownMs: 45000,
+      gateway,
+    };
+    const tier = {
+      ...timestamps,
+      id: 'tier_cb',
+      workspaceId,
+      routerId: 'router_cb',
+      order: 0,
+      nodes: [savedNode],
+    };
+
+    recordAIRouterNodeCircuitFailure(
+      {
+        id: 'node_cb_old',
+        routerId: 'router_cb',
+        circuitFailureThreshold: 1,
+        circuitCooldownMs: 60000,
+      },
+      { errorMessage: 'old outage' }
+    );
+
+    mocks.prisma.aIRouter.findFirst.mockResolvedValue({
+      id: 'router_cb',
+      workspaceId,
+      name: 'Router CB',
+      enabled: true,
+    });
+    mocks.prisma.aIGateway.findMany.mockResolvedValue([gateway]);
+    mocks.prisma.aIRouterTier.create.mockResolvedValue(tier);
+    mocks.prisma.aIRouterTier.findMany.mockResolvedValue([tier]);
+
+    const caller = await createCaller();
+    await caller.replaceTiers({
+      workspaceId,
+      routerId: 'router_cb',
+      tiers: [
+        {
+          order: 0,
+          nodes: [
+            {
+              gatewayId: gateway.id,
+              provider: 'openai',
+              order: 0,
+              enabled: true,
+              weight: 100,
+              modelOverride: null,
+              timeoutMs: 30000,
+              retryableStatusCodes: [429, 503],
+              failOnEmptyContent: false,
+              circuitFailureThreshold: 2,
+              circuitCooldownMs: 45000,
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(mocks.prisma.aIRouterNode.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          gatewayId: gateway.id,
+          circuitFailureThreshold: 2,
+          circuitCooldownMs: 45000,
+        }),
+      ],
+    });
+
+    // Old node circuit entry should be cleared when tiers are replaced.
+    mocks.prisma.aIRouter.findFirst.mockResolvedValue({
+      id: 'router_cb',
+      nodes: [
+        {
+          id: 'node_cb_old',
+          routerId: 'router_cb',
+          circuitFailureThreshold: 1,
+          circuitCooldownMs: 60000,
+        },
+      ],
+    });
+    const statuses = await caller.circuitStatus({
+      workspaceId,
+      routerId: 'router_cb',
+    });
+    expect(statuses[0].state).toBe('closed');
+  });
+
+  test('reports node circuit statuses and resets a single node or whole router', async () => {
+    const workspaceId = createId();
+    const { recordAIRouterNodeCircuitFailure, resetAIRouterCircuitBreaker } =
+      await import('../../model/aiRouter.js');
+    resetAIRouterCircuitBreaker();
+
+    const node1 = {
+      id: 'node_status_1',
+      routerId: 'router_status',
+      circuitFailureThreshold: 1,
+      circuitCooldownMs: 60000,
+    };
+    const node2 = {
+      id: 'node_status_2',
+      routerId: 'router_status',
+      circuitFailureThreshold: 1,
+      circuitCooldownMs: 60000,
+    };
+
+    recordAIRouterNodeCircuitFailure(node1, { errorMessage: 'HTTP 503' });
+    recordAIRouterNodeCircuitFailure(node2, { errorMessage: 'timeout' });
+
+    mocks.prisma.aIRouter.findFirst.mockResolvedValue({
+      id: 'router_status',
+      nodes: [node1, node2],
+    });
+
+    const caller = await createCaller();
+    const statusesBefore = await caller.circuitStatus({
+      workspaceId,
+      routerId: 'router_status',
+    });
+
+    expect(statusesBefore).toEqual([
+      expect.objectContaining({
+        nodeId: 'node_status_1',
+        state: 'open',
+        consecutiveFailures: 1,
+        lastError: 'HTTP 503',
+      }),
+      expect.objectContaining({
+        nodeId: 'node_status_2',
+        state: 'open',
+        consecutiveFailures: 1,
+        lastError: 'timeout',
+      }),
+    ]);
+
+    const resetSingle = await caller.resetCircuit({
+      workspaceId,
+      routerId: 'router_status',
+      nodeId: 'node_status_1',
+    });
+    expect(resetSingle).toEqual({ resetCount: 1 });
+
+    const statusesAfterSingle = await caller.circuitStatus({
+      workspaceId,
+      routerId: 'router_status',
+    });
+    expect(statusesAfterSingle.map((s) => s.state)).toEqual(['closed', 'open']);
+
+    await expect(
+      caller.resetCircuit({
+        workspaceId,
+        routerId: 'router_status',
+        nodeId: 'node_other_router',
+      })
+    ).rejects.toThrow('AI router node not found: node_other_router');
+
+    const resetAll = await caller.resetCircuit({
+      workspaceId,
+      routerId: 'router_status',
+    });
+    expect(resetAll).toEqual({ resetCount: 1 });
+
+    const statusesAfterAll = await caller.circuitStatus({
+      workspaceId,
+      routerId: 'router_status',
+    });
+    expect(statusesAfterAll.map((s) => s.state)).toEqual(['closed', 'closed']);
   });
 });

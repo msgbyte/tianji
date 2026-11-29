@@ -19,7 +19,15 @@ import {
 } from '../../prisma/zod/index.js';
 import {
   AI_ROUTER_PROVIDER_VALUES,
+  DEFAULT_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  DEFAULT_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  getAIRouterNodeCircuitStatuses,
   isAIGatewayEligibleForAIRouter,
+  MAX_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  MAX_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  MIN_AI_ROUTER_CIRCUIT_COOLDOWN_MS,
+  MIN_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD,
+  resetAIRouterCircuitBreaker,
 } from '../../model/aiRouter.js';
 
 import {
@@ -42,6 +50,30 @@ const aiRouterNodeInputSchema = z.object({
   timeoutMs: z.number().int().min(1000).max(300000).default(30000),
   retryableStatusCodes: z.array(z.number().int().min(100).max(599)).default([]),
   failOnEmptyContent: z.boolean().default(false),
+  circuitFailureThreshold: z
+    .number()
+    .int()
+    .min(MIN_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD)
+    .max(MAX_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD)
+    .default(DEFAULT_AI_ROUTER_CIRCUIT_FAILURE_THRESHOLD),
+  circuitCooldownMs: z
+    .number()
+    .int()
+    .min(MIN_AI_ROUTER_CIRCUIT_COOLDOWN_MS)
+    .max(MAX_AI_ROUTER_CIRCUIT_COOLDOWN_MS)
+    .default(DEFAULT_AI_ROUTER_CIRCUIT_COOLDOWN_MS),
+});
+
+const aiRouterCircuitStatusSchema = z.object({
+  nodeId: z.string(),
+  state: z.enum(['closed', 'open', 'half-open']),
+  consecutiveFailures: z.number().int().min(0),
+  openedAt: z.number().nullable(),
+  cooldownUntil: z.number().nullable(),
+  remainingCooldownMs: z.number().int().min(0),
+  lastFailureAt: z.number().nullable(),
+  lastError: z.string().nullable(),
+  probeInFlight: z.boolean(),
 });
 
 const aiRouterTierInputSchema = z.object({
@@ -213,11 +245,15 @@ export const aiRouterRouter = router({
         throw new Error(`AI router not found: ${input.routerId}`);
       }
 
-      return prisma.aIRouter.delete({
+      const deleted = await prisma.aIRouter.delete({
         where: {
           id: router.id,
         },
       });
+
+      resetAIRouterCircuitBreaker({ routerId: router.id });
+
+      return deleted;
     }),
 
   compatibleGateways: workspaceProcedure
@@ -281,7 +317,7 @@ export const aiRouterRouter = router({
       assertNoDuplicateTierOrders(input.tiers);
       input.tiers.forEach(assertNoDuplicateNodeOrders);
 
-      return prisma.$transaction(async (tx) => {
+      const savedTiers = await prisma.$transaction(async (tx) => {
         const router = await tx.aIRouter.findFirst({
           where: {
             workspaceId: input.workspaceId,
@@ -352,6 +388,8 @@ export const aiRouterRouter = router({
                 timeoutMs: node.timeoutMs,
                 retryableStatusCodes: node.retryableStatusCodes,
                 failOnEmptyContent: node.failOnEmptyContent,
+                circuitFailureThreshold: node.circuitFailureThreshold,
+                circuitCooldownMs: node.circuitCooldownMs,
               })),
             });
           }
@@ -379,6 +417,111 @@ export const aiRouterRouter = router({
 
         return tiers.map(serializeAIRouterTierModel) as any;
       });
+
+      resetAIRouterCircuitBreaker({ routerId: input.routerId });
+
+      return savedTiers;
+    }),
+
+  circuitStatus: workspaceProcedure
+    .meta(
+      buildAIRouterOpenapi({
+        method: 'GET',
+        path: '/circuit-status',
+        summary: 'Get AI router node circuit breaker statuses',
+      })
+    )
+    .input(
+      z.object({
+        routerId: z.string(),
+      })
+    )
+    .output(z.array(aiRouterCircuitStatusSchema))
+    .query(async ({ input }) => {
+      const router = await prisma.aIRouter.findFirst({
+        where: {
+          workspaceId: input.workspaceId,
+          id: input.routerId,
+        },
+        select: {
+          id: true,
+          nodes: {
+            select: {
+              id: true,
+              routerId: true,
+              circuitFailureThreshold: true,
+              circuitCooldownMs: true,
+            },
+          },
+        },
+      });
+
+      if (!router) {
+        return [];
+      }
+
+      return getAIRouterNodeCircuitStatuses(router.nodes);
+    }),
+
+  resetCircuit: workspaceWriteProcedure
+    .meta(
+      buildAIRouterOpenapi({
+        method: 'POST',
+        path: '/reset-circuit',
+        summary: 'Reset AI router circuit breaker state',
+      })
+    )
+    .input(
+      z.object({
+        routerId: z.string(),
+        nodeId: z.string().optional(),
+      })
+    )
+    .output(
+      z.object({
+        resetCount: z.number().int().min(0),
+      })
+    )
+    .mutation(async ({ input }) => {
+      const router = await prisma.aIRouter.findFirst({
+        where: {
+          workspaceId: input.workspaceId,
+          id: input.routerId,
+        },
+        select: {
+          id: true,
+          nodes: {
+            select: {
+              id: true,
+            },
+          },
+        },
+      });
+
+      if (!router) {
+        throw new Error(`AI router not found: ${input.routerId}`);
+      }
+
+      if (input.nodeId) {
+        const exists = router.nodes.some((node) => node.id === input.nodeId);
+
+        if (!exists) {
+          throw new Error(`AI router node not found: ${input.nodeId}`);
+        }
+
+        const resetCount = resetAIRouterCircuitBreaker({
+          nodeId: input.nodeId,
+        });
+
+        return { resetCount };
+      }
+
+      const resetCount = resetAIRouterCircuitBreaker({
+        routerId: router.id,
+        nodeIds: router.nodes.map((node) => node.id),
+      });
+
+      return { resetCount };
     }),
 
   logs: workspaceProcedure
