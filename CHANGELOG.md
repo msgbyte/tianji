@@ -1,5 +1,25 @@
 
 
+## [1.34.9](https://github.com/msgbyte/tianji/compare/v1.34.8...v1.34.9) (2026-11-29)
+
+### Features
+
+* **ai-gateway:** expose Cloudflare chat image queue metrics ([8d3e80a](https://github.com/msgbyte/tianji/commit/8d3e80ad68a9816bfba1fc08575b6931f7cb70ea))
+* **ai-gateway:** inline remote chat images for Cloudflare ([24c8eac](https://github.com/msgbyte/tianji/commit/24c8eacba2ff0231a7b39c62d22be3330a8753c4))
+* **ai-gateway:** queue Cloudflare chat image requests ([5247f04](https://github.com/msgbyte/tianji/commit/5247f04519a61733640199271d266880503b7980))
+* **ai-gateway:** restrict outbound image downloads to public addresses ([7e759d9](https://github.com/msgbyte/tianji/commit/7e759d9cc2cc1a6608bdf80f27abeea3011e9bff))
+* **grafana:** add Cloudflare chat image dashboard ([7ec48be](https://github.com/msgbyte/tianji/commit/7ec48be5a696737fb7a3406ce1a49b4e64f7f895))
+
+### Bug Fixes
+
+* **ai-gateway:** show the custom model ID in usage examples ([eaea012](https://github.com/msgbyte/tianji/commit/eaea0128c223bd1a86bf48abf7b6c97dd865dd63))
+
+### Others
+
+* **ai-gateway:** refresh LiteLLM pricing catalog ([d30e4f5](https://github.com/msgbyte/tianji/commit/d30e4f5d42b120cfd232096823fdbc2c3bd4f80c))
+* **ai-gateway:** refresh models.dev pricing catalog ([500e98f](https://github.com/msgbyte/tianji/commit/500e98fbda2f91dda00379a70cae2439ec67d48a))
+* **ai-gateway:** release image slots when Cloudflare starts streaming ([2bb6ae8](https://github.com/msgbyte/tianji/commit/2bb6ae89c7723430333ddbc19fee42799cf16b27))
+
 ## [1.34.8](https://github.com/msgbyte/tianji/compare/v1.34.7...v1.34.8) (2026-11-27)
 
 ### Features
