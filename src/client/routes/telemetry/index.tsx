@@ -13,6 +13,7 @@ function PageComponent() {
 
   return (
     <CommonPageEmpty
+      title={t('Telemetry')}
       text={t('Not any telemetry has been exist')}
       buttonText={t('Add Telemetry Now')}
       buttonUrl="/telemetry/add"

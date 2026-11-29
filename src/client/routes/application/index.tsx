@@ -1,21 +1,7 @@
-import { CommonPageEmpty } from '@/components/CommonPageEmpty';
-import { routeAuthBeforeLoad } from '@/utils/route';
-import { useTranslation } from '@i18next-toolkit/react';
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 
 export const Route = createFileRoute('/application/')({
-  beforeLoad: routeAuthBeforeLoad,
-  component: PageComponent,
+  beforeLoad: () => {
+    throw redirect({ to: '/application/overview', replace: true });
+  },
 });
-
-function PageComponent() {
-  const { t } = useTranslation();
-
-  return (
-    <CommonPageEmpty
-      text={t('Not any application has been exist')}
-      buttonText={t('Add Application Now')}
-      buttonUrl="/application/add"
-    />
-  );
-}

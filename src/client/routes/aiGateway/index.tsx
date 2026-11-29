@@ -13,6 +13,7 @@ function PageComponent() {
 
   return (
     <CommonPageEmpty
+      title={t('AI Gateway')}
       text={t('Not any ai gateway has been exist')}
       buttonText={t('Add Ai Gateway Now')}
       buttonUrl="/aiGateway/add"

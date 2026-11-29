@@ -13,6 +13,7 @@ function PageComponent() {
 
   return (
     <CommonPageEmpty
+      title={t('Function')}
       text={t('No function workers yet')}
       buttonText={t('Add Worker Now')}
       buttonUrl="/worker/add"

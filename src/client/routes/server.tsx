@@ -69,8 +69,9 @@ export const ServerContent: React.FC = React.memo(() => {
         <CommonHeader
           title={t('Servers')}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Switch
+                aria-label={t('Hide Offline')}
                 checked={hideOfflineServer}
                 onCheckedChange={setHideOfflineServer}
               />
@@ -93,6 +94,8 @@ export const ServerContent: React.FC = React.memo(() => {
                 <Button
                   variant={viewMode === 'list' ? 'default' : 'ghost'}
                   size="sm"
+                  aria-label={t('List view')}
+                  aria-pressed={viewMode === 'list'}
                   onClick={() => setViewMode('list')}
                   className="h-8 rounded-r-none border-r px-2"
                 >
@@ -102,6 +105,8 @@ export const ServerContent: React.FC = React.memo(() => {
                   variant={viewMode === 'card' ? 'default' : 'ghost'}
                   size="sm"
                   onClick={() => setViewMode('card')}
+                  aria-label={t('Card view')}
+                  aria-pressed={viewMode === 'card'}
                   className="h-8 rounded-l-none px-2"
                 >
                   <LuGrid3X3 className="h-4 w-4" />

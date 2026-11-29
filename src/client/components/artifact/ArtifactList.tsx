@@ -24,7 +24,7 @@ export function ArtifactList() {
         />
       }
     >
-      <div className="flex h-full flex-col">
+      <div className="flex h-full min-h-0 flex-1 flex-col">
         <div className="px-4 py-2">
           <Input
             aria-label={t('Search artifacts')}
@@ -76,7 +76,7 @@ function ArtifactListResults({
           </Button>
         </div>
       )}
-      <div className="min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col">
         {(!failed || items.length > 0) && (
           <CommonList
             isLoading={queries.some((query) => query.isLoading)}

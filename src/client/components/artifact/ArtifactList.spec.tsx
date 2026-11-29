@@ -63,7 +63,7 @@ beforeEach(() => {
 test('loads more metadata, preserves workspace links and selects links with query strings', async () => {
   render(<ArtifactList />);
   const item = screen.getByRole('button', { name: /First report/ });
-  expect(item).toHaveClass('bg-gray-50');
+  expect(item).toHaveAttribute('aria-current', 'page');
   fireEvent.click(item);
   expect(mocks.navigate).toHaveBeenCalledWith({ to: first.path });
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));

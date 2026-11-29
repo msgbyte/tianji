@@ -12,30 +12,52 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu';
 import { useEvent } from '@/hooks/useEvent';
 import { updateColorScheme, useSettingsStore } from '@/store/settings';
 import {
+  changeUserCurrentWorkspace,
   setUserInfo,
   useCurrentWorkspace,
   useCurrentWorkspaceId,
   useUserInfo,
-  useUserStore,
 } from '@/store/user';
 import { languages } from '@/utils/i18n';
 import { useTranslation, setLanguage } from '@i18next-toolkit/react';
 import { useNavigate } from '@tanstack/react-router';
 import { version } from '@/utils/env';
-import React from 'react';
-import { LuEllipsisVertical } from 'react-icons/lu';
+import React, { useRef, useState } from 'react';
+import {
+  LuArrowUpRight,
+  LuBell,
+  LuBookOpen,
+  LuChevronsUpDown,
+  LuLanguages,
+  LuMessagesSquare,
+  LuPlus,
+  LuSettings,
+  LuSunMoon,
+} from 'react-icons/lu';
+import { CreateWorkspaceDialog } from '../workspace/CreateWorkspaceDialog';
+import { showErrorToast } from '@/utils/error';
 import { trpc } from '@/api/trpc';
 import { useSocketConnected } from '@/api/socketio';
 import { cn } from '@/utils/style';
 import { recordEvent } from '@/utils/tracker';
 
+const rowClass = 'gap-2.5 rounded-md';
+const iconClass = 'text-muted-foreground h-4 w-4 shrink-0';
+const hintClass = 'text-muted-foreground truncate text-xs';
+const externalIcon = (
+  <LuArrowUpRight
+    className="text-muted-foreground ml-auto h-3.5 w-3.5 shrink-0"
+    aria-hidden
+  />
+);
+
 interface UserConfigProps {
   isCollapsed: boolean;
+  onNavigate?: () => void;
 }
 export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
   const userInfo = useUserInfo();
@@ -44,19 +66,8 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
   const colorScheme = useSettingsStore((state) => state.colorScheme);
   const workspaceId = useCurrentWorkspaceId();
   const currentWorkspace = useCurrentWorkspace();
-  const workspaces = useUserStore((state) => {
-    const userInfo = state.info;
-    if (userInfo) {
-      return userInfo.workspaces.map((w) => ({
-        id: w.workspace.id,
-        name: w.workspace.name,
-        role: w.role,
-        current: currentWorkspace.id === w.workspace.id,
-      }));
-    }
-
-    return [];
-  });
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [showNewWorkspaceDialog, setShowNewWorkspaceDialog] = useState(false);
   const switchWorkspaceMutation = trpc.workspace.switch.useMutation({
     onSuccess: (userInfo) => {
       setUserInfo(userInfo);
@@ -76,15 +87,31 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
 
   const nickname = userInfo?.nickname ?? userInfo?.username ?? '';
 
-  const avatar = (
-    <div className="relative">
-      <Avatar size={props.isCollapsed ? 'sm' : 'default'}>
-        {userInfo?.avatar && <AvatarImage src={userInfo.avatar} />}
+  const themeLabel = {
+    system: t('System'),
+    dark: t('Dark'),
+    light: t('Light'),
+  }[colorScheme];
+  const languageLabel = languages.find(
+    (language) => language.key === (i18n.language ?? 'en')
+  )?.label;
 
-        <AvatarFallback delayMs={userInfo?.avatar ? undefined : 0}>
-          {nickname.substring(0, 2).toUpperCase()}
-        </AvatarFallback>
-      </Avatar>
+  const renderAvatar = (size: 'sm' | 'default') => (
+    <Avatar size={size}>
+      {userInfo?.avatar && <AvatarImage src={userInfo.avatar} />}
+
+      <AvatarFallback
+        className="text-xs"
+        delayMs={userInfo?.avatar ? undefined : 0}
+      >
+        {nickname.substring(0, 2).toUpperCase()}
+      </AvatarFallback>
+    </Avatar>
+  );
+
+  const avatar = (
+    <div className="relative shrink-0">
+      {renderAvatar(props.isCollapsed ? 'sm' : 'default')}
       <div
         className={cn(
           'absolute bottom-0 right-0 h-2 w-2 rounded-full border border-white border-opacity-50',
@@ -94,86 +121,154 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
     </div>
   );
 
-  const name = (
-    <div className="flex-1 overflow-hidden text-ellipsis" title={nickname}>
-      {nickname}
-    </div>
-  );
-
-  const more = (
-    <Button variant="outline" size="icon" className="shrink-0">
-      <LuEllipsisVertical />
-    </Button>
-  );
-
   return (
-    <div className="flex items-center gap-2 p-2">
-      <DropdownMenu onOpenChange={handleOpenChange}>
-        {props.isCollapsed ? (
-          <>
-            <DropdownMenuTrigger asChild={true} className="cursor-pointer">
-              {avatar}
-            </DropdownMenuTrigger>
-          </>
-        ) : (
-          <>
+    <div className="workspace-account p-2">
+      <DropdownMenu modal={false} onOpenChange={handleOpenChange}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            ref={triggerRef}
+            variant="ghost"
+            aria-label={t('Workspace and account menu')}
+            title={`${currentWorkspace.name} · ${nickname}`}
+            className={cn(
+              'data-[state=open]:bg-accent h-auto w-full justify-start gap-2.5 px-2 py-2 text-left',
+              props.isCollapsed && 'justify-center px-0'
+            )}
+          >
             {avatar}
+            {!props.isCollapsed && (
+              <>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">
+                    {currentWorkspace.name}
+                  </span>
+                  <span className="text-muted-foreground block truncate text-xs font-normal">
+                    {nickname}
+                  </span>
+                </span>
+                <LuChevronsUpDown
+                  className="text-muted-foreground h-3.5 w-3.5 shrink-0"
+                  aria-hidden
+                />
+              </>
+            )}
+          </Button>
+        </DropdownMenuTrigger>
 
-            {name}
-
-            <DropdownMenuTrigger asChild={true} className="cursor-pointer">
-              {more}
-            </DropdownMenuTrigger>
-          </>
-        )}
-
-        <DropdownMenuContent>
-          <DropdownMenuItem
-            onClick={() =>
-              navigate({
-                to: '/settings/profile',
-              })
-            }
-          >
-            {t('Profile')}
-          </DropdownMenuItem>
-
-          <DropdownMenuItem
-            onClick={() =>
-              navigate({
-                to: '/settings/notifications',
-              })
-            }
-          >
-            {t('Notifications')}
-          </DropdownMenuItem>
-
+        <DropdownMenuContent
+          onCloseAutoFocus={(event) => {
+            if (showNewWorkspaceDialog) event.preventDefault();
+          }}
+          side="top"
+          align="start"
+          sideOffset={8}
+          collisionPadding={12}
+          className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg p-1.5 shadow-xl"
+        >
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger>{t('Workspaces')}</DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger className={cn(rowClass, 'py-2')}>
+              <span
+                className="bg-foreground text-background flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-semibold"
+                aria-hidden
+              >
+                {currentWorkspace.name.substring(0, 2).toUpperCase()}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span
+                  className="block truncate font-medium"
+                  title={currentWorkspace.name}
+                >
+                  {currentWorkspace.name}
+                </span>
+                <span className={cn(hintClass, 'block')}>
+                  {t('Switch workspace')}
+                </span>
+              </span>
+            </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
-              <DropdownMenuSubContent>
+              <DropdownMenuSubContent className="max-h-80 max-w-[calc(100vw-24px)] overflow-y-auto">
                 <DropdownMenuRadioGroup value={workspaceId}>
-                  {workspaces.map((workspace) => (
+                  {userInfo?.workspaces.map(({ workspace }) => (
                     <DropdownMenuRadioItem
                       key={workspace.id}
                       value={workspace.id}
-                      disabled={workspace.id === workspaceId}
-                      onSelect={() =>
-                        switchWorkspaceMutation.mutateAsync({
-                          workspaceId: workspace.id,
-                        })
-                      }
+                      disabled={switchWorkspaceMutation.isPending}
+                      onSelect={async () => {
+                        if (workspace.id === workspaceId) return;
+                        try {
+                          await switchWorkspaceMutation.mutateAsync({
+                            workspaceId: workspace.id,
+                          });
+                          changeUserCurrentWorkspace(workspace.id);
+                        } catch (err) {
+                          showErrorToast(err);
+                        }
+                      }}
                     >
-                      {workspace.name}
+                      <span
+                        className="max-w-56 truncate"
+                        title={workspace.name}
+                      >
+                        {workspace.name}
+                      </span>
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
               </DropdownMenuSubContent>
             </DropdownMenuPortal>
           </DropdownMenuSub>
+          <DropdownMenuItem
+            className={rowClass}
+            onSelect={() => setShowNewWorkspaceDialog(true)}
+          >
+            <LuPlus className={iconClass} aria-hidden />
+            {t('Create Workspace')}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className={rowClass}
+            onSelect={() => {
+              navigate({ to: '/settings' });
+              props.onNavigate?.();
+            }}
+          >
+            <LuSettings className={iconClass} aria-hidden />
+            {t('Settings')}
+          </DropdownMenuItem>
+
+          <DropdownMenuSeparator />
+
+          <DropdownMenuItem
+            className={cn(rowClass, 'py-2')}
+            onSelect={() => {
+              navigate({ to: '/settings/profile' });
+              props.onNavigate?.();
+            }}
+          >
+            {renderAvatar('sm')}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium" title={nickname}>
+                {nickname}
+              </span>
+              <span className={cn(hintClass, 'block')}>{t('Profile')}</span>
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className={rowClass}
+            onSelect={() => {
+              navigate({ to: '/settings/notifications' });
+              props.onNavigate?.();
+            }}
+          >
+            <LuBell className={iconClass} aria-hidden />
+            {t('Notifications')}
+          </DropdownMenuItem>
 
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger>{t('Language')}</DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger className={rowClass}>
+              <LuLanguages className={iconClass} aria-hidden />
+              <span className="flex-1">{t('Language')}</span>
+              <span className={hintClass}>{languageLabel}</span>
+            </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
               <DropdownMenuSubContent>
                 <DropdownMenuRadioGroup
@@ -194,7 +289,11 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
           </DropdownMenuSub>
 
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger>{t('Theme')}</DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger className={rowClass}>
+              <LuSunMoon className={iconClass} aria-hidden />
+              <span className="flex-1">{t('Theme')}</span>
+              <span className={hintClass}>{themeLabel}</span>
+            </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
               <DropdownMenuSubContent>
                 <DropdownMenuRadioGroup
@@ -218,35 +317,53 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
           <DropdownMenuSeparator />
 
           <DropdownMenuItem
+            className={rowClass}
             onClick={() => window.open('https://tianji.dev/docs/intro')}
           >
+            <LuBookOpen className={iconClass} aria-hidden />
             {t('Document')}
+            {externalIcon}
           </DropdownMenuItem>
 
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger>{t('Community')}</DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger className={rowClass}>
+              <LuMessagesSquare className={iconClass} aria-hidden />
+              {t('Community')}
+            </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
               <DropdownMenuSubContent>
                 <DropdownMenuItem
+                  className="gap-2.5"
                   onClick={() => window.open('https://discord.gg/8Vv47wAEej')}
                 >
                   {t('Join Discord')}
+                  {externalIcon}
                 </DropdownMenuItem>
 
                 <DropdownMenuItem
+                  className="gap-2.5"
                   onClick={() => window.open('https://twitter.com/moonrailgun')}
                 >
                   {t('Follow Twitter')}
+                  {externalIcon}
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuPortal>
           </DropdownMenuSub>
 
-          <DropdownMenuLabel className="text-gray-500">
-            v{version}
-          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+
+          <div className="text-muted-foreground flex items-center justify-between px-2 py-1 text-xs">
+            <span>{t('Tianji')}</span>
+            <span className="tabular-nums">v{version}</span>
+          </div>
         </DropdownMenuContent>
       </DropdownMenu>
+      <CreateWorkspaceDialog
+        returnFocusRef={triggerRef}
+        open={showNewWorkspaceDialog}
+        onOpenChange={setShowNewWorkspaceDialog}
+      />
     </div>
   );
 });

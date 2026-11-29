@@ -13,6 +13,7 @@ function PageComponent() {
 
   return (
     <CommonPageEmpty
+      title={t('Feed')}
       text={t('Not any feed has been exist')}
       buttonText={t('Add Feed Now')}
       buttonUrl="/feed/add"

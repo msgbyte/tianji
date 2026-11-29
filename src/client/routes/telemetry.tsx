@@ -3,7 +3,6 @@ import { CommonHeader } from '@/components/CommonHeader';
 import { CommonList } from '@/components/CommonList';
 import { CommonWrapper } from '@/components/CommonWrapper';
 import { Button } from '@/components/ui/button';
-import { useDataReady } from '@/hooks/useDataReady';
 import { useEvent } from '@/hooks/useEvent';
 import { Layout } from '@/components/layout';
 import { useCurrentWorkspaceId, useHasWritePermission } from '@/store/user';
@@ -35,6 +34,8 @@ function TelemetryComponent() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
+  const isCollection =
+    pathname === Route.fullPath || pathname === `${Route.fullPath}/`;
   const hasWritePermission = useHasWritePermission();
 
   const items = data.map((item) => ({
@@ -44,20 +45,6 @@ function TelemetryComponent() {
     href: `/telemetry/${item.id}`,
   }));
 
-  useDataReady(
-    () => data.length > 0,
-    () => {
-      if (pathname === Route.fullPath) {
-        navigate({
-          to: '/telemetry/$telemetryId',
-          params: {
-            telemetryId: data[0].id,
-          },
-        });
-      }
-    }
-  );
-
   const handleClickAdd = useEvent(() => {
     navigate({
       to: '/telemetry/add',
@@ -66,10 +53,20 @@ function TelemetryComponent() {
 
   return (
     <Layout
-      list={
+      listAsPage={isCollection}
+      resources={items}
+      renderList={(inDrawer) => (
         <CommonWrapper
+          headerPosition={inDrawer ? 'bottom' : 'top'}
           header={
             <CommonHeader
+              desc={
+                isCollection && !inDrawer
+                  ? t(
+                      'Track activity from pixels, posts, and external applications.'
+                    )
+                  : undefined
+              }
               title={t('Telemetry')}
               tip={
                 <div className="space-y-2">
@@ -120,6 +117,9 @@ function TelemetryComponent() {
           }
         >
           <CommonList
+            variant={isCollection && !inDrawer ? 'table' : 'list'}
+            onCreate={hasWritePermission ? handleClickAdd : undefined}
+            numberLabel={t('Events')}
             hasSearch={true}
             items={items}
             isLoading={isLoading}
@@ -128,7 +128,7 @@ function TelemetryComponent() {
             )}
           />
         </CommonWrapper>
-      }
+      )}
     />
   );
 }

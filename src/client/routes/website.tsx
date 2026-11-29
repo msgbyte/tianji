@@ -47,12 +47,13 @@ function WebsiteComponent() {
   }));
 
   useEffect(() => {
-    if (pathname === Route.fullPath) {
+    if (pathname === Route.fullPath || pathname === `${Route.fullPath}/`) {
       navigate({
         to: '/website/overview',
+        replace: true,
       });
     }
-  }, []);
+  }, [pathname, navigate]);
 
   const handleClickOverview = useEvent(() => {
     navigate({
@@ -70,13 +71,15 @@ function WebsiteComponent() {
     // Temporarily add InsightsStoreProvider to resolve conflict issues
     <InsightsStoreProvider>
       <Layout
-        list={
+        resources={items}
+        renderList={(inDrawer) => (
           <CommonWrapper
+            headerPosition={inDrawer ? 'bottom' : 'top'}
             header={
               <CommonHeader
                 title={t('Website')}
                 actions={
-                  <div className="space-x-2">
+                  <div className="flex flex-wrap items-center gap-1">
                     <Button
                       className={cn(
                         pathname === '/website/overview' && '!bg-muted'
@@ -96,6 +99,8 @@ function WebsiteComponent() {
                         variant="outline"
                         size="icon"
                         Icon={LuPlus}
+                        aria-label={t('Add Website')}
+                        title={t('Add Website')}
                         onClick={handleClickAdd}
                       />
                     )}
@@ -113,7 +118,7 @@ function WebsiteComponent() {
               )}
             />
           </CommonWrapper>
-        }
+        )}
       />
     </InsightsStoreProvider>
   );

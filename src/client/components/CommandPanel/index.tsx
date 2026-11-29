@@ -10,17 +10,15 @@ import {
   CommandSeparator,
 } from '@/components/ui/command';
 import {
-  LuSquareActivity,
-  LuChartArea,
   LuBellDot,
-  LuFileChartPie,
   LuSquareKanban,
   LuKeyRound,
-  LuMonitorDot,
   LuSearch,
-  LuServer,
   LuCircleUserRound,
+  LuFileChartPie,
+  LuMonitorDot,
   LuWifi,
+  LuSquareActivity,
 } from 'react-icons/lu';
 import { RiSurveyLine } from 'react-icons/ri';
 
@@ -36,6 +34,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { CommandType, useCommandPanelStore } from './store';
 import { recordEvent } from '@/utils/tracker';
 import { useWatch } from '@/hooks/useWatch';
+import { useWorkspaceNavigation } from '../layout/useWorkspaceNavigation';
+import { DialogTitle } from '../ui/dialog';
 
 interface CommandPanelProps {
   isCollapsed: boolean;
@@ -44,6 +44,7 @@ export const CommandPanel: React.FC<CommandPanelProps> = React.memo((props) => {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const navigation = useWorkspaceNavigation();
   const commands = useCommandPanelStore((state) => state.commands);
   const currentPageCommands = useMemo(
     () => Object.entries(commands),
@@ -64,10 +65,14 @@ export const CommandPanel: React.FC<CommandPanelProps> = React.memo((props) => {
   });
 
   // Handle keyboard shortcut Cmd+K / Ctrl+K to toggle command panel
-  useHotkeys('mod+k', (event) => {
-    event.preventDefault();
-    setOpen((open) => !open);
-  });
+  useHotkeys(
+    'mod+k',
+    (event) => {
+      event.preventDefault();
+      setOpen((open) => !open);
+    },
+    { enableOnFormTags: true }
+  );
 
   return (
     <>
@@ -75,32 +80,39 @@ export const CommandPanel: React.FC<CommandPanelProps> = React.memo((props) => {
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
-              variant="secondary"
+              variant="ghost"
               size="icon"
               Icon={LuSearch}
+              aria-label={t('Search and quick jump')}
               onClick={() => setOpen(true)}
             />
           </TooltipTrigger>
           <TooltipContent side="right" className="flex items-center gap-4">
             {t('Search and quick jump')}
             <span className="ml-1 rounded bg-black/10 px-1 py-0.5">
-              ctrl + k
+              Ctrl / ⌘ K
             </span>
           </TooltipContent>
         </Tooltip>
       ) : (
         <Button
-          className="w-full !justify-between"
-          variant="secondary"
+          className="text-muted-foreground w-full !justify-start gap-2"
+          variant="outline"
           size="sm"
           Icon={LuSearch}
           onClick={() => setOpen(true)}
         >
-          <span className="rounded bg-black/10 px-1 py-0.5">ctrl + k</span>
+          <span>{t('Search')}</span>
+          <kbd className="text-muted-foreground ml-auto rounded border px-1 text-[10px]">
+            ⌘ K
+          </kbd>
         </Button>
       )}
 
       <CommandDialog open={open} onOpenChange={setOpen}>
+        <DialogTitle className="sr-only">
+          {t('Search and quick jump')}
+        </DialogTitle>
         <Command loop={true}>
           <CommandInput placeholder={t('Type a command or search...')} />
           <CommandList>
@@ -120,64 +132,19 @@ export const CommandPanel: React.FC<CommandPanelProps> = React.memo((props) => {
                 ))}
               </CommandGroup>
             )}
-            <CommandGroup heading={t('Suggestions')}>
-              <CommandItem
-                onSelect={handleJump({
-                  to: '/website',
-                })}
-              >
-                <LuChartArea className="mr-2 h-4 w-4" />
-                {t('Website')}
-              </CommandItem>
-              <CommandItem
-                onSelect={handleJump({
-                  to: '/monitor',
-                })}
-              >
-                <LuMonitorDot className="mr-2 h-4 w-4" />
-                {t('Monitor')}
-              </CommandItem>
-              <CommandItem
-                onSelect={handleJump({
-                  to: '/server',
-                })}
-              >
-                <LuServer className="mr-2 h-4 w-4" />
-                {t('Servers')}
-              </CommandItem>
-              <CommandItem
-                onSelect={handleJump({
-                  to: '/telemetry',
-                })}
-              >
-                <LuWifi className="mr-2 h-4 w-4" />
-                {t('Telemetry')}
-              </CommandItem>
-              <CommandItem
-                onSelect={handleJump({
-                  to: '/page',
-                })}
-              >
-                <LuFileChartPie className="mr-2 h-4 w-4" />
-                {t('Pages')}
-              </CommandItem>
-              <CommandItem
-                onSelect={handleJump({
-                  to: '/survey',
-                })}
-              >
-                <RiSurveyLine className="mr-2 h-4 w-4" />
-                {t('Survey')}
-              </CommandItem>
-              <CommandItem
-                onSelect={handleJump({
-                  to: '/feed',
-                })}
-              >
-                <LuSquareActivity className="mr-2 h-4 w-4" />
-                {t('Feed')}
-              </CommandItem>
-            </CommandGroup>
+            {navigation.map((group) => (
+              <CommandGroup key={group.title} heading={group.title}>
+                {group.links.map((link) => (
+                  <CommandItem
+                    key={link.to}
+                    onSelect={handleJump({ to: link.to })}
+                  >
+                    <link.icon className="mr-2 h-4 w-4" />
+                    {link.title}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ))}
             <CommandSeparator />
             <CommandGroup heading={t('Settings')}>
               <CommandItem
