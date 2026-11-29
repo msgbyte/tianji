@@ -17,7 +17,10 @@ import {
 import { checkQuotaAlert } from './aiGateway/quotaAlert.js';
 import { getCloudflareChatImageRequest } from './aiGateway/cloudflareChatImages.js';
 import { logger } from '../utils/logger.js';
-import { promAIGatewayRequestCounter } from '../utils/prometheus/client.js';
+import {
+  promAIGatewayCostCounter,
+  promAIGatewayRequestCounter,
+} from '../utils/prometheus/client.js';
 
 export const AI_GATEWAY_STREAM_HEARTBEAT = '\n\n';
 export const AI_GATEWAY_STREAM_PING_INTERVAL_MS = 25_000;
@@ -671,7 +674,7 @@ export async function finishOpenAIResponsesGatewayLog(args: {
     const finishReason = getOpenAIResponsesFinishReason(args.response, {
       error: args.error,
     });
-    await prisma.aIGatewayLogs.update({
+    await updateAIGatewayLog({
       where: { id: args.logId },
       data: {
         status: AIGatewayLogsStatus.Failed,
@@ -733,7 +736,7 @@ export async function finishOpenAIResponsesGatewayLog(args: {
           usage.cacheWriteInputToken
         ));
 
-  await prisma.aIGatewayLogs.update({
+  await updateAIGatewayLog({
     where: { id: args.logId },
     data: {
       status: AIGatewayLogsStatus.Success,
@@ -876,6 +879,19 @@ export async function createAIGatewayPendingLog(args: {
       status: AIGatewayLogsStatus.Pending,
     },
   });
+}
+
+export async function updateAIGatewayLog(
+  args: Pick<Prisma.AIGatewayLogsUpdateArgs, 'where' | 'data'>
+) {
+  const updated = await prisma.aIGatewayLogs.update(args);
+  if (args.data.price !== undefined) {
+    const cost = Number(updated.price);
+    if (Number.isFinite(cost) && cost >= 0) {
+      promAIGatewayCostCounter.inc({ gatewayId: updated.gatewayId }, cost);
+    }
+  }
+  return updated;
 }
 
 export function getAIGatewayErrorStatusCode(error: unknown): number {
@@ -1220,7 +1236,7 @@ export function buildOpenAIHandler(
               outputToken,
             });
 
-            await prisma.aIGatewayLogs.update({
+            await updateAIGatewayLog({
               where: {
                 id: logId,
               },
@@ -1329,7 +1345,7 @@ export function buildOpenAIHandler(
                       cacheWriteInputToken
                     );
 
-          await prisma.aIGatewayLogs.update({
+          await updateAIGatewayLog({
             where: {
               id: logId,
             },
@@ -1381,7 +1397,7 @@ export function buildOpenAIHandler(
 
       const duration = Date.now() - start;
       finalizeAIGatewayLog(logP, async ({ id: logId }) => {
-        await prisma.aIGatewayLogs.update({
+        await updateAIGatewayLog({
           where: {
             id: logId,
           },
@@ -1569,7 +1585,7 @@ export function buildOpenAIResponsesHandler(
               }
             );
 
-            await prisma.aIGatewayLogs.update({
+            await updateAIGatewayLog({
               where: {
                 id: logId,
               },
@@ -1648,7 +1664,7 @@ export function buildOpenAIResponsesHandler(
                     usage.cacheWriteInputToken
                   );
 
-          await prisma.aIGatewayLogs.update({
+          await updateAIGatewayLog({
             where: {
               id: logId,
             },
@@ -1688,7 +1704,7 @@ export function buildOpenAIResponsesHandler(
 
       const duration = Date.now() - start;
       finalizeAIGatewayLog(logP, async ({ id: logId }) => {
-        await prisma.aIGatewayLogs.update({
+        await updateAIGatewayLog({
           where: {
             id: logId,
           },
@@ -1975,7 +1991,7 @@ export function buildAnthropicHandler(
 
         const duration = Date.now() - start;
         finalizeAIGatewayLog(logP, async ({ id: logId }) => {
-          await prisma.aIGatewayLogs.update({
+          await updateAIGatewayLog({
             where: { id: logId },
             data: {
               status: AIGatewayLogsStatus.Failed,
@@ -2191,7 +2207,7 @@ export function buildAnthropicHandler(
             stopReason ?? responseMetadata.stop_reason
           );
 
-          await prisma.aIGatewayLogs.update({
+          await updateAIGatewayLog({
             where: { id: logId },
             data: {
               status,
@@ -2273,7 +2289,7 @@ export function buildAnthropicHandler(
                     cacheWriteInputTokens
                   );
 
-          await prisma.aIGatewayLogs.update({
+          await updateAIGatewayLog({
             where: { id: logId },
             data: {
               status: AIGatewayLogsStatus.Success,
@@ -2321,7 +2337,7 @@ export function buildAnthropicHandler(
 
       const duration = Date.now() - start;
       finalizeAIGatewayLog(logP, async ({ id: logId }) => {
-        await prisma.aIGatewayLogs.update({
+        await updateAIGatewayLog({
           where: { id: logId },
           data: {
             status: AIGatewayLogsStatus.Failed,

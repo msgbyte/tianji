@@ -24,8 +24,9 @@ vi.mock('../../trpc/index.js', () => ({
 }));
 
 test('drains concurrent gateway streams and their final writes while rejecting new requests', async () => {
-  const writes = Promise.withResolvers<void>();
-  updateLog.mockResolvedValueOnce(undefined).mockReturnValue(writes.promise);
+  const savedLog = { gatewayId: 'gateway', price: 0 };
+  const writes = Promise.withResolvers<typeof savedLog>();
+  updateLog.mockResolvedValueOnce(savedLog).mockReturnValue(writes.promise);
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
   const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(
     async () =>
@@ -85,12 +86,12 @@ test('drains concurrent gateway streams and their final writes while rejecting n
       expect(response).toContain(terminal);
     expect(updateLog).toHaveBeenCalledTimes(2);
     expect(drained).toBe(false);
-    writes.resolve();
+    writes.resolve(savedLog);
     await shutdown;
     expect(drained).toBe(true);
   } finally {
     for (const stream of streams) stream.error(new Error('Test finished'));
-    writes.resolve();
+    writes.resolve(savedLog);
     upstream.mockRestore();
   }
 });

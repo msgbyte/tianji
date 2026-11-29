@@ -112,6 +112,12 @@ export const promAIGatewayRequestCounter = new Prometheus.Counter({
   labelNames: ['modelProvider', 'gatewayId'],
 });
 
+export const promAIGatewayCostCounter = new Prometheus.Counter({
+  name: 'tianji_ai_gateway_cost_usd_total',
+  help: 'Total cost in USD recorded in finalized AI Gateway logs',
+  labelNames: ['gatewayId'],
+});
+
 export const promCloudflareChatImages = new Prometheus.Gauge({
   name: 'tianji_ai_gateway_cloudflare_chat_images',
   help: 'Remote images in Cloudflare chat requests holding or waiting for an image slot',

@@ -21,8 +21,8 @@ import {
   setAIGatewayStreamHeaders,
   startAIGatewayStreamKeepAlive,
   trackAIGatewayPendingLog,
+  updateAIGatewayLog,
 } from '../aiGateway.js';
-import { prisma } from '../_client.js';
 import { trackAIGatewayHandler } from './shutdown.js';
 import { checkQuotaAlert } from './quotaAlert.js';
 import { redactSecret } from './redactSecret.js';
@@ -857,7 +857,7 @@ async function finalizeGeminiLog(ctx: FinalizeGeminiLogContext) {
   const status = ctx.errorPayload ? 'Failed' : 'Success';
   const duration = Date.now() - ctx.startedAt;
   try {
-    await prisma.aIGatewayLogs.update({
+    await updateAIGatewayLog({
       where: { id: ctx.logId },
       data: {
         status,

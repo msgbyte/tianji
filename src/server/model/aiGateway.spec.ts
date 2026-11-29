@@ -1,4 +1,4 @@
-import { AIGatewayLogsStatus } from '@prisma/client';
+import { AIGatewayLogsStatus, Prisma } from '@prisma/client';
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
@@ -25,13 +25,17 @@ import {
   setAIGatewayStreamHeaders,
   startAIGatewayStreamKeepAlive,
   trackAIGatewayPendingLog,
+  updateAIGatewayLog,
   writeAIGatewayAnthropicStreamError,
 } from './aiGateway.js';
 import { aiGatewayRouter } from '../router/aiGateway.js';
 import { env } from '../utils/env.js';
 import { prisma } from './_client.js';
 import { checkQuotaAlert } from './aiGateway/quotaAlert.js';
-import { promAIGatewayRequestCounter } from '../utils/prometheus/client.js';
+import {
+  promAIGatewayCostCounter,
+  promAIGatewayRequestCounter,
+} from '../utils/prometheus/client.js';
 
 const { openAIChatCreateMock, openAIResponsesCreateMock, openAIConstructorMock } = vi.hoisted(() => ({
   openAIChatCreateMock: vi.fn(),
@@ -79,6 +83,10 @@ vi.mock('./_client.js', () => ({
 
 beforeEach(() => {
   vi.mocked(checkQuotaAlert).mockResolvedValue();
+  vi.mocked(prisma.aIGatewayLogs.update).mockResolvedValue({
+    gatewayId: 'gateway1',
+    price: new Prisma.Decimal(0),
+  } as any);
 });
 
 afterEach(() => {
@@ -86,6 +94,33 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('exports only persisted prices, grouped by gateway', async () => {
+  promAIGatewayCostCounter.reset();
+  const update = vi.mocked(prisma.aIGatewayLogs.update);
+  for (const [id, gatewayId, cost] of [
+    ['log-1', 'gateway-a', 0.125],
+    ['log-2', 'gateway-b', 0],
+    ['log-3', 'gateway-a', 0.25],
+  ] as const) {
+    const price = new Prisma.Decimal(cost);
+    update.mockResolvedValueOnce({ gatewayId, price } as any);
+    await updateAIGatewayLog({ where: { id }, data: { price: 1 } });
+  }
+  update.mockResolvedValueOnce({
+    gatewayId: 'gateway-a',
+    price: new Prisma.Decimal(0.125),
+  } as any);
+  await updateAIGatewayLog({ where: { id: 'log-1' }, data: { duration: 42 } });
+  update.mockRejectedValueOnce(new Error('Write failed'));
+  await expect(
+    updateAIGatewayLog({ where: { id: 'log-4' }, data: { price: 1 } })
+  ).rejects.toThrow('Write failed');
+  expect((await promAIGatewayCostCounter.get()).values).toEqual([
+    expect.objectContaining({ labels: { gatewayId: 'gateway-a' }, value: 0.375 }),
+    expect.objectContaining({ labels: { gatewayId: 'gateway-b' }, value: 0 }),
+  ]);
 });
 
 describe('calcAIGatewayCustomModelPrice', () => {
