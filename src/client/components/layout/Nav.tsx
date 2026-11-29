@@ -62,7 +62,12 @@ export const Nav: React.FC<{
         return isCollapsed ? (
           <Tooltip key={link.to} delayDuration={0}>
             <TooltipTrigger asChild>{item}</TooltipTrigger>
-            <TooltipContent side="right">{link.title}</TooltipContent>
+            <TooltipContent side="right" className="flex items-center gap-4">
+              {link.title}
+              {link.label && (
+                <span className="text-muted-foreground">{link.label}</span>
+              )}
+            </TooltipContent>
           </Tooltip>
         ) : (
           <React.Fragment key={link.to}>{item}</React.Fragment>
