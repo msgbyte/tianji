@@ -15,6 +15,7 @@ import { LayoutProps } from './types';
 import { ResourceSelector } from './Menu';
 import { Sidebar } from './Sidebar';
 import { WorkspacePauseTip } from '../workspace/WorkspacePauseTip';
+import { AIPanel } from '../ai/AIPanel';
 
 export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
   const { t } = useTranslation();
@@ -23,6 +24,7 @@ export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
   useWatch([href], () => setOpen(false));
   return (
     <div className="workspace-shell flex h-svh min-h-0 flex-col">
+      <AIPanel />
       <header className="workspace-topbar gap-2">
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>
