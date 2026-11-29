@@ -746,6 +746,7 @@ function createLog(
     modelProvider: 'openai',
     userId: 'user_1',
     status: 'Success',
+    finishReason: 'stop',
     duration: 1250,
     inputToken: 28,
     outputToken: 9,
@@ -919,6 +920,28 @@ test('shows refresh errors alongside cached payloads and preserves the selected 
   expect(detail.getByText('Solicitud guardada')).toBeVisible();
   fireEvent.click(detail.getByRole('tab', { name: 'Output' }));
   expect(detail.getByText('Response for Solicitud guardada')).toBeVisible();
+});
+
+test('displays finishReason in metadata and matches finishReason in search', () => {
+  mocks.data = {
+    items: [
+      createLog('log_stop', 'Primera', { finishReason: 'stop' }),
+      createLog('log_filtered', 'Segunda', { finishReason: 'content_filter' }),
+    ],
+  };
+
+  const { container } = render(<AIGatewayObserver gatewayId="gateway_1" />);
+  const detail = within(container.querySelector('.observer-detail')!);
+  expect(detail.getByText('Finish Reason')).toBeInTheDocument();
+  expect(detail.getByText('stop')).toBeInTheDocument();
+
+  const searchInput = screen.getByLabelText('Search logs');
+  fireEvent.change(searchInput, { target: { value: 'content_filter' } });
+  expect(screen.getByRole('row', { name: /log_filtered/ })).toBeVisible();
+  expect(
+    screen.queryByRole('row', { name: /log_stop/ })
+  ).not.toBeInTheDocument();
+  expect(detail.getByText('content_filter')).toBeInTheDocument();
 });
 
 test('renders JSON assistant responses as a structured JSON tree in conversation and output views', async () => {

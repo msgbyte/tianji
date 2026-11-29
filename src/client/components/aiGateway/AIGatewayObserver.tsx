@@ -166,7 +166,13 @@ export function AIGatewayObserver({ gatewayId }: { gatewayId: string }) {
           return true;
         }
 
-        return [log.id, log.modelName, log.modelProvider, log.userId].some(
+        return [
+          log.id,
+          log.modelName,
+          log.modelProvider,
+          log.userId,
+          log.finishReason,
+        ].some(
           (value) =>
             String(value ?? '')
               .toLowerCase()
@@ -688,6 +694,10 @@ function LogDetail({ log, live }: { log?: AIGatewayLogItem; live: boolean }) {
           <MetaRow label={t('Workspace ID')} value={log.workspaceId} />
           <MetaRow label={t('Gateway ID')} value={log.gatewayId} />
           <MetaRow label={t('User ID')} value={log.userId ?? '—'} />
+          <MetaRow
+            label={t('Finish Reason')}
+            value={log.finishReason ?? '—'}
+          />
           <MetaRow
             label={t('TTFT')}
             value={log.ttft >= 0 ? `${log.ttft} ms` : '—'}
