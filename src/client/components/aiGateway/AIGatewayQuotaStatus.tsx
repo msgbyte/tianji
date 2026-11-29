@@ -125,7 +125,7 @@ export const AIGatewayQuotaStatus: React.FC<AIGatewayQuotaStatusProps> = ({
   return (
     <Card>
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-sm">
             <DollarSign className="h-4 w-4" />
             {t('Daily Quota Status')}
@@ -142,7 +142,7 @@ export const AIGatewayQuotaStatus: React.FC<AIGatewayQuotaStatusProps> = ({
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-muted-foreground text-sm">
             {t("Today's Cost")}
           </span>
@@ -151,7 +151,7 @@ export const AIGatewayQuotaStatus: React.FC<AIGatewayQuotaStatusProps> = ({
 
         {hasQuotaAlert && (
           <>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-muted-foreground text-sm">
                 {t('Daily Quota')}
               </span>

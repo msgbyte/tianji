@@ -85,7 +85,7 @@ export const AIGatewaySummaryStats: React.FC<AIGatewaySummaryStatsProps> =
     return (
       <LoadingView isLoading={isLoading}>
         <div className="mb-6">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
             {summaryData.map((metric) => {
               let label = '';
               let formattedValue = '';
@@ -114,8 +114,8 @@ export const AIGatewaySummaryStats: React.FC<AIGatewaySummaryStatsProps> =
               return (
                 <Card key={metric.name} className="p-4">
                   <div>
-                    <p className="text-muted-foreground text-sm">{label}</p>
-                    <p className="text-2xl font-bold">{formattedValue}</p>
+                    <p className="metric-label">{label}</p>
+                    <p className="metric-value break-all">{formattedValue}</p>
                   </div>
                 </Card>
               );
