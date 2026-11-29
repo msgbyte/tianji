@@ -151,17 +151,15 @@ describe('AIGatewayDuplicateDialog', () => {
   });
 
   test('keeps the default copy name within the server length limit', () => {
-    render(
-      <DuplicateDialogHarness gatewayName={'a'.repeat(100)} />
-    );
+    render(<DuplicateDialogHarness gatewayName={'a'.repeat(100)} />);
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Open duplicate dialog' })
     );
 
-    const defaultName = screen.getByLabelText('AI Gateway Name').getAttribute(
-      'value'
-    );
+    const defaultName = screen
+      .getByLabelText('AI Gateway Name')
+      .getAttribute('value');
     expect(defaultName).toHaveLength(100);
     expect(defaultName).toMatch(/ - Copy$/);
   });
