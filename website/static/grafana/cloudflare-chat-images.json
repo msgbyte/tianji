@@ -62,23 +62,29 @@
     },
     {
       "id": 3,
-      "type": "stat",
+      "type": "timeseries",
       "title": "Requests by gateway",
-      "description": "Metered request attempts per gateway in the selected time range. Each Responses WebSocket response.create accepted for logging counts once.",
+      "description": "Estimated metered request attempts per time interval, stacked by gateway. Each Responses WebSocket response.create accepted for logging counts once.",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "interval": "5m",
+      "maxDataPoints": 48,
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "fieldConfig": {
-        "defaults": { "decimals": 0 },
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "palette-classic-by-name" },
+          "custom": { "drawStyle": "bars", "barAlignment": -1, "fillOpacity": 85, "stacking": { "mode": "normal", "group": "A" } }
+        },
         "overrides": []
       },
-      "options": { "textMode": "value_and_name", "graphMode": "none", "colorMode": "none" },
+      "options": { "tooltip": { "mode": "multi", "sort": "desc" } },
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (gatewayId) (increase(tianji_ai_gateway_request_total{gatewayId!=\"\"}[$__range]))",
+          "expr": "sum by (gatewayId) (increase(tianji_ai_gateway_request_total{gatewayId!=\"\"}[$__interval]))",
           "legendFormat": "{{gatewayId}}",
-          "instant": true,
-          "range": false
+          "range": true
         }
       ]
     },
