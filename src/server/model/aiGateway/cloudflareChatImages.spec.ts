@@ -1,5 +1,6 @@
 import { register } from 'prom-client';
 import { afterEach, expect, test, vi } from 'vitest';
+import { promCloudflareChatImageDownloadDuration } from '../../utils/prometheus/client.js';
 import { getCloudflareChatImageRequest } from './cloudflareChatImages.js';
 
 const cf =
@@ -77,6 +78,40 @@ test('rejects a malformed remote image URL before contacting the provider', () =
   expect(() => getCloudflareChatImageRequest(cf, messages('https://'))).toThrow(
     expect.objectContaining({ status: 400 })
   );
+});
+
+test('records seconds per successful remote image even when a later download fails', async () => {
+  const duration = promCloudflareChatImageDownloadDuration;
+  duration.reset();
+  vi.useFakeTimers({ toFake: ['hrtime'] });
+  const fetch = vi.fn((target: URL) => {
+    vi.advanceTimersByTime(250);
+    return Promise.resolve(
+      new Response(target.search ? '' : 'abc', {
+        headers: { 'content-type': 'image/webp' },
+      })
+    );
+  });
+  vi.stubGlobal('fetch', fetch);
+  const request = getCloudflareChatImageRequest(
+    cf,
+    messages(url, inline, url, url + '?empty')
+  )!;
+  try {
+    await expect(
+      request.download(new AbortController().signal)
+    ).rejects.toThrow('Empty or incomplete chat image.');
+    const { name, values } = await duration.get();
+    expect(values).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ metricName: name + '_count', value: 2 }),
+        expect.objectContaining({ metricName: name + '_sum', value: 0.5 }),
+      ])
+    );
+  } finally {
+    request.release();
+    vi.useRealTimers();
+  }
 });
 
 test('encodes arbitrary stream boundaries and changes only the outbound image part', async () => {

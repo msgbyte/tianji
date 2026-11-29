@@ -3,7 +3,10 @@ import {
   fetchPublicAIGatewayImage,
 } from '../../utils/aiGatewayUrl.js';
 import { env } from '../../utils/env.js';
-import { promCloudflareChatImages } from '../../utils/prometheus/client.js';
+import {
+  promCloudflareChatImageDownloadDuration,
+  promCloudflareChatImages,
+} from '../../utils/prometheus/client.js';
 
 const cloudflareWorkersAI =
   /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f\d]{32}\/ai\/v1\/?$/i;
@@ -180,11 +183,14 @@ export function getCloudflareChatImageRequest(
             );
         }
         for (const { message, part, url } of images) {
+          const finishDownload =
+            promCloudflareChatImageDownloadDuration.startTimer();
           const image = await downloadImage(
             url,
             Math.min(imageLimit, remaining),
             downloadSignal
           );
+          finishDownload();
           remaining -= image.size;
           if (result[message] === messages[message]) {
             result[message] = {

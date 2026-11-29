@@ -120,6 +120,13 @@ export const promCloudflareChatImages = new Prometheus.Gauge({
 promCloudflareChatImages.set({ state: 'processing' }, 0);
 promCloudflareChatImages.set({ state: 'queued' }, 0);
 
+export const promCloudflareChatImageDownloadDuration = new Prometheus.Histogram(
+  {
+    name: 'tianji_ai_gateway_cloudflare_chat_image_download_duration_seconds',
+    help: 'Time to fetch and base64-encode a successfully downloaded remote Cloudflare chat image in seconds',
+  }
+);
+
 export const promSurveySubmitCounter = new Prometheus.Counter({
   name: 'tianji_survey_submit_total',
   help: 'Total number of survey submissions',
