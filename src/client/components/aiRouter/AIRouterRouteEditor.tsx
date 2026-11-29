@@ -34,12 +34,15 @@ import {
   LuGripVertical,
   LuPencil,
   LuPlus,
+  LuRefreshCcw,
   LuTrash,
 } from 'react-icons/lu';
 
 type AIRouterInfo = NonNullable<AppRouterOutput['aiRouter']['info']>;
 type AIRouterTier = AIRouterInfo['tiers'][number];
 type AIRouterNode = AIRouterTier['nodes'][number];
+type AIRouterCircuitStatusItem =
+  AppRouterOutput['aiRouter']['circuitStatus'][number];
 type AIRouterNodeDraft = Pick<
   AIRouterNode,
   | 'gatewayId'
@@ -51,6 +54,8 @@ type AIRouterNodeDraft = Pick<
   | 'timeoutMs'
   | 'retryableStatusCodes'
   | 'failOnEmptyContent'
+  | 'circuitFailureThreshold'
+  | 'circuitCooldownMs'
 >;
 
 interface AIRouterTierView {
@@ -78,6 +83,8 @@ interface AddNodeFormState {
   timeoutMs: string;
   retryableStatusCodes: number[];
   failOnEmptyContent: boolean;
+  circuitFailureThreshold: string;
+  circuitCooldownMs: string;
 }
 
 const aiRouterProviderOptions = [
@@ -126,6 +133,8 @@ const defaultAddNodeFormState: AddNodeFormState = {
   timeoutMs: '30000',
   retryableStatusCodes: [429, 500, 502, 503, 504],
   failOnEmptyContent: false,
+  circuitFailureThreshold: '3',
+  circuitCooldownMs: '300000',
 };
 
 export const AIRouterRouteEditor: React.FC<AIRouterRouteEditorProps> =
@@ -157,6 +166,25 @@ export const AIRouterRouteEditor: React.FC<AIRouterRouteEditorProps> =
       }
     );
 
+    const { data: circuitStatuses = [] } =
+      trpc.aiRouter.circuitStatus.useQuery(
+        {
+          workspaceId,
+          routerId,
+        },
+        {
+          refetchInterval: 5000,
+        }
+      );
+
+    const circuitStatusByNodeId = useMemo(
+      () =>
+        new Map<string, AIRouterCircuitStatusItem>(
+          circuitStatuses.map((status) => [status.nodeId, status])
+        ),
+      [circuitStatuses]
+    );
+
     const replaceTiersMutation = trpc.aiRouter.replaceTiers.useMutation({
       onError: defaultErrorHandler,
       onSuccess: async () => {
@@ -167,7 +195,29 @@ export const AIRouterRouteEditor: React.FC<AIRouterRouteEditorProps> =
         await trpcUtils.aiRouter.all.invalidate({
           workspaceId,
         });
+        await trpcUtils.aiRouter.circuitStatus.invalidate({
+          workspaceId,
+          routerId,
+        });
       },
+    });
+
+    const resetCircuitMutation = trpc.aiRouter.resetCircuit.useMutation({
+      onError: defaultErrorHandler,
+      onSuccess: async () => {
+        await trpcUtils.aiRouter.circuitStatus.invalidate({
+          workspaceId,
+          routerId,
+        });
+      },
+    });
+
+    const handleResetNodeCircuit = useEvent(async (nodeId: string) => {
+      await resetCircuitMutation.mutateAsync({
+        workspaceId,
+        routerId,
+        nodeId,
+      });
     });
 
     const persistTiers = useEvent(async (nextTiers: AIRouterTierDraft[]) => {
@@ -243,6 +293,12 @@ export const AIRouterRouteEditor: React.FC<AIRouterRouteEditorProps> =
               addNodeForm.retryableStatusCodes
             ),
             failOnEmptyContent: addNodeForm.failOnEmptyContent,
+            circuitFailureThreshold: normalizeCircuitFailureThreshold(
+              addNodeForm.circuitFailureThreshold
+            ),
+            circuitCooldownMs: normalizeCircuitCooldownMs(
+              addNodeForm.circuitCooldownMs
+            ),
           };
 
           if (editingNodeIndex !== null) {
@@ -342,6 +398,7 @@ export const AIRouterRouteEditor: React.FC<AIRouterRouteEditorProps> =
     );
 
     const isSaving = replaceTiersMutation.isPending;
+    const isResettingCircuit = resetCircuitMutation.isPending;
     const isEditingRoute =
       editingTierIndex !== null && editingNodeIndex !== null;
 
@@ -355,197 +412,305 @@ export const AIRouterRouteEditor: React.FC<AIRouterRouteEditorProps> =
                 {...dropProvided.droppableProps}
                 className="space-y-3"
               >
-                {displayTiers.map((tier, tierIndex) => (
-                  <Draggable
-                    key={tier.id}
-                    draggableId={tier.id}
-                    index={tierIndex}
-                    isDragDisabled={isSaving || !canEdit}
-                  >
-                    {(dragProvided, snapshot) => (
-                      <section
-                        ref={dragProvided.innerRef}
-                        {...dragProvided.draggableProps}
-                        style={dragProvided.draggableProps.style}
-                        className={`bg-background overflow-hidden rounded-md border ${
-                          snapshot.isDragging
-                            ? 'shadow-lg ring-1 ring-zinc-200 dark:ring-zinc-700'
-                            : ''
-                        }`}
-                      >
-                        <div className="bg-muted/30 flex flex-col gap-3 border-b px-3 py-2 md:flex-row md:items-center md:justify-between">
-                          <div className="flex min-w-0 items-start gap-2">
-                            <button
-                              type="button"
-                              {...dragProvided.dragHandleProps}
-                              className="text-muted-foreground hover:bg-muted mt-0.5 inline-flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded border bg-background disabled:cursor-not-allowed disabled:opacity-50"
-                              aria-label={t('Drag tier')}
-                              title={t('Drag tier')}
-                              disabled={isSaving || !canEdit}
-                            >
-                              <LuGripVertical className="h-4 w-4" />
-                            </button>
+                {displayTiers.map((tier, tierIndex) => {
+                  const coolingCount = tier.nodes.filter((node) => {
+                    const status = circuitStatusByNodeId.get(node.id);
+                    return status?.state === 'open';
+                  }).length;
 
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <h3 className="truncate text-sm font-semibold">
-                                  {t('Tier')} {tierIndex + 1}
-                                </h3>
-                                <span className="text-muted-foreground rounded border px-1.5 py-0.5 text-xs">
-                                  {tier.nodes.length}
-                                </span>
-                              </div>
-                              <div className="text-muted-foreground mt-0.5 truncate text-xs">
-                                {t(
-                                  'Gateways in this tier share traffic by weight.'
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Button
-                              variant="outline"
-                              size="icon-sm"
-                              Icon={LuTrash}
-                              aria-label={t('Remove tier')}
-                              title={t('Remove tier')}
-                              disabled={
-                                isSaving ||
-                                !canEdit ||
-                                displayTiers.length <= 1
-                              }
-                              onClick={() => handleRemoveTier(tierIndex)}
-                            />
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              Icon={LuPlus}
-                              onClick={() => handleOpenAddDialog(tierIndex)}
-                              disabled={isSaving || !canEdit}
-                            >
-                              {t('Add Gateway')}
-                            </Button>
-                          </div>
-                        </div>
-
-                        <div className="space-y-2 p-3">
-                          {tier.nodes.length === 0 ? (
-                            <div className="text-muted-foreground rounded-md border border-dashed px-3 py-4 text-sm">
-                              {t('No gateway configured for this tier.')}
-                            </div>
-                          ) : (
-                            tier.nodes.map((node, nodeIndex) => (
-                              <div
-                                key={`${tier.id}:${node.gatewayId}:${nodeIndex}`}
-                                className="grid gap-3 rounded-md border px-3 py-2 text-sm lg:grid-cols-[minmax(0,1.3fr)_minmax(320px,1fr)_auto]"
+                  return (
+                    <Draggable
+                      key={tier.id}
+                      draggableId={tier.id}
+                      index={tierIndex}
+                      isDragDisabled={isSaving || !canEdit}
+                    >
+                      {(dragProvided, snapshot) => (
+                        <section
+                          ref={dragProvided.innerRef}
+                          {...dragProvided.draggableProps}
+                          style={dragProvided.draggableProps.style}
+                          className={`bg-background overflow-hidden rounded-md border ${
+                            snapshot.isDragging
+                              ? 'shadow-lg ring-1 ring-zinc-200 dark:ring-zinc-700'
+                              : ''
+                          }`}
+                        >
+                          <div className="bg-muted/30 flex flex-col gap-3 border-b px-3 py-2 md:flex-row md:items-center md:justify-between">
+                            <div className="flex min-w-0 items-start gap-2">
+                              <button
+                                type="button"
+                                {...dragProvided.dragHandleProps}
+                                className="text-muted-foreground hover:bg-muted mt-0.5 inline-flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded border bg-background disabled:cursor-not-allowed disabled:opacity-50"
+                                aria-label={t('Drag tier')}
+                                title={t('Drag tier')}
+                                disabled={isSaving || !canEdit}
                               >
-                                <div className="min-w-0">
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <ColorTag
-                                      label={formatProviderLabel(
-                                        node.provider
-                                      )}
-                                    />
-                                    <span className="truncate font-medium">
-                                      {node.gateway?.name ?? node.gatewayId}
+                                <LuGripVertical className="h-4 w-4" />
+                              </button>
+
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="truncate text-sm font-semibold">
+                                    {t('Tier')} {tierIndex + 1}
+                                  </h3>
+                                  <span className="text-muted-foreground rounded border px-1.5 py-0.5 text-xs">
+                                    {tier.nodes.length}
+                                  </span>
+                                  {coolingCount > 0 && (
+                                    <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+                                      {t('{{num}} cooling down', {
+                                        num: coolingCount,
+                                      })}
                                     </span>
-                                  </div>
-                                  <div className="text-muted-foreground mt-1 truncate text-xs">
-                                    {node.modelOverride
-                                      ? t('Model override') +
-                                        `: ${node.modelOverride}`
-                                      : t('Use request model')}
-                                  </div>
+                                  )}
                                 </div>
-
-                                <div className="grid grid-cols-2 gap-2 text-xs md:grid-cols-5">
-                                  <Metric
-                                    label={t('Weight')}
-                                    value={node.weight}
-                                  />
-                                  <Metric
-                                    label={t('Timeout')}
-                                    value={`${node.timeoutMs}ms`}
-                                  />
-                                  <Metric
-                                    label={t('Retryable')}
-                                    value={
-                                      node.retryableStatusCodes.length > 0
-                                        ? node.retryableStatusCodes.join(', ')
-                                        : '-'
-                                    }
-                                  />
-                                  <Metric
-                                    label={t('Empty Content')}
-                                    value={
-                                      node.failOnEmptyContent
-                                        ? t('Failover')
-                                        : t('Allow')
-                                    }
-                                  />
-                                  <Metric
-                                    label={t('Status')}
-                                    value={
-                                      node.enabled
-                                        ? t('Enabled')
-                                        : t('Disabled')
-                                    }
-                                  />
-                                </div>
-
-                                <div className="flex items-center justify-end gap-1">
-                                  {canEdit && (
-                                    <>
-                                      <Switch
-                                        aria-label={t('Toggle node enabled')}
-                                        checked={node.enabled}
-                                        onCheckedChange={(enabled) =>
-                                          handleToggleNode(
-                                            tierIndex,
-                                            nodeIndex,
-                                            enabled
-                                          )
-                                        }
-                                        disabled={isSaving}
-                                      />
-                                      <Button
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        Icon={LuPencil}
-                                        aria-label={t('Edit route')}
-                                        title={t('Edit route')}
-                                        disabled={isSaving}
-                                        onClick={() =>
-                                          handleOpenEditDialog(
-                                            tierIndex,
-                                            nodeIndex,
-                                            node
-                                          )
-                                        }
-                                      />
-                                      <Button
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        Icon={LuTrash}
-                                        aria-label={t('Remove node')}
-                                        title={t('Remove node')}
-                                        disabled={isSaving}
-                                        onClick={() =>
-                                          handleRemoveNode(tierIndex, nodeIndex)
-                                        }
-                                      />
-                                    </>
+                                <div className="text-muted-foreground mt-0.5 truncate text-xs">
+                                  {t(
+                                    'Gateways in this tier share traffic by weight.'
                                   )}
                                 </div>
                               </div>
-                            ))
-                          )}
-                        </div>
-                      </section>
-                    )}
-                  </Draggable>
-                ))}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                variant="outline"
+                                size="icon-sm"
+                                Icon={LuTrash}
+                                aria-label={t('Remove tier')}
+                                title={t('Remove tier')}
+                                disabled={
+                                  isSaving ||
+                                  !canEdit ||
+                                  displayTiers.length <= 1
+                                }
+                                onClick={() => handleRemoveTier(tierIndex)}
+                              />
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                Icon={LuPlus}
+                                onClick={() => handleOpenAddDialog(tierIndex)}
+                                disabled={isSaving || !canEdit}
+                              >
+                                {t('Add Gateway')}
+                              </Button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 p-3">
+                            {tier.nodes.length === 0 ? (
+                              <div className="text-muted-foreground rounded-md border border-dashed px-3 py-4 text-sm">
+                                {t('No gateway configured for this tier.')}
+                              </div>
+                            ) : (
+                              tier.nodes.map((node, nodeIndex) => {
+                                const circuitStatus =
+                                  circuitStatusByNodeId.get(node.id);
+                                const failureThreshold =
+                                  normalizeCircuitFailureThreshold(
+                                    node.circuitFailureThreshold
+                                  );
+                                const cooldownMs = normalizeCircuitCooldownMs(
+                                  node.circuitCooldownMs
+                                );
+                                const hasCircuitActivity = Boolean(
+                                  circuitStatus &&
+                                    (circuitStatus.state !== 'closed' ||
+                                      circuitStatus.consecutiveFailures > 0)
+                                );
+
+                                return (
+                                  <div
+                                    key={`${tier.id}:${node.gatewayId}:${nodeIndex}`}
+                                    className="grid gap-3 rounded-md border px-3 py-2 text-sm lg:grid-cols-[minmax(0,1.25fr)_minmax(380px,1.2fr)_auto]"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                        <ColorTag
+                                          label={formatProviderLabel(
+                                            node.provider
+                                          )}
+                                        />
+                                        <span className="truncate font-medium">
+                                          {node.gateway?.name ?? node.gatewayId}
+                                        </span>
+                                        {circuitStatus?.state === 'open' && (
+                                          <span
+                                            className="rounded border border-red-500/40 bg-red-500/10 px-1.5 py-0.5 text-xs font-medium text-red-700 dark:text-red-300"
+                                            title={
+                                              circuitStatus.lastError ??
+                                              undefined
+                                            }
+                                          >
+                                            {t('Cooldown {{duration}}', {
+                                              duration: formatDuration(
+                                                circuitStatus.remainingCooldownMs
+                                              ),
+                                            })}
+                                          </span>
+                                        )}
+                                        {circuitStatus?.state ===
+                                          'half-open' && (
+                                          <span
+                                            className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"
+                                            title={
+                                              circuitStatus.lastError ??
+                                              undefined
+                                            }
+                                          >
+                                            {circuitStatus.probeInFlight
+                                              ? t('Probing')
+                                              : t('Half-Open')}
+                                          </span>
+                                        )}
+                                        {circuitStatus?.state === 'closed' &&
+                                          circuitStatus.consecutiveFailures >
+                                            0 && (
+                                            <span
+                                              className="text-muted-foreground rounded border px-1.5 py-0.5 text-xs"
+                                              title={
+                                                circuitStatus.lastError ??
+                                                undefined
+                                              }
+                                            >
+                                              {t('{{num}}/{{threshold}} failures', {
+                                                num: circuitStatus.consecutiveFailures,
+                                                threshold: failureThreshold,
+                                              })}
+                                            </span>
+                                          )}
+                                      </div>
+                                      <div className="text-muted-foreground mt-1 truncate text-xs">
+                                        {node.modelOverride
+                                          ? t('Model override') +
+                                            `: ${node.modelOverride}`
+                                          : t('Use request model')}
+                                      </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2 text-xs md:grid-cols-6">
+                                      <Metric
+                                        label={t('Weight')}
+                                        value={node.weight}
+                                      />
+                                      <Metric
+                                        label={t('Timeout')}
+                                        value={`${node.timeoutMs}ms`}
+                                      />
+                                      <Metric
+                                        label={t('Retryable')}
+                                        value={
+                                          node.retryableStatusCodes.length > 0
+                                            ? node.retryableStatusCodes.join(
+                                                ', '
+                                              )
+                                            : '-'
+                                        }
+                                      />
+                                      <Metric
+                                        label={t('Empty Content')}
+                                        value={
+                                          node.failOnEmptyContent
+                                            ? t('Failover')
+                                            : t('Allow')
+                                        }
+                                      />
+                                      <Metric
+                                        label={t('Circuit Breaker')}
+                                        value={
+                                          cooldownMs > 0
+                                            ? `${failureThreshold}x / ${formatDuration(cooldownMs)}`
+                                            : t('Disabled')
+                                        }
+                                      />
+                                      <Metric
+                                        label={t('Status')}
+                                        value={
+                                          node.enabled
+                                            ? t('Enabled')
+                                            : t('Disabled')
+                                        }
+                                      />
+                                    </div>
+
+                                    <div className="flex items-center justify-end gap-1">
+                                      {canEdit && (
+                                        <>
+                                          {hasCircuitActivity && (
+                                            <Button
+                                              variant="ghost"
+                                              size="icon-sm"
+                                              Icon={LuRefreshCcw}
+                                              aria-label={t(
+                                                'Reset circuit breaker'
+                                              )}
+                                              title={t('Reset circuit breaker')}
+                                              disabled={
+                                                isSaving || isResettingCircuit
+                                              }
+                                              onClick={() =>
+                                                handleResetNodeCircuit(node.id)
+                                              }
+                                            />
+                                          )}
+                                          <Switch
+                                            aria-label={t(
+                                              'Toggle node enabled'
+                                            )}
+                                            checked={node.enabled}
+                                            onCheckedChange={(enabled) =>
+                                              handleToggleNode(
+                                                tierIndex,
+                                                nodeIndex,
+                                                enabled
+                                              )
+                                            }
+                                            disabled={isSaving}
+                                          />
+                                          <Button
+                                            variant="ghost"
+                                            size="icon-sm"
+                                            Icon={LuPencil}
+                                            aria-label={t('Edit route')}
+                                            title={t('Edit route')}
+                                            disabled={isSaving}
+                                            onClick={() =>
+                                              handleOpenEditDialog(
+                                                tierIndex,
+                                                nodeIndex,
+                                                node
+                                              )
+                                            }
+                                          />
+                                          <Button
+                                            variant="ghost"
+                                            size="icon-sm"
+                                            Icon={LuTrash}
+                                            aria-label={t('Remove node')}
+                                            title={t('Remove node')}
+                                            disabled={isSaving}
+                                            onClick={() =>
+                                              handleRemoveNode(
+                                                tierIndex,
+                                                nodeIndex
+                                              )
+                                            }
+                                          />
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        </section>
+                      )}
+                    </Draggable>
+                  );
+                })}
                 {dropProvided.placeholder}
               </div>
             )}
@@ -761,6 +926,68 @@ export const AIRouterRouteEditor: React.FC<AIRouterRouteEditorProps> =
                 </div>
               </div>
 
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor="circuitFailureThreshold"
+                  >
+                    {t('Failure Threshold')}
+                  </label>
+                  <Input
+                    id="circuitFailureThreshold"
+                    type="number"
+                    min={1}
+                    max={100}
+                    step={1}
+                    value={addNodeForm.circuitFailureThreshold}
+                    onChange={(event) =>
+                      setAddNodeForm((prev) => ({
+                        ...prev,
+                        circuitFailureThreshold: event.target.value,
+                      }))
+                    }
+                  />
+                  <p className="text-muted-foreground text-xs">
+                    {t('Consecutive retryable failures before entering cooldown.')}
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor="circuitCooldownMs"
+                  >
+                    {t('Cooldown')}
+                  </label>
+                  <div className="relative">
+                    <Input
+                      id="circuitCooldownMs"
+                      type="number"
+                      min={0}
+                      max={3600000}
+                      step={1000}
+                      value={addNodeForm.circuitCooldownMs}
+                      className="pr-10"
+                      onChange={(event) =>
+                        setAddNodeForm((prev) => ({
+                          ...prev,
+                          circuitCooldownMs: event.target.value,
+                        }))
+                      }
+                    />
+                    <span className="text-muted-foreground pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs">
+                      ms
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    {t(
+                      'Skip this route during cooldown. Set to 0 to disable.'
+                    )}
+                  </p>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
                 <div className="min-w-0">
                   <label
@@ -829,6 +1056,12 @@ function createNodeFormState(node: AIRouterNodeDraft): AddNodeFormState {
       node.retryableStatusCodes ?? []
     ),
     failOnEmptyContent: Boolean(node.failOnEmptyContent),
+    circuitFailureThreshold: String(
+      normalizeCircuitFailureThreshold(node.circuitFailureThreshold)
+    ),
+    circuitCooldownMs: String(
+      normalizeCircuitCooldownMs(node.circuitCooldownMs)
+    ),
   };
 }
 
@@ -895,8 +1128,54 @@ function normalizeTiersForMutation(tiers: AIRouterTierDraft[]) {
           node.retryableStatusCodes
         ),
         failOnEmptyContent: Boolean(node.failOnEmptyContent),
+        circuitFailureThreshold: normalizeCircuitFailureThreshold(
+          node.circuitFailureThreshold
+        ),
+        circuitCooldownMs: normalizeCircuitCooldownMs(node.circuitCooldownMs),
       })),
   }));
+}
+
+function normalizeCircuitFailureThreshold(
+  value: number | string | null | undefined
+) {
+  if (value === null || value === undefined || value === '') {
+    return 3;
+  }
+
+  const numericValue = Number(value);
+
+  if (!Number.isFinite(numericValue)) {
+    return 3;
+  }
+
+  return Math.min(100, Math.max(1, Math.round(numericValue)));
+}
+
+function normalizeCircuitCooldownMs(value: number | string | null | undefined) {
+  if (value === null || value === undefined || value === '') {
+    return 300000;
+  }
+
+  const numericValue = Number(value);
+
+  if (!Number.isFinite(numericValue)) {
+    return 300000;
+  }
+
+  return Math.min(3600000, Math.max(0, Math.round(numericValue)));
+}
+
+function formatDuration(ms: number) {
+  if (ms >= 60000 && ms % 60000 === 0) {
+    return `${ms / 60000}m`;
+  }
+
+  if (ms >= 1000) {
+    return `${Math.ceil(ms / 1000)}s`;
+  }
+
+  return `${Math.max(0, Math.round(ms))}ms`;
 }
 
 function normalizeWeight(value: number | string) {

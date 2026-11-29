@@ -5,9 +5,30 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { AIRouterRouteEditor } from './AIRouterRouteEditor';
 
 const replaceTiersMutateAsync = vi.hoisted(() => vi.fn());
+const resetCircuitMutateAsync = vi.hoisted(() => vi.fn());
+const circuitStatusesMock = vi.hoisted(() => ({
+  data: [] as Array<{
+    nodeId: string;
+    state: 'closed' | 'open' | 'half-open';
+    consecutiveFailures: number;
+    openedAt: number | null;
+    cooldownUntil: number | null;
+    remainingCooldownMs: number;
+    lastFailureAt: number | null;
+    lastError: string | null;
+    probeInFlight: boolean;
+  }>,
+}));
 
 vi.mock('@i18next-toolkit/react', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      params
+        ? key.replace(/\{\{(\w+)\}\}/g, (_, token) =>
+            String(params[token] ?? '')
+          )
+        : key,
+  }),
 }));
 
 vi.mock('@/store/user', () => ({
@@ -25,6 +46,7 @@ vi.mock('@/api/trpc', () => ({
       aiRouter: {
         info: { invalidate: vi.fn() },
         all: { invalidate: vi.fn() },
+        circuitStatus: { invalidate: vi.fn() },
       },
     }),
     aiRouter: {
@@ -40,9 +62,21 @@ vi.mock('@/api/trpc', () => ({
           isLoading: false,
         }),
       },
+      circuitStatus: {
+        useQuery: () => ({
+          data: circuitStatusesMock.data,
+          isLoading: false,
+        }),
+      },
       replaceTiers: {
         useMutation: () => ({
           mutateAsync: replaceTiersMutateAsync,
+          isPending: false,
+        }),
+      },
+      resetCircuit: {
+        useMutation: () => ({
+          mutateAsync: resetCircuitMutateAsync,
           isPending: false,
         }),
       },
@@ -302,6 +336,8 @@ vi.mock('@/components/ui/select', () => {
 
 afterEach(() => {
   replaceTiersMutateAsync.mockReset();
+  resetCircuitMutateAsync.mockReset();
+  circuitStatusesMock.data = [];
   cleanup();
 });
 
@@ -327,7 +363,7 @@ describe('AIRouterRouteEditor', () => {
     expect(
       screen.getByRole('option', { name: 'Primary Gateway' })
     ).toBeInTheDocument();
-    expect(screen.getByText('ms')).toBeInTheDocument();
+    expect(screen.getAllByText('ms')).toHaveLength(2);
   });
 
   test('adds a gateway route with the selected provider stored on the node', () => {
@@ -370,6 +406,8 @@ describe('AIRouterRouteEditor', () => {
               timeoutMs: 30000,
               retryableStatusCodes: [429, 500, 502, 503, 504],
               failOnEmptyContent: false,
+              circuitFailureThreshold: 3,
+              circuitCooldownMs: 300000,
             },
           ],
         },
@@ -420,6 +458,8 @@ describe('AIRouterRouteEditor', () => {
               timeoutMs: 30000,
               retryableStatusCodes: [429, 502, 503, 504, 408],
               failOnEmptyContent: false,
+              circuitFailureThreshold: 3,
+              circuitCooldownMs: 300000,
             },
           ],
         },
@@ -456,6 +496,8 @@ describe('AIRouterRouteEditor', () => {
               timeoutMs: 30000,
               retryableStatusCodes: [429, 500, 502, 503, 504],
               failOnEmptyContent: true,
+              circuitFailureThreshold: 3,
+              circuitCooldownMs: 300000,
             },
           ],
         },
@@ -476,6 +518,7 @@ describe('AIRouterRouteEditor', () => {
               order: 0,
               nodes: [
                 {
+                  id: 'node_1',
                   gatewayId: 'gateway_1',
                   provider: 'openrouter',
                   order: 0,
@@ -484,6 +527,8 @@ describe('AIRouterRouteEditor', () => {
                   modelOverride: 'old-model',
                   timeoutMs: 30000,
                   retryableStatusCodes: [429, 500],
+                  circuitFailureThreshold: 3,
+                  circuitCooldownMs: 300000,
                   gateway: {
                     name: 'Primary Gateway',
                   },
@@ -532,6 +577,8 @@ describe('AIRouterRouteEditor', () => {
               timeoutMs: 30000,
               retryableStatusCodes: [429, 408],
               failOnEmptyContent: false,
+              circuitFailureThreshold: 3,
+              circuitCooldownMs: 300000,
             },
           ],
         },
@@ -642,10 +689,147 @@ describe('AIRouterRouteEditor', () => {
               timeoutMs: 30000,
               retryableStatusCodes: [],
               failOnEmptyContent: false,
+              circuitFailureThreshold: 3,
+              circuitCooldownMs: 300000,
             },
           ],
         },
       ],
+    });
+  });
+
+  test('persists custom circuit breaker threshold and cooldown settings', () => {
+    replaceTiersMutateAsync.mockResolvedValue(undefined);
+
+    render(<AIRouterRouteEditor routerId="router_1" tiers={[]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Add Gateway/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Primary Gateway' }));
+    fireEvent.change(screen.getByLabelText('Failure Threshold'), {
+      target: { value: '1' },
+    });
+    fireEvent.change(screen.getByLabelText('Cooldown'), {
+      target: { value: '120000' },
+    });
+    fireEvent.click(
+      screen.getAllByRole('button', { name: /Add Gateway/ }).at(-1)!
+    );
+
+    expect(replaceTiersMutateAsync).toHaveBeenCalledWith({
+      workspaceId: 'workspace_1',
+      routerId: 'router_1',
+      tiers: [
+        {
+          order: 0,
+          nodes: [
+            {
+              gatewayId: 'gateway_1',
+              provider: 'openai',
+              order: 0,
+              enabled: true,
+              weight: 100,
+              modelOverride: null,
+              timeoutMs: 30000,
+              retryableStatusCodes: [429, 500, 502, 503, 504],
+              failOnEmptyContent: false,
+              circuitFailureThreshold: 1,
+              circuitCooldownMs: 120000,
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  test('displays cooldown status badges and resets a cooling node circuit', () => {
+    resetCircuitMutateAsync.mockResolvedValue({ resetCount: 1 });
+    circuitStatusesMock.data = [
+      {
+        nodeId: 'node_cooling',
+        state: 'open',
+        consecutiveFailures: 3,
+        openedAt: 1000,
+        cooldownUntil: 46000,
+        remainingCooldownMs: 45000,
+        lastFailureAt: 1000,
+        lastError: 'HTTP 503',
+        probeInFlight: false,
+      },
+      {
+        nodeId: 'node_half_open',
+        state: 'half-open',
+        consecutiveFailures: 3,
+        openedAt: 1000,
+        cooldownUntil: 61000,
+        remainingCooldownMs: 0,
+        lastFailureAt: 1000,
+        lastError: 'timeout',
+        probeInFlight: false,
+      },
+    ];
+
+    render(
+      <AIRouterRouteEditor
+        routerId="router_1"
+        tiers={
+          [
+            {
+              id: 'tier_1',
+              order: 0,
+              nodes: [
+                {
+                  id: 'node_cooling',
+                  gatewayId: 'gateway_1',
+                  provider: 'openai',
+                  order: 0,
+                  enabled: true,
+                  weight: 100,
+                  modelOverride: null,
+                  timeoutMs: 30000,
+                  retryableStatusCodes: [503],
+                  failOnEmptyContent: false,
+                  circuitFailureThreshold: 3,
+                  circuitCooldownMs: 300000,
+                  gateway: { name: 'Primary Gateway' },
+                },
+                {
+                  id: 'node_half_open',
+                  gatewayId: 'gateway_2',
+                  provider: 'openai',
+                  order: 1,
+                  enabled: true,
+                  weight: 100,
+                  modelOverride: null,
+                  timeoutMs: 30000,
+                  retryableStatusCodes: [503],
+                  failOnEmptyContent: false,
+                  circuitFailureThreshold: 3,
+                  circuitCooldownMs: 0,
+                  gateway: { name: 'Secondary Gateway' },
+                },
+              ],
+            },
+          ] as any
+        }
+      />
+    );
+
+    expect(screen.getByText('1 cooling down')).toBeInTheDocument();
+    expect(screen.getByText('Cooldown 45s')).toBeInTheDocument();
+    expect(screen.getByText('Half-Open')).toBeInTheDocument();
+    expect(screen.getByText('3x / 5m')).toBeInTheDocument();
+
+    const resetButtons = screen.getAllByRole('button', {
+      name: 'Reset circuit breaker',
+    });
+    expect(resetButtons).toHaveLength(2);
+
+    fireEvent.click(resetButtons[0]);
+
+    expect(resetCircuitMutateAsync).toHaveBeenCalledWith({
+      workspaceId: 'workspace_1',
+      routerId: 'router_1',
+      nodeId: 'node_cooling',
     });
   });
 });
