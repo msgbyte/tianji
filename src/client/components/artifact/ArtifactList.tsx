@@ -10,16 +10,24 @@ import { Input } from '@/components/ui/input';
 import { useCurrentWorkspaceId } from '@/store/user';
 import { ArtifactSkillDialog } from './ArtifactSkillDialog';
 
-export function ArtifactList() {
+export function ArtifactList({ inDrawer = false }: { inDrawer?: boolean }) {
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, { wait: 250 });
   return (
     <CommonWrapper
+      headerPosition={inDrawer ? 'bottom' : 'top'}
       header={
         <CommonHeader
           title={t('Artifacts')}
+          desc={
+            !inDrawer
+              ? t(
+                  'Publish interactive HTML with your AI, then view and share it with members of this workspace. Select an artifact to open it.'
+                )
+              : undefined
+          }
           actions={<ArtifactSkillDialog />}
         />
       }
@@ -38,6 +46,7 @@ export function ArtifactList() {
           key={`${workspaceId}:${debouncedSearch}`}
           workspaceId={workspaceId}
           search={debouncedSearch}
+          inDrawer={inDrawer}
         />
       </div>
     </CommonWrapper>
@@ -47,9 +56,11 @@ export function ArtifactList() {
 function ArtifactListResults({
   workspaceId,
   search,
+  inDrawer,
 }: {
   workspaceId: string;
   search: string;
+  inDrawer: boolean;
 }) {
   const { t } = useTranslation();
   const [pages, setPages] = useState(1);
@@ -79,6 +90,7 @@ function ArtifactListResults({
       <div className="flex min-h-0 flex-1 flex-col">
         {(!failed || items.length > 0) && (
           <CommonList
+            variant={!inDrawer && items.length > 0 ? 'table' : 'list'}
             isLoading={queries.some((query) => query.isLoading)}
             emptyDescription={
               search
