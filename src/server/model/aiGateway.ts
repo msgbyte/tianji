@@ -16,6 +16,15 @@ import {
 } from './aiGateway/shutdown.js';
 import { checkQuotaAlert } from './aiGateway/quotaAlert.js';
 import { getCloudflareChatImageRequest } from './aiGateway/cloudflareChatImages.js';
+import {
+  classifyAIGatewayStreamEvent,
+  createDirectExpressAIGatewaySink,
+  createSSETextEventParser,
+  mergeAIGatewayStreamEventSignals,
+  type AIGatewayProtocol,
+  type AIGatewayResponseSink,
+  type AIGatewayStreamEventSignals,
+} from './aiGateway/streamSink.js';
 import { logger } from '../utils/logger.js';
 import {
   promAIGatewayCostCounter,
@@ -141,7 +150,7 @@ function getAIGatewayOpenAIStreamErrorPayload(error: unknown) {
   };
 }
 
-function writeAIGatewayStreamError(res: Response, error: unknown) {
+export function writeAIGatewayStreamError(res: Response, error: unknown) {
   if (res.writableEnded || res.destroyed) {
     return;
   }
@@ -764,10 +773,7 @@ export async function finishOpenAIResponsesGatewayLog(args: {
   );
 }
 
-export type AIGatewayProtocol =
-  | 'openai-chat'
-  | 'openai-responses'
-  | 'anthropic-messages';
+export type { AIGatewayProtocol, AIGatewayResponseSink };
 
 export interface AIGatewayAttemptFailure {
   statusCode?: number;
@@ -800,13 +806,20 @@ export interface AIGatewayLogAwareRequest extends Request {
   __aiGatewayLogPromise?: Promise<AIGatewayLogs>;
 }
 
-interface OpenaiHandlerOptions {
+export interface OpenaiHandlerOptions {
   baseUrl?: string;
   modelProvider?: string;
   modelPriceName?: (model: string) => string;
   isCustomRoute?: boolean;
   header?: (req: Request) => Record<string, string>;
 }
+
+const directExpressStreamTransport = {
+  setStreamHeaders: setAIGatewayStreamHeaders,
+  startStreamKeepAlive: startAIGatewayStreamKeepAlive,
+  writeOpenAIStreamError: writeAIGatewayStreamError,
+  writeAnthropicStreamError: writeAIGatewayAnthropicStreamError,
+};
 
 export async function resolveAIGatewayModelApiKey(args: {
   workspaceId: string;
@@ -957,704 +970,302 @@ function finalizeAIGatewayLog(
   });
 }
 
-export function buildOpenAIHandler(
-  options: OpenaiHandlerOptions
-): RequestHandler {
-  return trackAIGatewayHandler(async (req, res) => {
-    const payload = openaiRequestSchema.parse(req.body);
-    const { messages, stream } = payload;
-    const { workspaceId, gatewayId } = z
-      .object({
-        workspaceId: z.string(),
-        gatewayId: z.string(),
-      })
-      .parse(req.params);
-    const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
-    const { gatewayInfo, modelApiKey, userId } =
-      await resolveAIGatewayModelApiKey({
-        workspaceId,
-        gatewayId,
-        requestApiKey: apiKey,
-      });
+export async function executeOpenAIChatGatewayAttempt(
+  req: Request,
+  options: OpenaiHandlerOptions,
+  sink: AIGatewayResponseSink
+): Promise<void> {
+  const payload = openaiRequestSchema.parse(req.body);
+  const { messages, stream } = payload;
+  const { workspaceId, gatewayId } = z
+    .object({
+      workspaceId: z.string(),
+      gatewayId: z.string(),
+    })
+    .parse(req.params);
+  const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
+  const { gatewayInfo, modelApiKey, userId } =
+    await resolveAIGatewayModelApiKey({
+      workspaceId,
+      gatewayId,
+      requestApiKey: apiKey,
+    });
 
-    // Use custom settings from gateway if available
-    const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
-    const baseUrl = customBaseUrl || options.baseUrl;
-    const modelName =
-      options.isCustomRoute && gatewayInfo?.customModelName
-        ? gatewayInfo?.customModelName
-        : payload.model;
+  // Use custom settings from gateway if available
+  const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
+  const baseUrl = customBaseUrl || options.baseUrl;
+  const modelName =
+    options.isCustomRoute && gatewayInfo?.customModelName
+      ? gatewayInfo?.customModelName
+      : payload.model;
 
-    const start = Date.now();
-    const modelProvider =
-      options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
+  const start = Date.now();
+  const modelProvider =
+    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
 
-    const logP = trackAIGatewayPendingLog(
-      req,
-      createAIGatewayPendingLog({
-        workspaceId,
-        gatewayId,
-        modelName,
-        modelProvider,
-        stream,
-        requestPayload: payload,
-        userId,
-      })
-    );
+  const logP = trackAIGatewayPendingLog(
+    req,
+    createAIGatewayPendingLog({
+      workspaceId,
+      gatewayId,
+      modelName,
+      modelProvider,
+      stream,
+      requestPayload: payload,
+      userId,
+    })
+  );
 
-    let imageRequest: ReturnType<typeof getCloudflareChatImageRequest>;
-    let imageController: AbortController | undefined;
-    let imagesPrepared = false;
-    const abortImages = () => imageController?.abort();
-    try {
-      const Client = customBaseUrl ? CustomGatewayOpenAI : OpenAI;
-      const openai = new Client({
-        apiKey: modelApiKey,
-        baseURL: baseUrl,
-        defaultHeaders: {
-          ...options.header?.(req),
-          ...buildAIGatewayForwardHeaders(req),
-        },
-      });
-      const modelPriceName = options.modelPriceName
-        ? options.modelPriceName(modelName)
-        : modelName;
+  let imageRequest: ReturnType<typeof getCloudflareChatImageRequest>;
+  let imageController: AbortController | undefined;
+  let detachImageDisconnect: (() => void) | undefined;
+  let imagesPrepared = false;
+  const abortImages = () => imageController?.abort(sink.signal?.reason);
+  try {
+    const Client = customBaseUrl ? CustomGatewayOpenAI : OpenAI;
+    const openai = new Client({
+      apiKey: modelApiKey,
+      baseURL: baseUrl,
+      defaultHeaders: {
+        ...options.header?.(req),
+        ...buildAIGatewayForwardHeaders(req),
+      },
+    });
+    const modelPriceName = options.modelPriceName
+      ? options.modelPriceName(modelName)
+      : modelName;
 
-      promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
+    promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
 
-      // Create payload with custom model name if specified
-      const requestPayload = { ...payload, model: modelName };
-      imageRequest = getCloudflareChatImageRequest(customBaseUrl, messages);
+    // Create payload with custom model name if specified
+    const requestPayload = { ...payload, model: modelName };
+    imageRequest = getCloudflareChatImageRequest(customBaseUrl, messages);
+    if (imageRequest) {
+      imageController = new AbortController();
+      detachImageDisconnect = sink.onDisconnect?.(abortImages);
+      sink.signal?.addEventListener('abort', abortImages, { once: true });
+      if (sink.disconnected || sink.signal?.aborted) abortImages();
+      requestPayload.messages = await imageRequest.download(
+        imageController.signal,
+        userId === null ? modelApiKey : undefined
+      );
+      imagesPrepared = true;
+    }
+
+    // Handle stream response
+    if (stream) {
+      sink.onStreamStart?.();
+
+      const requestSignal = imageController?.signal ?? sink.signal;
+      const uploadOptions = {
+        signal: requestSignal,
+        streamImageUpload: Boolean(imageRequest),
+      };
+      const upstreamStream = await openai.chat.completions.create(
+        { ...requestPayload, stream: true },
+        uploadOptions
+      );
       if (imageRequest) {
-        imageController = new AbortController();
-        res.once('close', abortImages);
-        if (res.destroyed) abortImages();
-        requestPayload.messages = await imageRequest.download(
-          imageController.signal,
-          userId === null ? modelApiKey : undefined
-        );
-        imagesPrepared = true;
+        // Upstream has responded. Drop the inline images before reading the stream.
+        requestPayload.messages = messages;
+        imageRequest.release();
       }
 
-      // Handle stream response
-      if (stream) {
-        setAIGatewayStreamHeaders(res);
-        const stopKeepAlive = startAIGatewayStreamKeepAlive(res, {
-          writeInitial: true,
-        });
+      const abortUpstreamStream = () => {
+        (
+          upstreamStream as { controller?: AbortController }
+        ).controller?.abort();
+      };
+      sink.signal?.addEventListener('abort', abortUpstreamStream, {
+        once: true,
+      });
 
-        try {
-          const uploadOptions = {
-            signal: imageController?.signal,
-            streamImageUpload: Boolean(imageRequest),
-          };
-          const stream = await openai.chat.completions.create(
-            { ...requestPayload, stream: true },
-            uploadOptions
-          );
-          if (imageRequest) {
-            // Upstream has responded. Drop the inline images before reading the stream.
-            requestPayload.messages = messages;
-            imageRequest.release();
+      let ttft = -1;
+      let usage: OpenAI.Completions.CompletionUsage = {
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+      };
+      const responseMetadata: Prisma.InputJsonObject = {};
+      const responseChoices = new Map<
+        number,
+        {
+          index: number;
+          message: Record<string, Prisma.InputJsonValue | null>;
+          [key: string]: Prisma.InputJsonValue | null;
+        }
+      >();
+      const choiceToolCalls = new Map<
+        number,
+        Map<
+          number,
+          {
+            id?: string;
+            type?: string;
+            function: { name: string; arguments: string };
           }
-
-          let ttft = -1;
-          let usage: OpenAI.Completions.CompletionUsage = {
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            total_tokens: 0,
-          };
-          const responseMetadata: Prisma.InputJsonObject = {};
-          const responseChoices = new Map<
-            number,
-            {
-              index: number;
-              message: Record<string, Prisma.InputJsonValue | null>;
-              [key: string]: Prisma.InputJsonValue | null;
+        >
+      >();
+      let openrouterProviderName = ''; // only for open router, as for different openrouter provider, its will have different price.
+      let responseModelName = modelName; // real model name which returned from remote. its will be some changed because of the model alias.
+      try {
+        for await (const chunk of upstreamStream) {
+          responseModelName = chunk.model || responseModelName;
+          if (ttft === -1) {
+            ttft = Date.now() - start;
+          }
+          const { choices = [], usage: chunkUsage, ...metadata } = chunk;
+          // Azure filter annotations use placeholders for response identity.
+          Object.assign(responseMetadata, metadata, {
+            id: metadata.id || responseMetadata.id,
+            object: metadata.object || responseMetadata.object,
+            created: metadata.created || responseMetadata.created,
+            model: metadata.model || responseMetadata.model,
+          });
+          for (const [position, choice] of choices.entries()) {
+            const { delta, ...choiceMetadata } = choice;
+            const index = choice.index ?? position;
+            if (!Number.isInteger(index) || index < 0) {
+              continue;
             }
-          >();
-          const choiceToolCalls = new Map<
-            number,
-            Map<
-              number,
-              {
-                id?: string;
-                type?: string;
-                function: { name: string; arguments: string };
-              }
-            >
-          >();
-          let openrouterProviderName = ''; // only for open router, as for different openrouter provider, its will have different price.
-          let responseModelName = modelName; // real model name which returned from remote. its will be some changed because of the model alias.
-          for await (const chunk of stream) {
-            responseModelName = chunk.model || responseModelName;
-            if (ttft === -1) {
-              ttft = Date.now() - start;
+            let result = responseChoices.get(index);
+            if (!result) {
+              result = {
+                index,
+                message: { role: 'assistant', content: '' },
+              };
+              responseChoices.set(index, result);
             }
-            const { choices = [], usage: chunkUsage, ...metadata } = chunk;
-            // Azure filter annotations use placeholders for response identity.
-            Object.assign(responseMetadata, metadata, {
-              id: metadata.id || responseMetadata.id,
-              object: metadata.object || responseMetadata.object,
-              created: metadata.created || responseMetadata.created,
-              model: metadata.model || responseMetadata.model,
+            Object.assign(result, choiceMetadata, {
+              index,
+              finish_reason:
+                choice.finish_reason || result.finish_reason || null,
             });
-            for (const [position, choice] of choices.entries()) {
-              const { delta, ...choiceMetadata } = choice;
-              const index = choice.index ?? position;
-              if (!Number.isInteger(index) || index < 0) {
+            const { tool_calls: toolCallDeltas, ...messageDelta } = delta ?? {};
+            for (const [key, value] of Object.entries(messageDelta)) {
+              if (value == null) {
                 continue;
               }
-              let result = responseChoices.get(index);
-              if (!result) {
-                result = {
-                  index,
-                  message: { role: 'assistant', content: '' },
-                };
-                responseChoices.set(index, result);
+              if (
+                typeof value === 'string' &&
+                [
+                  'content',
+                  'refusal',
+                  'reasoning',
+                  'reasoning_content',
+                ].includes(key)
+              ) {
+                result.message[key] =
+                  String(result.message[key] ?? '') + value;
+              } else {
+                result.message[key] = value as Prisma.InputJsonValue;
               }
-              Object.assign(result, choiceMetadata, {
-                index,
-                finish_reason:
-                  choice.finish_reason || result.finish_reason || null,
-              });
-              const { tool_calls: toolCallDeltas, ...messageDelta } =
-                delta ?? {};
-              for (const [key, value] of Object.entries(messageDelta)) {
-                if (value == null) {
+            }
+            if (Array.isArray(toolCallDeltas)) {
+              let toolCalls = choiceToolCalls.get(index);
+              if (!toolCalls) {
+                toolCalls = new Map();
+                choiceToolCalls.set(index, toolCalls);
+              }
+              for (const delta of toolCallDeltas) {
+                if (!Number.isInteger(delta?.index) || delta.index < 0) {
                   continue;
                 }
-                if (
-                  typeof value === 'string' &&
-                  ['content', 'refusal', 'reasoning', 'reasoning_content'].includes(
-                    key
-                  )
-                ) {
-                  result.message[key] =
-                    String(result.message[key] ?? '') + value;
-                } else {
-                  result.message[key] = value as Prisma.InputJsonValue;
-                }
-              }
-              if (Array.isArray(toolCallDeltas)) {
-                let toolCalls = choiceToolCalls.get(index);
-                if (!toolCalls) {
-                  toolCalls = new Map();
-                  choiceToolCalls.set(index, toolCalls);
-                }
-                for (const delta of toolCallDeltas) {
-                  if (!Number.isInteger(delta?.index) || delta.index < 0) {
-                    continue;
-                  }
 
-                  const toolCall = toolCalls.get(delta.index) ?? {
-                    function: { name: '', arguments: '' },
-                  };
-                  toolCalls.set(delta.index, toolCall);
-                  if (typeof delta.id === 'string') {
-                    toolCall.id = delta.id;
-                  }
-                  if (typeof delta.type === 'string') {
-                    toolCall.type = delta.type;
-                  }
-                  if (typeof delta.function?.name === 'string') {
-                    toolCall.function.name += delta.function.name;
-                  }
-                  if (typeof delta.function?.arguments === 'string') {
-                    toolCall.function.arguments += delta.function.arguments;
-                  }
+                const toolCall = toolCalls.get(delta.index) ?? {
+                  function: { name: '', arguments: '' },
+                };
+                toolCalls.set(delta.index, toolCall);
+                if (typeof delta.id === 'string') {
+                  toolCall.id = delta.id;
+                }
+                if (typeof delta.type === 'string') {
+                  toolCall.type = delta.type;
+                }
+                if (typeof delta.function?.name === 'string') {
+                  toolCall.function.name += delta.function.name;
+                }
+                if (typeof delta.function?.arguments === 'string') {
+                  toolCall.function.arguments += delta.function.arguments;
                 }
               }
             }
-            res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-
-            if (chunkUsage) {
-              usage = chunkUsage; // try to get usage from chunk
-            }
-
-            if ('provider' in chunk) {
-              openrouterProviderName = String(chunk.provider);
-            }
-
-            if (res.flush) {
-              res.flush();
-            }
           }
 
-          res.write('data: [DONE]\n\n');
-          res.end();
-          const duration = Date.now() - start;
-          const choices = Array.from(responseChoices.values()).sort(
-            (a, b) => a.index - b.index
-          );
-          for (const choice of choices) {
-            const toolCalls = choiceToolCalls.get(choice.index);
-            if (toolCalls?.size) {
-              choice.message.tool_calls = Array.from(toolCalls.entries())
-                .sort(([a], [b]) => a - b)
-                .map(([, toolCall]) => toolCall);
-            }
+          if (chunkUsage) {
+            usage = chunkUsage; // try to get usage from chunk
           }
-          const firstMessage = responseChoices.get(0)?.message;
-          const outputContent = String(firstMessage?.content ?? '');
-          const finishReason = normalizeAIGatewayFinishReason(
-            (responseChoices.get(0) ?? choices[0])?.finish_reason
+
+          if ('provider' in chunk) {
+            openrouterProviderName = String(chunk.provider);
+          }
+
+          sink.onStreamChunk(
+            `data: ${JSON.stringify(chunk)}\n\n`,
+            classifyAIGatewayStreamEvent('openai-chat', chunk)
           );
+        }
+      } finally {
+        sink.signal?.removeEventListener('abort', abortUpstreamStream);
+      }
 
-          finalizeAIGatewayLog(logP, async (log) => {
-            const normalizedUsage = getAIGatewayUsage(usage);
-            const [inputToken, outputToken] = await Promise.all([
-              normalizedUsage.inputToken ||
-                calcMessagesToken(messages, modelName),
-              normalizedUsage.outputToken ||
-                calcOpenAIToken(outputContent, modelName),
-            ]);
+      if (sink.signal?.aborted) {
+        throw sink.signal.reason ?? new Error('Request aborted');
+      }
 
-            const cacheReadInputToken = normalizedUsage.cacheReadInputToken;
-            const cacheWriteInputToken = normalizedUsage.cacheWriteInputToken;
+      sink.onStreamEnd('data: [DONE]\n\n');
+      const duration = Date.now() - start;
+      const choices = Array.from(responseChoices.values()).sort(
+        (a, b) => a.index - b.index
+      );
+      for (const choice of choices) {
+        const toolCalls = choiceToolCalls.get(choice.index);
+        if (toolCalls?.size) {
+          choice.message.tool_calls = Array.from(toolCalls.entries())
+            .sort(([a], [b]) => a - b)
+            .map(([, toolCall]) => toolCall);
+        }
+      }
+      const firstMessage = responseChoices.get(0)?.message;
+      const outputContent = String(firstMessage?.content ?? '');
+      const finishReason = normalizeAIGatewayFinishReason(
+        (responseChoices.get(0) ?? choices[0])?.finish_reason
+      );
 
-            const customPrice = options.isCustomRoute
-              ? calcAIGatewayCustomModelPrice({
-                  inputToken,
-                  outputToken,
-                  cacheReadInputToken,
-                  cacheWriteInputToken,
-                  customModelStrategy: gatewayInfo?.customModelStrategy,
-                  customModelInputPrice: gatewayInfo?.customModelInputPrice,
-                  customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
-                })
-              : null;
+      finalizeAIGatewayLog(logP, async (log) => {
+        const normalizedUsage = getAIGatewayUsage(usage);
+        const [inputToken, outputToken] = await Promise.all([
+          normalizedUsage.inputToken || calcMessagesToken(messages, modelName),
+          normalizedUsage.outputToken ||
+            calcOpenAIToken(outputContent, modelName),
+        ]);
 
-            const responseCost = get(usage, 'cost');
-            const price =
-              responseCost !== undefined
-                ? new Prisma.Decimal(responseCost)
-                : modelProvider === 'openrouter' &&
-                    Boolean(openrouterProviderName)
-                  ? await getOpenRouterCostDecimal(
-                      responseModelName,
-                      openrouterProviderName,
-                      inputToken,
-                      outputToken
-                    )
-                  : customPrice
-                    ? customPrice
-                    : getLLMCostDecimalV2(
-                        modelProvider,
-                        modelPriceName,
-                        inputToken,
-                        outputToken,
-                        cacheReadInputToken,
-                        cacheWriteInputToken
-                      );
-            const tpot = calcAIGatewayTpot({
-              stream: true,
-              status: AIGatewayLogsStatus.Success,
-              duration,
-              ttft,
-              outputToken,
-            });
+        const cacheReadInputToken = normalizedUsage.cacheReadInputToken;
+        const cacheWriteInputToken = normalizedUsage.cacheWriteInputToken;
 
-            await updateAIGatewayLog(log, {
-              status: AIGatewayLogsStatus.Success,
-              finishReason,
-              modelName: responseModelName,
+        const customPrice = options.isCustomRoute
+          ? calcAIGatewayCustomModelPrice({
               inputToken,
               outputToken,
               cacheReadInputToken,
               cacheWriteInputToken,
-              duration,
-              ttft,
-              tpot,
-              price,
-              responsePayload: {
-                ...responseMetadata,
-                choices,
-                content: outputContent,
-                usage,
-                provider: openrouterProviderName,
-                ...(firstMessage?.tool_calls && {
-                  tool_calls: firstMessage.tool_calls,
-                }),
-              },
-            });
+              customModelStrategy: gatewayInfo?.customModelStrategy,
+              customModelInputPrice: gatewayInfo?.customModelInputPrice,
+              customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
+            })
+          : null;
 
-            // Check quota alert after successful request
-            await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
-              (error) => {
-                logger.error('Error checking quota alert:', error);
-              }
-            );
-          });
-        } finally {
-          stopKeepAlive();
-        }
-      } else {
-        // Handle normal response
-        const response = await openai.chat.completions.create(
-          { ...requestPayload, stream: false },
-          { signal: imageController?.signal }
-        );
-
-        const responseModelName = response.model ?? modelName;
-        const openrouterProviderName = get(response, 'provider', '');
-
-        res.json(response);
-        const duration = Date.now() - start;
-
-        finalizeAIGatewayLog(logP, async (log) => {
-          const primaryChoice =
-            response.choices?.find((choice) => choice?.index === 0) ??
-            response.choices?.[0];
-          const content = get(response, ['choices', 0, 'message', 'content']);
-          const finishReason = normalizeAIGatewayFinishReason(
-            primaryChoice?.finish_reason
-          );
-          const normalizedUsage = getAIGatewayUsage(response.usage);
-
-          const [inputToken, outputToken] = await Promise.all([
-            normalizedUsage.inputToken ||
-              calcMessagesToken(messages, modelName),
-            normalizedUsage.outputToken ||
-              (typeof content === 'string'
-                ? calcOpenAIToken(content, modelName)
-                : Promise.resolve(0)),
-          ]);
-
-          const cacheReadInputToken = normalizedUsage.cacheReadInputToken;
-          const cacheWriteInputToken = normalizedUsage.cacheWriteInputToken;
-
-          const customPrice = options.isCustomRoute
-            ? calcAIGatewayCustomModelPrice({
-                inputToken,
-                outputToken,
-                cacheReadInputToken,
-                cacheWriteInputToken,
-                customModelStrategy: gatewayInfo?.customModelStrategy,
-                customModelInputPrice: gatewayInfo?.customModelInputPrice,
-                customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
-              })
-            : null;
-
-          const responseCost = get(response, ['usage', 'cost']);
-          const price =
-            responseCost !== undefined
-              ? new Prisma.Decimal(responseCost)
-              : modelProvider === 'openrouter' &&
-                  Boolean(openrouterProviderName)
-                ? await getOpenRouterCostDecimal(
-                    responseModelName,
-                    openrouterProviderName,
-                    inputToken,
-                    outputToken
-                  )
-                : customPrice
-                  ? customPrice
-                  : getLLMCostDecimalV2(
-                      modelProvider,
-                      modelPriceName,
-                      inputToken,
-                      outputToken,
-                      cacheReadInputToken,
-                      cacheWriteInputToken
-                    );
-
-          await updateAIGatewayLog(log, {
-            status: AIGatewayLogsStatus.Success,
-            finishReason,
-            inputToken,
-            outputToken,
-            cacheReadInputToken,
-            cacheWriteInputToken,
-            duration,
-            modelName: responseModelName,
-            price,
-            responsePayload: { ...response },
-          });
-
-          // Check quota alert after successful request
-          await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
-            (error) => {
-              logger.error('Error checking quota alert:', error);
-            }
-          );
-        });
-      }
-    } catch (cause) {
-      const status = getAIGatewayErrorStatusCode(cause);
-      // Providers can echo the inlined request in an error body.
-      const error = imagesPrepared
-        ? new Error(
-            cause instanceof Error &&
-              cause.message.length <= 512 &&
-              !/;base64,/i.test(cause.message)
-              ? cause.message
-              : `Cloudflare chat completion failed (status ${status}).`
-          )
-        : cause;
-      if (res.headersSent) {
-        writeAIGatewayStreamError(res, error);
-      } else if (!res.destroyed) {
-        res.status(status).json({
-          error: {
-            message: error instanceof Error ? error.message : 'Unknown error',
-            type: 'server_error',
-          },
-        });
-      }
-
-      const duration = Date.now() - start;
-      finalizeAIGatewayLog(logP, async (log) => {
-        console.error(
-          'OpenAI API error:',
-          log.requestPayload === null ? status : error
-        );
-        await updateAIGatewayLog(log, {
-          status: AIGatewayLogsStatus.Failed,
-          duration,
-          responsePayload: {
-            error: String(error),
-          },
-        });
-      });
-    } finally {
-      if (imageController) res.off('close', abortImages);
-      imageRequest?.release();
-    }
-  });
-}
-
-export function buildOpenAIResponsesHandler(
-  options: OpenaiHandlerOptions
-): RequestHandler {
-  return trackAIGatewayHandler(async (req, res) => {
-    const payload = openaiResponsesRequestSchema.parse(req.body);
-    const { stream } = payload;
-    const { workspaceId, gatewayId } = z
-      .object({
-        workspaceId: z.string(),
-        gatewayId: z.string(),
-      })
-      .parse(req.params);
-    const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
-    const { gatewayInfo, modelApiKey, userId } =
-      await resolveAIGatewayModelApiKey({
-        workspaceId,
-        gatewayId,
-        requestApiKey: apiKey,
-      });
-
-    const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
-    const baseUrl = customBaseUrl || options.baseUrl;
-    const modelName =
-      options.isCustomRoute && gatewayInfo?.customModelName
-        ? gatewayInfo?.customModelName
-        : payload.model;
-
-    const start = Date.now();
-    const modelProvider =
-      options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
-
-    const logP = trackAIGatewayPendingLog(
-      req,
-      createAIGatewayPendingLog({
-        workspaceId,
-        gatewayId,
-        modelName,
-        modelProvider,
-        stream: Boolean(stream),
-        requestPayload: payload,
-        userId,
-      })
-    );
-
-    try {
-      const Client = customBaseUrl ? CustomGatewayOpenAI : OpenAI;
-      const openai = new Client({
-        apiKey: modelApiKey,
-        baseURL: baseUrl,
-        defaultHeaders: {
-          ...options.header?.(req),
-          ...buildAIGatewayForwardHeaders(req),
-        },
-      });
-      const modelPriceName = options.modelPriceName
-        ? options.modelPriceName(modelName)
-        : modelName;
-
-      promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
-
-      const requestPayload = {
-        ...payload,
-        model: modelName,
-      };
-
-      if (stream) {
-        setAIGatewayStreamHeaders(res);
-        const stopKeepAlive = startAIGatewayStreamKeepAlive(res, {
-          writeInitial: true,
-        });
-
-        try {
-          const responseStream = await (openai as any).responses.create({
-            ...requestPayload,
-            stream: true,
-          });
-
-          let outputContent = '';
-          let ttft = -1;
-          let terminalResponse: any;
-          let terminalEventType: string | undefined;
-          let responseModelName = modelName;
-          let status: AIGatewayLogsStatus = AIGatewayLogsStatus.Success;
-
-          for await (const event of responseStream) {
-            if (ttft === -1) {
-              ttft = Date.now() - start;
-            }
-
-            outputContent += getOpenAIResponsesStreamDelta(event);
-            const response = getOpenAIResponsesTerminalResponse(event);
-            if (response) {
-              terminalResponse = response;
-              terminalEventType = event.type;
-              responseModelName = response.model ?? responseModelName;
-              if (
-                event.type === 'response.failed' ||
-                event.type === 'response.incomplete' ||
-                ['failed', 'incomplete', 'cancelled'].includes(response.status)
-              ) {
-                status = AIGatewayLogsStatus.Failed;
-              }
-            }
-
-            res.write(`data: ${JSON.stringify(event)}\n\n`);
-
-            if (res.flush) {
-              res.flush();
-            }
-          }
-
-          res.write('data: [DONE]\n\n');
-          res.end();
-          const duration = Date.now() - start;
-
-          finalizeAIGatewayLog(logP, async (log) => {
-            const finalOutputContent =
-              getOpenAIResponsesOutputText(terminalResponse) || outputContent;
-            const usage = getOpenAIResponsesUsage(terminalResponse);
-            const [inputToken, outputToken] = await Promise.all([
-              usage.inputToken ||
-                calcOpenAIToken(
-                  stringifyResponseInput(payload.input),
-                  modelName
-                ),
-              usage.outputToken ||
-                calcOpenAIToken(finalOutputContent, modelName),
-            ]);
-
-            const customPrice = options.isCustomRoute
-              ? calcAIGatewayCustomModelPrice({
+        const responseCost = get(usage, 'cost');
+        const price =
+          responseCost !== undefined
+            ? new Prisma.Decimal(responseCost)
+            : modelProvider === 'openrouter' && Boolean(openrouterProviderName)
+              ? await getOpenRouterCostDecimal(
+                  responseModelName,
+                  openrouterProviderName,
                   inputToken,
-                  outputToken,
-                  cacheReadInputToken: usage.cacheReadInputToken,
-                  cacheWriteInputToken: usage.cacheWriteInputToken,
-                  customModelStrategy: gatewayInfo?.customModelStrategy,
-                  customModelInputPrice: gatewayInfo?.customModelInputPrice,
-                  customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
-                })
-              : null;
-            const responseCost = get(terminalResponse, ['usage', 'cost']);
-            const price =
-              responseCost !== undefined
-                ? new Prisma.Decimal(responseCost)
-                : customPrice
-                  ? customPrice
-                  : getLLMCostDecimalV2(
-                      modelProvider,
-                      modelPriceName,
-                      inputToken,
-                      outputToken,
-                      usage.cacheReadInputToken,
-                      usage.cacheWriteInputToken
-                    );
-            const tpot = calcAIGatewayTpot({
-              stream: true,
-              status,
-              duration,
-              ttft,
-              outputToken,
-            });
-            const finishReason = getOpenAIResponsesFinishReason(
-              terminalResponse,
-              {
-                terminalEventType,
-              }
-            );
-
-            await updateAIGatewayLog(log, {
-              status,
-              finishReason,
-              modelName: responseModelName,
-              inputToken,
-              outputToken,
-              cacheReadInputToken: usage.cacheReadInputToken,
-              cacheWriteInputToken: usage.cacheWriteInputToken,
-              duration,
-              ttft,
-              tpot,
-              price,
-              responsePayload: {
-                content: finalOutputContent,
-                response: terminalResponse ?? {},
-              },
-            });
-
-            await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
-              (error) => {
-                logger.error('Error checking quota alert:', error);
-              }
-            );
-          });
-        } finally {
-          stopKeepAlive();
-        }
-      } else {
-        const response = await (openai as any).responses.create({
-          ...requestPayload,
-          stream: false,
-        });
-
-        const responseModelName = response.model ?? modelName;
-
-        res.json(response);
-        const duration = Date.now() - start;
-
-        finalizeAIGatewayLog(logP, async (log) => {
-          const outputContent = getOpenAIResponsesOutputText(response);
-          const finishReason = getOpenAIResponsesFinishReason(response);
-          const usage = getOpenAIResponsesUsage(response);
-          const [inputToken, outputToken] = await Promise.all([
-            usage.inputToken ||
-              calcOpenAIToken(stringifyResponseInput(payload.input), modelName),
-            usage.outputToken || calcOpenAIToken(outputContent, modelName),
-          ]);
-
-          const customPrice = options.isCustomRoute
-            ? calcAIGatewayCustomModelPrice({
-                inputToken,
-                outputToken,
-                cacheReadInputToken: usage.cacheReadInputToken,
-                cacheWriteInputToken: usage.cacheWriteInputToken,
-                customModelStrategy: gatewayInfo?.customModelStrategy,
-                customModelInputPrice: gatewayInfo?.customModelInputPrice,
-                customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
-              })
-            : null;
-          const responseCost = get(response, ['usage', 'cost']);
-          const price =
-            responseCost !== undefined
-              ? new Prisma.Decimal(responseCost)
+                  outputToken
+                )
               : customPrice
                 ? customPrice
                 : getLLMCostDecimalV2(
@@ -1662,56 +1273,503 @@ export function buildOpenAIResponsesHandler(
                     modelPriceName,
                     inputToken,
                     outputToken,
-                    usage.cacheReadInputToken,
-                    usage.cacheWriteInputToken
+                    cacheReadInputToken,
+                    cacheWriteInputToken
+                  );
+        const tpot = calcAIGatewayTpot({
+          stream: true,
+          status: AIGatewayLogsStatus.Success,
+          duration,
+          ttft,
+          outputToken,
+        });
+
+        await updateAIGatewayLog(log, {
+          status: AIGatewayLogsStatus.Success,
+          finishReason,
+          modelName: responseModelName,
+          inputToken,
+          outputToken,
+          cacheReadInputToken,
+          cacheWriteInputToken,
+          duration,
+          ttft,
+          tpot,
+          price,
+          responsePayload: {
+            ...responseMetadata,
+            choices,
+            content: outputContent,
+            usage,
+            provider: openrouterProviderName,
+            ...(firstMessage?.tool_calls && {
+              tool_calls: firstMessage.tool_calls,
+            }),
+          },
+        });
+
+        // Check quota alert after successful request
+        await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          (error) => {
+            logger.error('Error checking quota alert:', error);
+          }
+        );
+      });
+    } else {
+      // Handle normal response
+      const response = await openai.chat.completions.create(
+        { ...requestPayload, stream: false },
+        { signal: imageController?.signal ?? sink.signal }
+      );
+
+      const responseModelName = response.model ?? modelName;
+      const openrouterProviderName = get(response, 'provider', '');
+
+      sink.onJsonResponse(response);
+      const duration = Date.now() - start;
+
+      finalizeAIGatewayLog(logP, async (log) => {
+        const primaryChoice =
+          response.choices?.find((choice) => choice?.index === 0) ??
+          response.choices?.[0];
+        const content = get(response, ['choices', 0, 'message', 'content']);
+        const finishReason = normalizeAIGatewayFinishReason(
+          primaryChoice?.finish_reason
+        );
+        const normalizedUsage = getAIGatewayUsage(response.usage);
+
+        const [inputToken, outputToken] = await Promise.all([
+          normalizedUsage.inputToken || calcMessagesToken(messages, modelName),
+          normalizedUsage.outputToken ||
+            (typeof content === 'string'
+              ? calcOpenAIToken(content, modelName)
+              : Promise.resolve(0)),
+        ]);
+
+        const cacheReadInputToken = normalizedUsage.cacheReadInputToken;
+        const cacheWriteInputToken = normalizedUsage.cacheWriteInputToken;
+
+        const customPrice = options.isCustomRoute
+          ? calcAIGatewayCustomModelPrice({
+              inputToken,
+              outputToken,
+              cacheReadInputToken,
+              cacheWriteInputToken,
+              customModelStrategy: gatewayInfo?.customModelStrategy,
+              customModelInputPrice: gatewayInfo?.customModelInputPrice,
+              customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
+            })
+          : null;
+
+        const responseCost = get(response, ['usage', 'cost']);
+        const price =
+          responseCost !== undefined
+            ? new Prisma.Decimal(responseCost)
+            : modelProvider === 'openrouter' && Boolean(openrouterProviderName)
+              ? await getOpenRouterCostDecimal(
+                  responseModelName,
+                  openrouterProviderName,
+                  inputToken,
+                  outputToken
+                )
+              : customPrice
+                ? customPrice
+                : getLLMCostDecimalV2(
+                    modelProvider,
+                    modelPriceName,
+                    inputToken,
+                    outputToken,
+                    cacheReadInputToken,
+                    cacheWriteInputToken
                   );
 
-          await updateAIGatewayLog(log, {
-            status: AIGatewayLogsStatus.Success,
-            finishReason,
-            inputToken,
-            outputToken,
-            cacheReadInputToken: usage.cacheReadInputToken,
-            cacheWriteInputToken: usage.cacheWriteInputToken,
-            duration,
-            modelName: responseModelName,
-            price,
-            responsePayload: { ...response },
-          });
-
-          await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
-            (error) => {
-              logger.error('Error checking quota alert:', error);
-            }
-          );
-        });
-      }
-    } catch (error) {
-      if (res.headersSent) {
-        writeAIGatewayStreamError(res, error);
-      } else {
-        res.status(getAIGatewayErrorStatusCode(error)).json({
-          error: {
-            message: error instanceof Error ? error.message : 'Unknown error',
-            type: 'server_error',
-          },
-        });
-      }
-
-      const duration = Date.now() - start;
-      finalizeAIGatewayLog(logP, async (log) => {
-        console.error(
-          'OpenAI Responses API error:',
-          log.requestPayload === null ? getAIGatewayErrorStatusCode(error) : error
-        );
         await updateAIGatewayLog(log, {
-          status: AIGatewayLogsStatus.Failed,
+          status: AIGatewayLogsStatus.Success,
+          finishReason,
+          inputToken,
+          outputToken,
+          cacheReadInputToken,
+          cacheWriteInputToken,
           duration,
+          modelName: responseModelName,
+          price,
+          responsePayload: { ...response },
+        });
+
+        // Check quota alert after successful request
+        await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          (error) => {
+            logger.error('Error checking quota alert:', error);
+          }
+        );
+      });
+    }
+  } catch (cause) {
+    const status = getAIGatewayErrorStatusCode(cause);
+    // Providers can echo the inlined request in an error body.
+    const error = imagesPrepared
+      ? new Error(
+          cause instanceof Error &&
+            cause.message.length <= 512 &&
+            !/;base64,/i.test(cause.message)
+            ? cause.message
+            : `Cloudflare chat completion failed (status ${status}).`
+        )
+      : cause;
+
+    sink.onError({
+      statusCode: status,
+      error,
+      message: error instanceof Error ? error.message : 'Unknown error',
+    });
+
+    const duration = Date.now() - start;
+    finalizeAIGatewayLog(logP, async (log) => {
+      console.error(
+        'OpenAI API error:',
+        log.requestPayload === null ? status : error
+      );
+      await updateAIGatewayLog(log, {
+        status: AIGatewayLogsStatus.Failed,
+        duration,
+        responsePayload: {
+          error: String(error),
+        },
+      });
+    });
+  } finally {
+    detachImageDisconnect?.();
+    sink.signal?.removeEventListener('abort', abortImages);
+    imageRequest?.release();
+  }
+}
+
+export function buildOpenAIHandler(
+  options: OpenaiHandlerOptions
+): RequestHandler {
+  return trackAIGatewayHandler(async (req, res) => {
+    const sink = createDirectExpressAIGatewaySink({
+      res,
+      protocol: 'openai-chat',
+      stream: req.body?.stream === true,
+      transport: directExpressStreamTransport,
+    });
+    try {
+      await executeOpenAIChatGatewayAttempt(req, options, sink);
+    } finally {
+      sink.dispose();
+    }
+  });
+}
+
+export async function executeOpenAIResponsesGatewayAttempt(
+  req: Request,
+  options: OpenaiHandlerOptions,
+  sink: AIGatewayResponseSink
+): Promise<void> {
+  const payload = openaiResponsesRequestSchema.parse(req.body);
+  const { stream } = payload;
+  const { workspaceId, gatewayId } = z
+    .object({
+      workspaceId: z.string(),
+      gatewayId: z.string(),
+    })
+    .parse(req.params);
+  const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
+  const { gatewayInfo, modelApiKey, userId } =
+    await resolveAIGatewayModelApiKey({
+      workspaceId,
+      gatewayId,
+      requestApiKey: apiKey,
+    });
+
+  const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
+  const baseUrl = customBaseUrl || options.baseUrl;
+  const modelName =
+    options.isCustomRoute && gatewayInfo?.customModelName
+      ? gatewayInfo?.customModelName
+      : payload.model;
+
+  const start = Date.now();
+  const modelProvider =
+    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
+
+  const logP = trackAIGatewayPendingLog(
+    req,
+    createAIGatewayPendingLog({
+      workspaceId,
+      gatewayId,
+      modelName,
+      modelProvider,
+      stream: Boolean(stream),
+      requestPayload: payload,
+      userId,
+    })
+  );
+
+  try {
+    const Client = customBaseUrl ? CustomGatewayOpenAI : OpenAI;
+    const openai = new Client({
+      apiKey: modelApiKey,
+      baseURL: baseUrl,
+      defaultHeaders: {
+        ...options.header?.(req),
+        ...buildAIGatewayForwardHeaders(req),
+      },
+    });
+    const modelPriceName = options.modelPriceName
+      ? options.modelPriceName(modelName)
+      : modelName;
+
+    promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
+
+    const requestPayload = {
+      ...payload,
+      model: modelName,
+    };
+
+    if (stream) {
+      sink.onStreamStart?.();
+
+      const responseStream = await (openai as any).responses.create(
+        {
+          ...requestPayload,
+          stream: true,
+        },
+        ...(sink.signal ? [{ signal: sink.signal }] : [])
+      );
+
+      const abortResponseStream = () => {
+        (
+          responseStream as { controller?: AbortController }
+        ).controller?.abort();
+      };
+      sink.signal?.addEventListener('abort', abortResponseStream, {
+        once: true,
+      });
+
+      let outputContent = '';
+      let ttft = -1;
+      let terminalResponse: any;
+      let terminalEventType: string | undefined;
+      let responseModelName = modelName;
+      let status: AIGatewayLogsStatus = AIGatewayLogsStatus.Success;
+
+      try {
+        for await (const event of responseStream) {
+          if (ttft === -1) {
+            ttft = Date.now() - start;
+          }
+
+          outputContent += getOpenAIResponsesStreamDelta(event);
+          const response = getOpenAIResponsesTerminalResponse(event);
+          if (response) {
+            terminalResponse = response;
+            terminalEventType = event.type;
+            responseModelName = response.model ?? responseModelName;
+            if (
+              event.type === 'response.failed' ||
+              event.type === 'response.incomplete' ||
+              ['failed', 'incomplete', 'cancelled'].includes(response.status)
+            ) {
+              status = AIGatewayLogsStatus.Failed;
+            }
+          }
+
+          sink.onStreamChunk(
+            `data: ${JSON.stringify(event)}\n\n`,
+            classifyAIGatewayStreamEvent('openai-responses', event)
+          );
+        }
+      } finally {
+        sink.signal?.removeEventListener('abort', abortResponseStream);
+      }
+
+      if (sink.signal?.aborted) {
+        throw sink.signal.reason ?? new Error('Request aborted');
+      }
+
+      sink.onStreamEnd('data: [DONE]\n\n');
+      const duration = Date.now() - start;
+
+      finalizeAIGatewayLog(logP, async (log) => {
+        const finalOutputContent =
+          getOpenAIResponsesOutputText(terminalResponse) || outputContent;
+        const usage = getOpenAIResponsesUsage(terminalResponse);
+        const [inputToken, outputToken] = await Promise.all([
+          usage.inputToken ||
+            calcOpenAIToken(stringifyResponseInput(payload.input), modelName),
+          usage.outputToken || calcOpenAIToken(finalOutputContent, modelName),
+        ]);
+
+        const customPrice = options.isCustomRoute
+          ? calcAIGatewayCustomModelPrice({
+              inputToken,
+              outputToken,
+              cacheReadInputToken: usage.cacheReadInputToken,
+              cacheWriteInputToken: usage.cacheWriteInputToken,
+              customModelStrategy: gatewayInfo?.customModelStrategy,
+              customModelInputPrice: gatewayInfo?.customModelInputPrice,
+              customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
+            })
+          : null;
+        const responseCost = get(terminalResponse, ['usage', 'cost']);
+        const price =
+          responseCost !== undefined
+            ? new Prisma.Decimal(responseCost)
+            : customPrice
+              ? customPrice
+              : getLLMCostDecimalV2(
+                  modelProvider,
+                  modelPriceName,
+                  inputToken,
+                  outputToken,
+                  usage.cacheReadInputToken,
+                  usage.cacheWriteInputToken
+                );
+        const tpot = calcAIGatewayTpot({
+          stream: true,
+          status,
+          duration,
+          ttft,
+          outputToken,
+        });
+        const finishReason = getOpenAIResponsesFinishReason(terminalResponse, {
+          terminalEventType,
+        });
+
+        await updateAIGatewayLog(log, {
+          status,
+          finishReason,
+          modelName: responseModelName,
+          inputToken,
+          outputToken,
+          cacheReadInputToken: usage.cacheReadInputToken,
+          cacheWriteInputToken: usage.cacheWriteInputToken,
+          duration,
+          ttft,
+          tpot,
+          price,
           responsePayload: {
-            error: String(error),
+            content: finalOutputContent,
+            response: terminalResponse ?? {},
           },
         });
+
+        await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          (error) => {
+            logger.error('Error checking quota alert:', error);
+          }
+        );
       });
+    } else {
+      const response = await (openai as any).responses.create(
+        {
+          ...requestPayload,
+          stream: false,
+        },
+        ...(sink.signal ? [{ signal: sink.signal }] : [])
+      );
+
+      const responseModelName = response.model ?? modelName;
+
+      sink.onJsonResponse(response);
+      const duration = Date.now() - start;
+
+      finalizeAIGatewayLog(logP, async (log) => {
+        const outputContent = getOpenAIResponsesOutputText(response);
+        const finishReason = getOpenAIResponsesFinishReason(response);
+        const usage = getOpenAIResponsesUsage(response);
+        const [inputToken, outputToken] = await Promise.all([
+          usage.inputToken ||
+            calcOpenAIToken(stringifyResponseInput(payload.input), modelName),
+          usage.outputToken || calcOpenAIToken(outputContent, modelName),
+        ]);
+
+        const customPrice = options.isCustomRoute
+          ? calcAIGatewayCustomModelPrice({
+              inputToken,
+              outputToken,
+              cacheReadInputToken: usage.cacheReadInputToken,
+              cacheWriteInputToken: usage.cacheWriteInputToken,
+              customModelStrategy: gatewayInfo?.customModelStrategy,
+              customModelInputPrice: gatewayInfo?.customModelInputPrice,
+              customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
+            })
+          : null;
+        const responseCost = get(response, ['usage', 'cost']);
+        const price =
+          responseCost !== undefined
+            ? new Prisma.Decimal(responseCost)
+            : customPrice
+              ? customPrice
+              : getLLMCostDecimalV2(
+                  modelProvider,
+                  modelPriceName,
+                  inputToken,
+                  outputToken,
+                  usage.cacheReadInputToken,
+                  usage.cacheWriteInputToken
+                );
+
+        await updateAIGatewayLog(log, {
+          status: AIGatewayLogsStatus.Success,
+          finishReason,
+          inputToken,
+          outputToken,
+          cacheReadInputToken: usage.cacheReadInputToken,
+          cacheWriteInputToken: usage.cacheWriteInputToken,
+          duration,
+          modelName: responseModelName,
+          price,
+          responsePayload: { ...response },
+        });
+
+        await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          (error) => {
+            logger.error('Error checking quota alert:', error);
+          }
+        );
+      });
+    }
+  } catch (error) {
+    sink.onError({
+      statusCode: getAIGatewayErrorStatusCode(error),
+      error,
+      message: error instanceof Error ? error.message : 'Unknown error',
+    });
+
+    const duration = Date.now() - start;
+    finalizeAIGatewayLog(logP, async (log) => {
+      console.error(
+        'OpenAI Responses API error:',
+        log.requestPayload === null ? getAIGatewayErrorStatusCode(error) : error
+      );
+      await updateAIGatewayLog(log, {
+        status: AIGatewayLogsStatus.Failed,
+        duration,
+        responsePayload: {
+          error: String(error),
+        },
+      });
+    });
+  }
+}
+
+export function buildOpenAIResponsesHandler(
+  options: OpenaiHandlerOptions
+): RequestHandler {
+  return trackAIGatewayHandler(async (req, res) => {
+    const sink = createDirectExpressAIGatewaySink({
+      res,
+      protocol: 'openai-responses',
+      stream: req.body?.stream === true,
+      transport: directExpressStreamTransport,
+    });
+    try {
+      await executeOpenAIResponsesGatewayAttempt(req, options, sink);
+    } finally {
+      sink.dispose();
     }
   });
 }
@@ -1865,7 +1923,7 @@ export const anthropicRequestSchema = z
 
 const DEFAULT_ANTHROPIC_VERSION = '2023-06-01';
 
-interface AnthropicHandlerOptions {
+export interface AnthropicHandlerOptions {
   baseUrl?: string;
   modelProvider?: string;
   isCustomRoute?: boolean;
@@ -1873,465 +1931,482 @@ interface AnthropicHandlerOptions {
   fetch?: typeof globalThis.fetch;
 }
 
+export async function executeAnthropicGatewayAttempt(
+  req: Request,
+  options: AnthropicHandlerOptions,
+  sink: AIGatewayResponseSink
+): Promise<void> {
+  const payload = anthropicRequestSchema.parse(req.body);
+  const { stream } = payload;
+  const { workspaceId, gatewayId } = z
+    .object({
+      workspaceId: z.string(),
+      gatewayId: z.string(),
+    })
+    .parse(req.params);
+
+  // Anthropic uses x-api-key header, fall back to Authorization Bearer
+  const apiKey =
+    (req.headers['x-api-key'] as string) ??
+    (req.headers.authorization ?? '').replace('Bearer ', '');
+  const { gatewayInfo, modelApiKey, userId } =
+    await resolveAIGatewayModelApiKey({
+      workspaceId,
+      gatewayId,
+      requestApiKey: apiKey,
+    });
+
+  const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
+  const baseUrl = customBaseUrl || options.baseUrl;
+  const modelName =
+    options.isCustomRoute && gatewayInfo?.customModelName
+      ? gatewayInfo?.customModelName
+      : payload.model;
+
+  const start = Date.now();
+  const modelProvider =
+    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'anthropic');
+
+  const logP = trackAIGatewayPendingLog(
+    req,
+    createAIGatewayPendingLog({
+      workspaceId,
+      gatewayId,
+      modelName,
+      modelProvider,
+      stream,
+      requestPayload: payload,
+      userId,
+    })
+  );
+
+  let atEventBoundary = true;
+  let lineHasContent = false;
+  let previousCR = false;
+
+  try {
+    promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
+
+    const upstreamUrl = `${baseUrl}/messages`;
+    const fetchImpl = options.fetch ?? (customBaseUrl ? fetchAIGatewayUrl : fetch);
+    const anthropicVersion =
+      (req.headers['anthropic-version'] as string) || DEFAULT_ANTHROPIC_VERSION;
+
+    const requestPayload = {
+      ...payload,
+      model: modelName,
+    };
+
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      'x-api-key': modelApiKey,
+      'anthropic-version': anthropicVersion,
+      ...options.header?.(req),
+      ...buildAIGatewayForwardHeaders(req),
+    };
+
+    // Forward anthropic-beta header if present
+    const betaHeader = req.headers['anthropic-beta'];
+    if (betaHeader) {
+      headers['anthropic-beta'] = String(betaHeader);
+    }
+
+    if (stream) {
+      sink.onStreamStart?.({
+        // A trailing CR may still be the first half of a CRLF.
+        canWriteHeartbeat: () => atEventBoundary && !previousCR,
+      });
+    }
+
+    const upstreamResponse = await fetchImpl(upstreamUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(requestPayload),
+      ...(sink.signal && { signal: sink.signal }),
+    });
+
+    if (!upstreamResponse.ok) {
+      const errorBody = await upstreamResponse.text();
+
+      sink.onError({
+        statusCode: upstreamResponse.status,
+        error: new Error(errorBody),
+        message: errorBody,
+        contentType:
+          upstreamResponse.headers.get('content-type') || 'application/json',
+        rawBody: errorBody,
+      });
+
+      const duration = Date.now() - start;
+      finalizeAIGatewayLog(logP, async (log) => {
+        await updateAIGatewayLog(log, {
+          status: AIGatewayLogsStatus.Failed,
+          duration,
+          responsePayload: { error: errorBody },
+        });
+      });
+      return;
+    }
+
+    if (stream) {
+      let inputTokens = 0;
+      let outputTokens = 0;
+      let cacheReadInputTokens = 0;
+      let cacheWriteInputTokens = 0;
+      let outputContent = '';
+      let ttft = -1;
+      let responseModelName = modelName;
+      let responseCost: number | undefined;
+      let stopReason: unknown;
+      let usage: Record<string, any> | undefined;
+      let streamUsage = getAIGatewayUsage(undefined);
+      const responseMetadata: Record<string, any> = {};
+      const toolUseBlocks = new Map<number, Record<string, any>>();
+      const toolUseInputJson = new Map<number, string>();
+
+      const body = upstreamResponse.body;
+      if (!body) {
+        throw new Error('No response body from upstream');
+      }
+
+      const reader = body.getReader();
+      const decoder = new TextDecoder();
+      let chunkSignals: AIGatewayStreamEventSignals = {};
+      const sseParser = createSSETextEventParser(
+        ({ eventType, data: rawData }) => {
+          const trimmed = rawData.trim();
+          if (!trimmed || trimmed === '[DONE]') {
+            return;
+          }
+
+          let data: any;
+          try {
+            data = JSON.parse(trimmed);
+          } catch {
+            return;
+          }
+
+          const effectiveEventType =
+            eventType || (typeof data?.type === 'string' ? data.type : '');
+          chunkSignals = mergeAIGatewayStreamEventSignals(
+            chunkSignals,
+            classifyAIGatewayStreamEvent('anthropic-messages', data, {
+              eventType: effectiveEventType,
+            })
+          );
+
+          if (effectiveEventType === 'message_start' && data.message) {
+            Object.assign(responseMetadata, data.message);
+            responseModelName = data.message.model || responseModelName;
+            if (data.message.stop_reason) {
+              stopReason = data.message.stop_reason;
+            }
+            usage = {
+              ...(usage ?? {}),
+              ...(data.message.usage ?? {}),
+            };
+            streamUsage = mergeAIGatewayStreamUsage(
+              streamUsage,
+              data.message.usage
+            );
+            inputTokens = streamUsage.inputToken;
+            outputTokens = streamUsage.outputToken;
+            cacheReadInputTokens = streamUsage.cacheReadInputToken;
+            cacheWriteInputTokens = streamUsage.cacheWriteInputToken;
+            responseCost = data.message.usage?.cost ?? responseCost;
+          } else if (
+            effectiveEventType === 'content_block_start' &&
+            Number.isInteger(data.index) &&
+            (data.content_block?.type === 'tool_use' ||
+              data.content_block?.type === 'server_tool_use')
+          ) {
+            toolUseBlocks.set(data.index, data.content_block);
+          } else if (effectiveEventType === 'content_block_delta') {
+            if (ttft === -1) {
+              ttft = Date.now() - start;
+            }
+            if (data.delta?.type === 'text_delta') {
+              outputContent += data.delta.text || '';
+            } else if (
+              Number.isInteger(data.index) &&
+              data.delta?.type === 'input_json_delta' &&
+              typeof data.delta.partial_json === 'string'
+            ) {
+              toolUseInputJson.set(
+                data.index,
+                (toolUseInputJson.get(data.index) ?? '') +
+                  data.delta.partial_json
+              );
+            }
+          } else if (effectiveEventType === 'message_delta') {
+            Object.assign(responseMetadata, data.delta);
+            if (data.delta?.stop_reason) {
+              stopReason = data.delta.stop_reason;
+            }
+            usage = {
+              ...(usage ?? {}),
+              ...(data.usage ?? {}),
+            };
+            streamUsage = mergeAIGatewayStreamUsage(streamUsage, data.usage);
+            inputTokens = streamUsage.inputToken;
+            outputTokens = streamUsage.outputToken;
+            cacheReadInputTokens = streamUsage.cacheReadInputToken;
+            cacheWriteInputTokens = streamUsage.cacheWriteInputToken;
+            responseCost = data.usage?.cost ?? responseCost;
+          } else if (effectiveEventType === 'error') {
+            responseMetadata.error = data.error ?? data;
+          }
+        }
+      );
+
+      const cancelReader = () => {
+        void reader.cancel().catch(() => {});
+      };
+      sink.signal?.addEventListener('abort', cancelReader, { once: true });
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            if (sink.signal?.aborted) {
+              throw sink.signal.reason ?? new Error('Request aborted');
+            }
+            if (!atEventBoundary) {
+              throw new Error('Anthropic upstream stream ended mid-event');
+            }
+            const trailingText = decoder.decode();
+            if (trailingText) {
+              sseParser.push(trailingText);
+            }
+            sseParser.finish();
+            break;
+          }
+
+          const text = decoder.decode(value, { stream: true });
+          // Track framing bytes only; retain neither events nor JSON here.
+          // Scan bytes so a buffered partial UTF-8 character also blocks pings.
+          for (const byte of value) {
+            if (byte === 10 && previousCR) {
+              previousCR = false;
+              continue;
+            }
+            if (byte === 10 || byte === 13) {
+              atEventBoundary = !lineHasContent;
+              lineHasContent = false;
+              previousCR = byte === 13;
+            } else {
+              atEventBoundary = false;
+              lineHasContent = true;
+              previousCR = false;
+            }
+          }
+
+          chunkSignals = {};
+          sseParser.push(text);
+          sink.onStreamChunk(text, chunkSignals);
+        }
+      } finally {
+        sink.signal?.removeEventListener('abort', cancelReader);
+        reader.releaseLock();
+      }
+
+      sink.onStreamEnd();
+      const duration = Date.now() - start;
+      const status = responseMetadata.error
+        ? AIGatewayLogsStatus.Failed
+        : AIGatewayLogsStatus.Success;
+      const toolUse = [...toolUseBlocks.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([index, block]) => {
+          const inputJson = toolUseInputJson.get(index);
+          if (!inputJson) {
+            return block;
+          }
+
+          try {
+            return { ...block, input: JSON.parse(inputJson) };
+          } catch {
+            return { ...block, input_json: inputJson };
+          }
+        });
+
+      finalizeAIGatewayLog(logP, async (log) => {
+        const customPrice = options.isCustomRoute
+          ? calcAIGatewayCustomModelPrice({
+              inputToken: inputTokens,
+              outputToken: outputTokens,
+              cacheReadInputToken: cacheReadInputTokens,
+              cacheWriteInputToken: cacheWriteInputTokens,
+              customModelStrategy: gatewayInfo?.customModelStrategy,
+              customModelInputPrice: gatewayInfo?.customModelInputPrice,
+              customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
+            })
+          : null;
+
+        const price =
+          responseCost !== undefined
+            ? new Prisma.Decimal(responseCost)
+            : customPrice
+              ? customPrice
+              : getLLMCostDecimalV2(
+                  modelProvider,
+                  modelName,
+                  inputTokens,
+                  outputTokens,
+                  cacheReadInputTokens,
+                  cacheWriteInputTokens
+                );
+        const tpot = calcAIGatewayTpot({
+          stream: true,
+          status,
+          duration,
+          ttft,
+          outputToken: outputTokens,
+        });
+        const finishReason = normalizeAIGatewayFinishReason(
+          stopReason ?? responseMetadata.stop_reason
+        );
+
+        await updateAIGatewayLog(log, {
+          status,
+          finishReason,
+          modelName: responseModelName,
+          inputToken: inputTokens,
+          outputToken: outputTokens,
+          cacheReadInputToken: cacheReadInputTokens,
+          cacheWriteInputToken: cacheWriteInputTokens,
+          duration,
+          ttft,
+          tpot,
+          price,
+          responsePayload: {
+            ...responseMetadata,
+            content: outputContent,
+            usage: {
+              ...usage,
+            },
+            ...(toolUse.length > 0 && { tool_use: toolUse }),
+          },
+        });
+
+        await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          (error) => {
+            logger.error('Error checking quota alert:', error);
+          }
+        );
+      });
+    } else {
+      const responseBody = await upstreamResponse.json();
+
+      sink.onJsonResponse(responseBody);
+      const duration = Date.now() - start;
+
+      finalizeAIGatewayLog(logP, async (log) => {
+        const responseModelName = responseBody.model || modelName;
+        const finishReason = normalizeAIGatewayFinishReason(
+          responseBody.stop_reason
+        );
+        const usage = responseBody.usage;
+        const normalizedUsage = getAIGatewayUsage(usage);
+        const inputTokens = normalizedUsage.inputToken;
+        const outputTokens = normalizedUsage.outputToken;
+        const cacheReadInputTokens = normalizedUsage.cacheReadInputToken;
+        const cacheWriteInputTokens = normalizedUsage.cacheWriteInputToken;
+        const responseCost = usage?.cost;
+
+        const contentBlocks = responseBody.content || [];
+        const outputContent = contentBlocks
+          .filter((b: any) => b.type === 'text')
+          .map((b: any) => b.text)
+          .join('');
+
+        const customPrice = options.isCustomRoute
+          ? calcAIGatewayCustomModelPrice({
+              inputToken: inputTokens,
+              outputToken: outputTokens,
+              cacheReadInputToken: cacheReadInputTokens,
+              cacheWriteInputToken: cacheWriteInputTokens,
+              customModelStrategy: gatewayInfo?.customModelStrategy,
+              customModelInputPrice: gatewayInfo?.customModelInputPrice,
+              customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
+            })
+          : null;
+
+        const price =
+          responseCost !== undefined
+            ? new Prisma.Decimal(responseCost)
+            : customPrice
+              ? customPrice
+              : getLLMCostDecimalV2(
+                  modelProvider,
+                  modelName,
+                  inputTokens,
+                  outputTokens,
+                  cacheReadInputTokens,
+                  cacheWriteInputTokens
+                );
+
+        await updateAIGatewayLog(log, {
+          status: AIGatewayLogsStatus.Success,
+          finishReason,
+          modelName: responseModelName,
+          inputToken: inputTokens,
+          outputToken: outputTokens,
+          cacheReadInputToken: cacheReadInputTokens,
+          cacheWriteInputToken: cacheWriteInputTokens,
+          duration,
+          price,
+          responsePayload: {
+            content: outputContent,
+            usage,
+            response: responseBody,
+          },
+        });
+
+        await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
+          (error) => {
+            logger.error('Error checking quota alert:', error);
+          }
+        );
+      });
+    }
+  } catch (error) {
+    sink.onError({
+      statusCode: getAIGatewayErrorStatusCode(error),
+      error,
+      message: error instanceof Error ? error.message : 'Unknown error',
+      midEvent: !atEventBoundary || previousCR,
+    });
+
+    const duration = Date.now() - start;
+    finalizeAIGatewayLog(logP, async (log) => {
+      console.error(
+        'Anthropic proxy error:',
+        log.requestPayload === null ? getAIGatewayErrorStatusCode(error) : error
+      );
+      await updateAIGatewayLog(log, {
+        status: AIGatewayLogsStatus.Failed,
+        duration,
+        responsePayload: { error: String(error) },
+      });
+    });
+  }
+}
+
 export function buildAnthropicHandler(
   options: AnthropicHandlerOptions
 ): RequestHandler {
   return trackAIGatewayHandler(async (req, res) => {
-    const payload = anthropicRequestSchema.parse(req.body);
-    const { stream } = payload;
-    const { workspaceId, gatewayId } = z
-      .object({
-        workspaceId: z.string(),
-        gatewayId: z.string(),
-      })
-      .parse(req.params);
-
-    // Anthropic uses x-api-key header, fall back to Authorization Bearer
-    const apiKey =
-      (req.headers['x-api-key'] as string) ??
-      (req.headers.authorization ?? '').replace('Bearer ', '');
-    const { gatewayInfo, modelApiKey, userId } =
-      await resolveAIGatewayModelApiKey({
-        workspaceId,
-        gatewayId,
-        requestApiKey: apiKey,
-      });
-
-    const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
-    const baseUrl = customBaseUrl || options.baseUrl;
-    const modelName =
-      options.isCustomRoute && gatewayInfo?.customModelName
-        ? gatewayInfo?.customModelName
-        : payload.model;
-
-    const start = Date.now();
-    const modelProvider =
-      options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'anthropic');
-
-    const logP = trackAIGatewayPendingLog(
-      req,
-      createAIGatewayPendingLog({
-        workspaceId,
-        gatewayId,
-        modelName,
-        modelProvider,
-        stream,
-        requestPayload: payload,
-        userId,
-      })
-    );
-
-    let stopKeepAlive: (() => void) | undefined;
-    let atEventBoundary = true;
-    let lineHasContent = false;
-    let previousCR = false;
-
+    const sink = createDirectExpressAIGatewaySink({
+      res,
+      protocol: 'anthropic-messages',
+      stream: req.body?.stream === true,
+      transport: directExpressStreamTransport,
+    });
     try {
-      promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
-
-      const upstreamUrl = `${baseUrl}/messages`;
-      const fetchImpl = options.fetch ?? (customBaseUrl ? fetchAIGatewayUrl : fetch);
-      const anthropicVersion =
-        (req.headers['anthropic-version'] as string) ||
-        DEFAULT_ANTHROPIC_VERSION;
-
-      const requestPayload = {
-        ...payload,
-        model: modelName,
-      };
-
-      const headers: Record<string, string> = {
-        'content-type': 'application/json',
-        'x-api-key': modelApiKey,
-        'anthropic-version': anthropicVersion,
-        ...options.header?.(req),
-        ...buildAIGatewayForwardHeaders(req),
-      };
-
-      // Forward anthropic-beta header if present
-      const betaHeader = req.headers['anthropic-beta'];
-      if (betaHeader) {
-        headers['anthropic-beta'] = String(betaHeader);
-      }
-
-      if (stream) {
-        setAIGatewayStreamHeaders(res);
-        stopKeepAlive = startAIGatewayStreamKeepAlive(res, {
-          writeInitial: true,
-          // A trailing CR may still be the first half of a CRLF.
-          canWrite: () => atEventBoundary && !previousCR,
-        });
-      }
-
-      const upstreamResponse = await fetchImpl(upstreamUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(requestPayload),
-      });
-
-      if (!upstreamResponse.ok) {
-        const errorBody = await upstreamResponse.text();
-        stopKeepAlive?.();
-
-        if (stream && res.headersSent) {
-          writeAIGatewayAnthropicStreamError(res, new Error(errorBody));
-        } else {
-          res.status(upstreamResponse.status);
-          res.setHeader(
-            'content-type',
-            upstreamResponse.headers.get('content-type') || 'application/json'
-          );
-          res.end(errorBody);
-        }
-
-        const duration = Date.now() - start;
-        finalizeAIGatewayLog(logP, async (log) => {
-          await updateAIGatewayLog(log, {
-            status: AIGatewayLogsStatus.Failed,
-            duration,
-            responsePayload: { error: errorBody },
-          });
-        });
-        return;
-      }
-
-      if (stream) {
-        let inputTokens = 0;
-        let outputTokens = 0;
-        let cacheReadInputTokens = 0;
-        let cacheWriteInputTokens = 0;
-        let outputContent = '';
-        let ttft = -1;
-        let responseModelName = modelName;
-        let responseCost: number | undefined;
-        let stopReason: unknown;
-        let usage: Record<string, any> | undefined;
-        let streamUsage = getAIGatewayUsage(undefined);
-        const responseMetadata: Record<string, any> = {};
-        const toolUseBlocks = new Map<number, Record<string, any>>();
-        const toolUseInputJson = new Map<number, string>();
-
-        const body = upstreamResponse.body;
-        if (!body) {
-          throw new Error('No response body from upstream');
-        }
-
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let currentEventType = '';
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) {
-              if (!atEventBoundary) {
-                throw new Error('Anthropic upstream stream ended mid-event');
-              }
-              break;
-            }
-
-            const text = decoder.decode(value, { stream: true });
-            // Write raw SSE data directly to client
-            res.write(text);
-            // Track framing bytes only; retain neither events nor JSON here.
-            // Scan bytes so a buffered partial UTF-8 character also blocks pings.
-            for (const byte of value) {
-              if (byte === 10 && previousCR) {
-                previousCR = false;
-                continue;
-              }
-              if (byte === 10 || byte === 13) {
-                atEventBoundary = !lineHasContent;
-                lineHasContent = false;
-                previousCR = byte === 13;
-              } else {
-                atEventBoundary = false;
-                lineHasContent = true;
-                previousCR = false;
-              }
-            }
-            if (res.flush) {
-              res.flush();
-            }
-
-            // Parse SSE events from buffer for usage extraction
-            buffer += text;
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-              if (line.startsWith('event: ')) {
-                currentEventType = line.slice(7).trim();
-              } else if (line.startsWith('data: ') && currentEventType) {
-                try {
-                  const data = JSON.parse(line.slice(6));
-                  if (currentEventType === 'message_start' && data.message) {
-                    Object.assign(responseMetadata, data.message);
-                    responseModelName = data.message.model || responseModelName;
-                    if (data.message.stop_reason) {
-                      stopReason = data.message.stop_reason;
-                    }
-                    usage = {
-                      ...(usage ?? {}),
-                      ...(data.message.usage ?? {}),
-                    };
-                    streamUsage = mergeAIGatewayStreamUsage(
-                      streamUsage,
-                      data.message.usage
-                    );
-                    inputTokens = streamUsage.inputToken;
-                    outputTokens = streamUsage.outputToken;
-                    cacheReadInputTokens = streamUsage.cacheReadInputToken;
-                    cacheWriteInputTokens = streamUsage.cacheWriteInputToken;
-                    responseCost = data.message.usage?.cost ?? responseCost;
-                  } else if (
-                    currentEventType === 'content_block_start' &&
-                    Number.isInteger(data.index) &&
-                    (data.content_block?.type === 'tool_use' ||
-                      data.content_block?.type === 'server_tool_use')
-                  ) {
-                    toolUseBlocks.set(data.index, data.content_block);
-                  } else if (currentEventType === 'content_block_delta') {
-                    if (ttft === -1) {
-                      ttft = Date.now() - start;
-                    }
-                    if (data.delta?.type === 'text_delta') {
-                      outputContent += data.delta.text || '';
-                    } else if (
-                      Number.isInteger(data.index) &&
-                      data.delta?.type === 'input_json_delta' &&
-                      typeof data.delta.partial_json === 'string'
-                    ) {
-                      toolUseInputJson.set(
-                        data.index,
-                        (toolUseInputJson.get(data.index) ?? '') +
-                          data.delta.partial_json
-                      );
-                    }
-                  } else if (currentEventType === 'message_delta') {
-                    Object.assign(responseMetadata, data.delta);
-                    if (data.delta?.stop_reason) {
-                      stopReason = data.delta.stop_reason;
-                    }
-                    usage = {
-                      ...(usage ?? {}),
-                      ...(data.usage ?? {}),
-                    };
-                    streamUsage = mergeAIGatewayStreamUsage(
-                      streamUsage,
-                      data.usage
-                    );
-                    inputTokens = streamUsage.inputToken;
-                    outputTokens = streamUsage.outputToken;
-                    cacheReadInputTokens = streamUsage.cacheReadInputToken;
-                    cacheWriteInputTokens = streamUsage.cacheWriteInputToken;
-                    responseCost = data.usage?.cost ?? responseCost;
-                  } else if (currentEventType === 'error') {
-                    responseMetadata.error = data.error ?? data;
-                  }
-                } catch {
-                  // Skip non-JSON data lines
-                }
-                currentEventType = '';
-              }
-            }
-          }
-        } finally {
-          reader.releaseLock();
-        }
-
-        stopKeepAlive?.();
-        res.end();
-        const duration = Date.now() - start;
-        const status = responseMetadata.error
-          ? AIGatewayLogsStatus.Failed
-          : AIGatewayLogsStatus.Success;
-        const toolUse = [...toolUseBlocks.entries()]
-          .sort(([a], [b]) => a - b)
-          .map(([index, block]) => {
-            const inputJson = toolUseInputJson.get(index);
-            if (!inputJson) {
-              return block;
-            }
-
-            try {
-              return { ...block, input: JSON.parse(inputJson) };
-            } catch {
-              return { ...block, input_json: inputJson };
-            }
-          });
-
-        finalizeAIGatewayLog(logP, async (log) => {
-          const customPrice = options.isCustomRoute
-            ? calcAIGatewayCustomModelPrice({
-                inputToken: inputTokens,
-                outputToken: outputTokens,
-                cacheReadInputToken: cacheReadInputTokens,
-                cacheWriteInputToken: cacheWriteInputTokens,
-                customModelStrategy: gatewayInfo?.customModelStrategy,
-                customModelInputPrice: gatewayInfo?.customModelInputPrice,
-                customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
-              })
-            : null;
-
-          const price =
-            responseCost !== undefined
-              ? new Prisma.Decimal(responseCost)
-              : customPrice
-                ? customPrice
-                : getLLMCostDecimalV2(
-                    modelProvider,
-                    modelName,
-                    inputTokens,
-                    outputTokens,
-                    cacheReadInputTokens,
-                    cacheWriteInputTokens
-                  );
-          const tpot = calcAIGatewayTpot({
-            stream: true,
-            status,
-            duration,
-            ttft,
-            outputToken: outputTokens,
-          });
-          const finishReason = normalizeAIGatewayFinishReason(
-            stopReason ?? responseMetadata.stop_reason
-          );
-
-          await updateAIGatewayLog(log, {
-            status,
-            finishReason,
-            modelName: responseModelName,
-            inputToken: inputTokens,
-            outputToken: outputTokens,
-            cacheReadInputToken: cacheReadInputTokens,
-            cacheWriteInputToken: cacheWriteInputTokens,
-            duration,
-            ttft,
-            tpot,
-            price,
-            responsePayload: {
-              ...responseMetadata,
-              content: outputContent,
-              usage: {
-                ...usage,
-              },
-              ...(toolUse.length > 0 && { tool_use: toolUse }),
-            },
-          });
-
-          await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
-            (error) => {
-              logger.error('Error checking quota alert:', error);
-            }
-          );
-        });
-      } else {
-        const responseBody = await upstreamResponse.json();
-
-        res.json(responseBody);
-        const duration = Date.now() - start;
-
-        finalizeAIGatewayLog(logP, async (log) => {
-          const responseModelName = responseBody.model || modelName;
-          const finishReason = normalizeAIGatewayFinishReason(
-            responseBody.stop_reason
-          );
-          const usage = responseBody.usage;
-          const normalizedUsage = getAIGatewayUsage(usage);
-          const inputTokens = normalizedUsage.inputToken;
-          const outputTokens = normalizedUsage.outputToken;
-          const cacheReadInputTokens = normalizedUsage.cacheReadInputToken;
-          const cacheWriteInputTokens = normalizedUsage.cacheWriteInputToken;
-          const responseCost = usage?.cost;
-
-          const contentBlocks = responseBody.content || [];
-          const outputContent = contentBlocks
-            .filter((b: any) => b.type === 'text')
-            .map((b: any) => b.text)
-            .join('');
-
-          const customPrice = options.isCustomRoute
-            ? calcAIGatewayCustomModelPrice({
-                inputToken: inputTokens,
-                outputToken: outputTokens,
-                cacheReadInputToken: cacheReadInputTokens,
-                cacheWriteInputToken: cacheWriteInputTokens,
-                customModelStrategy: gatewayInfo?.customModelStrategy,
-                customModelInputPrice: gatewayInfo?.customModelInputPrice,
-                customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
-              })
-            : null;
-
-          const price =
-            responseCost !== undefined
-              ? new Prisma.Decimal(responseCost)
-              : customPrice
-                ? customPrice
-                : getLLMCostDecimalV2(
-                    modelProvider,
-                    modelName,
-                    inputTokens,
-                    outputTokens,
-                    cacheReadInputTokens,
-                    cacheWriteInputTokens
-                  );
-
-          await updateAIGatewayLog(log, {
-            status: AIGatewayLogsStatus.Success,
-            finishReason,
-            modelName: responseModelName,
-            inputToken: inputTokens,
-            outputToken: outputTokens,
-            cacheReadInputToken: cacheReadInputTokens,
-            cacheWriteInputToken: cacheWriteInputTokens,
-            duration,
-            price,
-            responsePayload: {
-              content: outputContent,
-              usage,
-              response: responseBody,
-            },
-          });
-
-          await checkQuotaAlert(workspaceId, gatewayId, Number(price)).catch(
-            (error) => {
-              logger.error('Error checking quota alert:', error);
-            }
-          );
-        });
-      }
-    } catch (error) {
-      stopKeepAlive?.();
-
-      if (!res.headersSent) {
-        res.status(500).json({
-          type: 'error',
-          error: {
-            type: 'server_error',
-            message: error instanceof Error ? error.message : 'Unknown error',
-          },
-        });
-      } else if (!atEventBoundary || previousCR) {
-        // Never append an error event to an unfinished raw event or split CRLF.
-        res.destroy();
-      } else {
-        writeAIGatewayAnthropicStreamError(res, error);
-      }
-
-      const duration = Date.now() - start;
-      finalizeAIGatewayLog(logP, async (log) => {
-        console.error(
-          'Anthropic proxy error:',
-          log.requestPayload === null ? getAIGatewayErrorStatusCode(error) : error
-        );
-        await updateAIGatewayLog(log, {
-          status: AIGatewayLogsStatus.Failed,
-          duration,
-          responsePayload: { error: String(error) },
-        });
-      });
+      await executeAnthropicGatewayAttempt(req, options, sink);
+    } finally {
+      sink.dispose();
     }
   });
 }

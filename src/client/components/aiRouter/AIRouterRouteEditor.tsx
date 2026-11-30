@@ -121,6 +121,7 @@ const retryableStatusCodeGroups = [
       { value: 508, label: 'Loop Detected' },
       { value: 510, label: 'Not Extended' },
       { value: 511, label: 'Network Authentication Required' },
+      { value: 529, label: 'Service Overloaded' },
     ],
   },
 ] as const;
@@ -131,7 +132,7 @@ const defaultAddNodeFormState: AddNodeFormState = {
   weight: '100',
   modelOverride: '',
   timeoutMs: '30000',
-  retryableStatusCodes: [429, 500, 502, 503, 504],
+  retryableStatusCodes: [429, 500, 502, 503, 504, 529],
   failOnEmptyContent: false,
   circuitFailureThreshold: '3',
   circuitCooldownMs: '300000',

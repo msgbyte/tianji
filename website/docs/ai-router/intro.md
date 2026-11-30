@@ -141,6 +141,7 @@ AI Router always treats network errors, timeouts, and these status codes as retr
 - `502`
 - `503`
 - `504`
+- `529`
 
 Use **Retryable Status Codes** to add more status codes for a route. For example, you can add `408` if a provider often reports request timeout as an HTTP response.
 

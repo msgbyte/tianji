@@ -218,7 +218,7 @@ Check that:
 
 AI Router only continues after retryable failures.
 
-Network errors, timeouts, `429`, `500`, `502`, `503`, and `504` are retryable by default. Add route-specific retryable status codes if a provider uses other temporary failure codes.
+Network errors, timeouts, `429`, `500`, `502`, `503`, `504`, and `529` are retryable by default. Add route-specific retryable status codes if a provider uses other temporary failure codes.
 
 ### The wrong model is being used
 

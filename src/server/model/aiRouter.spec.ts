@@ -1,4 +1,6 @@
 import { AIGatewayLogsStatus, AIRouterLogsStatus } from '@prisma/client';
+import { EventEmitter } from 'node:events';
+import OpenAI from 'openai';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { AI_GATEWAY_STREAM_HEARTBEAT } from './aiGateway.js';
 import * as quotaAlert from './aiGateway/quotaAlert.js';
@@ -9,9 +11,11 @@ import {
   applyAIRouterModelOverride,
   buildAIRouterAnthropicMessagesHandler,
   buildAIRouterOpenAIChatHandler,
+  buildAIRouterOpenAIResponsesHandler,
   buildBufferedAIGatewayAttemptResult,
   createAIRouterResponsesWebSocketLog,
   createAIRouterAttemptRequest,
+  getAIRouterNodeCircuitStatuses,
   getAIRouterProtocolForPath,
   inspectAIRouterBufferedResponseContent,
   isAIGatewayEligibleForAIRouter,
@@ -699,6 +703,7 @@ describe('AI Router retry helpers', () => {
     expect(isAIRouterRetryableFailure({ statusCode: 502 })).toBe(true);
     expect(isAIRouterRetryableFailure({ statusCode: 503 })).toBe(true);
     expect(isAIRouterRetryableFailure({ statusCode: 504 })).toBe(true);
+    expect(isAIRouterRetryableFailure({ statusCode: 529 })).toBe(true);
     expect(isAIRouterRetryableFailure({ errorType: 'network' })).toBe(true);
     expect(isAIRouterRetryableFailure({ errorType: 'timeout' })).toBe(true);
   });
@@ -3601,5 +3606,1575 @@ describe('AI Router orchestration', () => {
       'gw_ws_t2',
     ]);
     expect(allCooling.every((c) => c.forcedFallback)).toBe(true);
+  });
+});
+
+describe('AI Router live streaming', () => {
+  function createControllableSSEStream() {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        controller = ctrl;
+      },
+    });
+    const response = new Response(body, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream',
+      },
+    });
+
+    return {
+      response,
+      push(text: string) {
+        controller.enqueue(encoder.encode(text));
+      },
+      close() {
+        controller.close();
+      },
+      error(cause: unknown) {
+        controller.error(cause);
+      },
+    };
+  }
+
+  function createMockStreamRes() {
+    const emitter = new EventEmitter();
+    const writes: string[] = [];
+    const res: EventEmitter & {
+      headersSent: boolean;
+      writableEnded: boolean;
+      destroyed: boolean;
+      statusCode: number;
+      setHeader: ReturnType<typeof vi.fn>;
+      flushHeaders: ReturnType<typeof vi.fn>;
+      flush: ReturnType<typeof vi.fn>;
+      status: ReturnType<typeof vi.fn>;
+      json: ReturnType<typeof vi.fn>;
+      write: ReturnType<typeof vi.fn>;
+      end: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+    } = Object.assign(emitter, {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      statusCode: 200,
+      setHeader: vi.fn(),
+      flushHeaders: vi.fn(() => {
+        res.headersSent = true;
+      }),
+      flush: vi.fn(),
+      status: vi.fn((code: number) => {
+        res.statusCode = code;
+        return res;
+      }),
+      json: vi.fn(),
+      write: vi.fn((chunk: string | Buffer) => {
+        writes.push(
+          Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)
+        );
+        res.headersSent = true;
+        return true;
+      }),
+      end: vi.fn((chunk?: string | Buffer) => {
+        if (chunk !== undefined) {
+          res.write(chunk);
+        }
+        res.headersSent = true;
+        res.writableEnded = true;
+        res.emit('finish');
+        return res;
+      }),
+      destroy: vi.fn(() => {
+        if (!res.destroyed) {
+          res.destroyed = true;
+          res.emit('close');
+        }
+        return res;
+      }),
+    });
+
+    return { res, writes };
+  }
+
+  function setupGatewayMocks(args: {
+    workspaceId: string;
+    routerId: string;
+    tiers: Array<{
+      id: string;
+      order: number;
+      nodes: Array<{
+        id: string;
+        gatewayId: string;
+        provider: string;
+        timeoutMs?: number;
+        failOnEmptyContent?: boolean;
+        circuitFailureThreshold?: number;
+        circuitCooldownMs?: number;
+      }>;
+    }>;
+  }) {
+    vi.spyOn(quotaAlert, 'checkQuotaAlert').mockResolvedValue();
+    vi.spyOn(prisma.aIRouter, 'findFirst').mockResolvedValue({
+      id: args.routerId,
+      tiers: args.tiers.map((tier) => ({
+        ...tier,
+        nodes: tier.nodes.map((node, index) => ({
+          enabled: true,
+          order: index,
+          weight: 100,
+          modelOverride: null,
+          timeoutMs: 30_000,
+          retryableStatusCodes: [],
+          failOnEmptyContent: false,
+          ...node,
+          gateway: {
+            id: node.gatewayId,
+            modelApiKey: `sk-${node.gatewayId}`,
+          },
+        })),
+      })),
+    } as any);
+    vi.spyOn(prisma.aIGateway, 'findUnique').mockImplementation((async ({
+      where,
+    }: any) => ({
+      id: where.id,
+      workspaceId: args.workspaceId,
+      modelApiKey: `sk-${where.id}`,
+    })) as any);
+    vi.spyOn(prisma.userApiKey, 'findUnique').mockResolvedValue({
+      user: { id: `user-${args.workspaceId}` },
+    } as any);
+    vi.spyOn(prisma.userApiKey, 'update').mockResolvedValue({} as any);
+    vi.spyOn(prisma.workspacesOnUsers, 'findFirst').mockResolvedValue({
+      userId: `user-${args.workspaceId}`,
+    } as any);
+
+    let gatewayLogSeq = 0;
+    vi.spyOn(prisma.aIGatewayLogs, 'create').mockImplementation((async ({
+      data,
+    }: any) => ({
+      id: `gw-log-${++gatewayLogSeq}`,
+      ...data,
+    })) as any);
+    const updateGatewayLog = vi
+      .spyOn(prisma.aIGatewayLogs, 'update')
+      .mockResolvedValue({} as any);
+    const createRouterLog = vi
+      .spyOn(prisma.aIRouterLogs, 'create')
+      .mockImplementation((async ({ data }: any) => ({
+        id: `router-log-${args.routerId}`,
+        ...data,
+      })) as any);
+
+    return { createRouterLog, updateGatewayLog };
+  }
+
+  test('streams OpenAI chat chunks live after the first valid output delta', async () => {
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-openai-chat',
+      routerId: 'router-live-openai-chat',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-openai-1',
+              gatewayId: 'gw-live-openai-1',
+              provider: 'openai',
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    vi.spyOn(OpenAI.prototype as any, 'fetchWithTimeout').mockResolvedValue(
+      upstreamStream.response
+    );
+
+    const { res, writes } = createMockStreamRes();
+    const handler = buildAIRouterOpenAIChatHandler();
+    const handlerPromise = handler(
+      {
+        params: {
+          workspaceId: 'ws-live-openai-chat',
+          routerId: 'router-live-openai-chat',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    // Role-only opening chunk stays buffered before commit.
+    upstreamStream.push(
+      'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}\n\n'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes).toEqual([AI_GATEWAY_STREAM_HEARTBEAT]);
+
+    // First real content delta commits immediately and flushes prefix + chunk.
+    upstreamStream.push(
+      'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"Hola"},"finish_reason":null}]}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"content":"Hola"');
+    });
+    expect(writes.join('')).toContain('"role":"assistant"');
+    expect(res.end).not.toHaveBeenCalled();
+    expect(res.flush).toHaveBeenCalled();
+    // Inner initial heartbeat should not duplicate the outer initial heartbeat.
+    expect(writes.filter((item) => item === AI_GATEWAY_STREAM_HEARTBEAT)).toHaveLength(
+      1
+    );
+
+    // Subsequent chunks stream incrementally before the stream finishes.
+    upstreamStream.push(
+      'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":" mundo"},"finish_reason":"stop"}]}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"content":" mundo"');
+    });
+    expect(res.end).not.toHaveBeenCalled();
+
+    upstreamStream.push('data: [DONE]\n\n');
+    upstreamStream.close();
+    await handlerPromise;
+
+    expect(writes.join('')).toContain('data: [DONE]\n\n');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw-live-openai-1',
+        attemptCount: 1,
+      }),
+    });
+  });
+
+  test('streams Anthropic messages live across split raw SSE chunks', async () => {
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-anthropic',
+      routerId: 'router-live-anthropic',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-anthropic-1',
+              gatewayId: 'gw-live-anthropic-1',
+              provider: 'anthropic',
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstreamStream.response));
+
+    const { res, writes } = createMockStreamRes();
+    const handler = buildAIRouterAnthropicMessagesHandler();
+    const handlerPromise = handler(
+      {
+        params: {
+          workspaceId: 'ws-live-anthropic',
+          routerId: 'router-live-anthropic',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+        },
+        body: {
+          model: 'claude-3-5-haiku-latest',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    upstreamStream.push(
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","model":"claude-3-5-haiku-latest"}}\n\n'
+    );
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta",'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes).toEqual([AI_GATEWAY_STREAM_HEARTBEAT]);
+
+    // Completing the split JSON line commits and flushes exact raw prefix bytes.
+    upstreamStream.push('"text":"Buenos"}}\n\n');
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"text":"Buenos"');
+    });
+    expect(writes.join('')).toContain('event: message_start');
+    expect(res.end).not.toHaveBeenCalled();
+
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":" dias"}}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"text":" dias"');
+    });
+    expect(res.end).not.toHaveBeenCalled();
+
+    upstreamStream.push('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+    upstreamStream.close();
+    await handlerPromise;
+
+    expect(writes.join('')).toContain('event: message_stop');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw-live-anthropic-1',
+        attemptCount: 1,
+      }),
+    });
+  });
+
+  test('streams OpenAI responses events live once output text starts', async () => {
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-responses',
+      routerId: 'router-live-responses',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-responses-1',
+              gatewayId: 'gw-live-responses-1',
+              provider: 'openai',
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    vi.spyOn(OpenAI.prototype as any, 'fetchWithTimeout').mockResolvedValue(
+      upstreamStream.response
+    );
+
+    const { res, writes } = createMockStreamRes();
+    const handler = buildAIRouterOpenAIResponsesHandler();
+    const handlerPromise = handler(
+      {
+        params: {
+          workspaceId: 'ws-live-responses',
+          routerId: 'router-live-responses',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          input: 'Hola',
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    upstreamStream.push(
+      'data: {"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}\n\n'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes).toEqual([AI_GATEWAY_STREAM_HEARTBEAT]);
+
+    upstreamStream.push(
+      'data: {"type":"response.output_text.delta","delta":"Uno"}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"delta":"Uno"');
+    });
+    expect(writes.join('')).toContain('"type":"response.created"');
+    expect(res.end).not.toHaveBeenCalled();
+
+    upstreamStream.push(
+      'data: {"type":"response.output_text.delta","delta":" dos"}\n\n'
+    );
+    upstreamStream.push(
+      'data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output_text":"Uno dos"}}\n\n'
+    );
+    upstreamStream.push('data: [DONE]\n\n');
+    upstreamStream.close();
+    await handlerPromise;
+
+    expect(writes.join('')).toContain('"delta":" dos"');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw-live-responses-1',
+      }),
+    });
+  });
+
+  test('fails over before commit when tier 1 returns an SSE error after an empty role chunk', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-failover-error',
+      routerId: 'router-live-failover-error',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-err-1',
+              gatewayId: 'gw-err-1',
+              provider: 'openai',
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-ok-2',
+              gatewayId: 'gw-ok-2',
+              provider: 'openai',
+            },
+          ],
+        },
+      ],
+    });
+    const backupStream = createControllableSSEStream();
+    const fetchMock = vi
+      .spyOn(OpenAI.prototype as any, 'fetchWithTimeout')
+      .mockResolvedValueOnce(
+        new Response(
+          'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}\n\n' +
+            'data: {"error":{"message":"upstream overloaded"}}\n\n' +
+            'data: [DONE]\n\n',
+          {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          }
+        )
+      )
+      .mockResolvedValueOnce(backupStream.response);
+
+    const { res, writes } = createMockStreamRes();
+    const handler = buildAIRouterOpenAIChatHandler();
+    const handlerPromise = handler(
+      {
+        params: {
+          workspaceId: 'ws-live-failover-error',
+          routerId: 'router-live-failover-error',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(writes).toEqual([AI_GATEWAY_STREAM_HEARTBEAT]);
+
+    backupStream.push(
+      'data: {"id":"c2","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"Recuperado"}}]}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"content":"Recuperado"');
+    });
+    expect(writes.join('')).not.toContain('upstream overloaded');
+    expect(res.end).not.toHaveBeenCalled();
+
+    backupStream.push('data: [DONE]\n\n');
+    backupStream.close();
+    await handlerPromise;
+
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw-ok-2',
+        attemptGatewayIds: ['gw-err-1', 'gw-ok-2'],
+        attemptCount: 2,
+      }),
+    });
+  });
+
+  test('preserves failOnEmptyContent failover on streaming and commits live on first non-whitespace token', async () => {
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-empty-failover',
+      routerId: 'router-live-empty-failover',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-empty-1',
+              gatewayId: 'gw-empty-1',
+              provider: 'openai',
+              failOnEmptyContent: true,
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-nonempty-2',
+              gatewayId: 'gw-nonempty-2',
+              provider: 'openai',
+              failOnEmptyContent: true,
+            },
+          ],
+        },
+      ],
+    });
+    const backupStream = createControllableSSEStream();
+    const fetchMock = vi
+      .spyOn(OpenAI.prototype as any, 'fetchWithTimeout')
+      .mockResolvedValueOnce(
+        new Response(
+          'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}\n\n' +
+            'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"   \\n"}}]}\n\n' +
+            'data: [DONE]\n\n',
+          {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          }
+        )
+      )
+      .mockResolvedValueOnce(backupStream.response);
+
+    const { res, writes } = createMockStreamRes();
+    const handler = buildAIRouterOpenAIChatHandler();
+    const handlerPromise = handler(
+      {
+        params: {
+          workspaceId: 'ws-live-empty-failover',
+          routerId: 'router-live-empty-failover',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    // Leading whitespace stays buffered while failOnEmptyContent is enabled.
+    backupStream.push(
+      'data: {"id":"c2","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":" "}}]}\n\n'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes).toEqual([AI_GATEWAY_STREAM_HEARTBEAT]);
+
+    // First non-whitespace token commits immediately and preserves the leading space chunk.
+    backupStream.push(
+      'data: {"id":"c2","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"Listo"}}]}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"content":"Listo"');
+    });
+    expect(writes.join('')).toContain('"content":" "');
+    expect(res.end).not.toHaveBeenCalled();
+
+    backupStream.push(
+      'data: {"id":"c2","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"!"}}]}\n\n'
+    );
+    backupStream.push('data: [DONE]\n\n');
+    backupStream.close();
+    await handlerPromise;
+
+    expect(writes.join('')).toContain('"content":"!"');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw-nonempty-2',
+        attemptGatewayIds: ['gw-empty-1', 'gw-nonempty-2'],
+        attemptCount: 2,
+      }),
+    });
+  });
+
+  test('replays a completed empty stream when failOnEmptyContent is disabled', async () => {
+    setupGatewayMocks({
+      workspaceId: 'ws-live-empty-allowed',
+      routerId: 'router-live-empty-allowed',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-empty-ok',
+              gatewayId: 'gw-empty-ok',
+              provider: 'openai',
+              failOnEmptyContent: false,
+            },
+          ],
+        },
+      ],
+    });
+    vi.spyOn(OpenAI.prototype as any, 'fetchWithTimeout').mockResolvedValue(
+      new Response(
+        'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop"}]}\n\n' +
+          'data: [DONE]\n\n',
+        {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        }
+      )
+    );
+
+    const { res, writes } = createMockStreamRes();
+    await buildAIRouterOpenAIChatHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-empty-allowed',
+          routerId: 'router-live-empty-allowed',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    expect(writes.join('')).toContain('"role":"assistant"');
+    expect(writes.join('')).toContain('data: [DONE]\n\n');
+    expect(res.end).toHaveBeenCalledTimes(1);
+  });
+
+  test('cancels pre-commit timeout once live streaming starts and keeps inner keepalive working', async () => {
+    vi.useFakeTimers();
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-timeout-cancel',
+      routerId: 'router-live-timeout-cancel',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-long-stream',
+              gatewayId: 'gw-long-stream',
+              provider: 'anthropic',
+              timeoutMs: 10_000,
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    const fetchMock = vi.fn().mockResolvedValue(upstreamStream.response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { res, writes } = createMockStreamRes();
+    const handlerPromise = buildAIRouterAnthropicMessagesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-timeout-cancel',
+          routerId: 'router-live-timeout-cancel',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+        },
+        body: {
+          model: 'claude-3-5-haiku-latest',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Inicio"}}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"text":"Inicio"');
+    });
+
+    // Advance well past the 10s pre-commit timeout; stream must remain alive
+    // and only the inner keepalive (not the stopped outer one) should tick.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(res.end).not.toHaveBeenCalled();
+    expect(
+      writes.filter((item) => item === AI_GATEWAY_STREAM_HEARTBEAT)
+    ).toHaveLength(2);
+
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":" fin"}}\n\n' +
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    );
+    upstreamStream.close();
+    await handlerPromise;
+
+    expect(writes.join('')).toContain('"text":" fin"');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw-long-stream',
+      }),
+    });
+  });
+
+  test('stops failover and logs Partial when an upstream stream errors after commit', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-midstream-error',
+      routerId: 'router-live-midstream-error',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-mid-1',
+              gatewayId: 'gw-mid-1',
+              provider: 'openai',
+              circuitFailureThreshold: 1,
+              circuitCooldownMs: 60_000,
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-mid-2',
+              gatewayId: 'gw-mid-2',
+              provider: 'openai',
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    const fetchMock = vi
+      .spyOn(OpenAI.prototype as any, 'fetchWithTimeout')
+      .mockResolvedValue(upstreamStream.response);
+
+    const { res, writes } = createMockStreamRes();
+    const handlerPromise = buildAIRouterOpenAIChatHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-midstream-error',
+          routerId: 'router-live-midstream-error',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    upstreamStream.push(
+      'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"Parte 1"}}]}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"content":"Parte 1"');
+    });
+
+    upstreamStream.error(new Error('upstream connection dropped'));
+    await handlerPromise;
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(writes.join('')).toContain('upstream connection dropped');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Partial,
+        finalGatewayId: 'gw-mid-1',
+        attemptGatewayIds: ['gw-mid-1'],
+        attemptCount: 1,
+      }),
+    });
+
+    const [status] = await getAIRouterNodeCircuitStatuses([
+      {
+        id: 'node-mid-1',
+        routerId: 'router-live-midstream-error',
+        circuitFailureThreshold: 1,
+        circuitCooldownMs: 60_000,
+      },
+    ]);
+    expect(status.state).toBe('open');
+  });
+
+  test('stops failover without tripping the circuit when the client disconnects before commit', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-client-abort',
+      routerId: 'router-live-client-abort',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-abort-1',
+              gatewayId: 'gw-abort-1',
+              provider: 'anthropic',
+              circuitFailureThreshold: 1,
+              circuitCooldownMs: 60_000,
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-abort-2',
+              gatewayId: 'gw-abort-2',
+              provider: 'anthropic',
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    const fetchMock = vi.fn().mockResolvedValue(upstreamStream.response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { res } = createMockStreamRes();
+    const handlerPromise = buildAIRouterAnthropicMessagesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-client-abort',
+          routerId: 'router-live-client-abort',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+        },
+        body: {
+          model: 'claude-3-5-haiku-latest',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const signal = fetchMock.mock.calls[0]?.[1]?.signal as
+      | AbortSignal
+      | undefined;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal?.aborted).toBe(false);
+
+    // Destroying the client response must abort the upstream stream and settle
+    // the router handler without waiting for the upstream to close on its own.
+    res.destroy();
+    await handlerPromise;
+
+    expect(signal?.aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Failed,
+        attemptGatewayIds: ['gw-abort-1'],
+        attemptCount: 1,
+      }),
+    });
+
+    const [status] = await getAIRouterNodeCircuitStatuses([
+      {
+        id: 'node-abort-1',
+        routerId: 'router-live-client-abort',
+        circuitFailureThreshold: 1,
+        circuitCooldownMs: 60_000,
+      },
+    ]);
+    expect(status.state).toBe('closed');
+    expect(status.consecutiveFailures).toBe(0);
+  });
+
+  test('destroys client response without failover when an Anthropic stream breaks mid-event after commit', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-anthropic-mid-event',
+      routerId: 'router-live-anthropic-mid-event',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-anth-mid-1',
+              gatewayId: 'gw-anth-mid-1',
+              provider: 'anthropic',
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-anth-mid-2',
+              gatewayId: 'gw-anth-mid-2',
+              provider: 'anthropic',
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    const fetchMock = vi.fn().mockResolvedValue(upstreamStream.response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { res, writes } = createMockStreamRes();
+    const handlerPromise = buildAIRouterAnthropicMessagesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-anthropic-mid-event',
+          routerId: 'router-live-anthropic-mid-event',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+        },
+        body: {
+          model: 'claude-3-5-haiku-latest',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hola"}}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"text":"Hola"');
+    });
+
+    // End in the middle of the next SSE frame so Anthropic handler must destroy res.
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"cut'
+    );
+    upstreamStream.close();
+    await handlerPromise;
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(res.destroy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+    expect(writes.join('')).not.toContain('event: error');
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Partial,
+        finalGatewayId: 'gw-anth-mid-1',
+        attemptCount: 1,
+      }),
+    });
+  });
+
+  test.each([false, true])(
+    'handles reasoning deltas live based on failOnEmptyContent=%s',
+    async (failOnEmptyContent) => {
+      const workspaceId = `ws-live-reasoning-${failOnEmptyContent}`;
+      const routerId = `router-live-reasoning-${failOnEmptyContent}`;
+      const { updateGatewayLog } = setupGatewayMocks({
+        workspaceId,
+        routerId,
+        tiers: [
+          {
+            id: 'tier-1',
+            order: 0,
+            nodes: [
+              {
+                id: `node-reasoning-${failOnEmptyContent}`,
+                gatewayId: `gw-reasoning-${failOnEmptyContent}`,
+                provider: 'openai',
+                failOnEmptyContent,
+              },
+            ],
+          },
+        ],
+      });
+      const upstreamStream = createControllableSSEStream();
+      vi.spyOn(OpenAI.prototype as any, 'fetchWithTimeout').mockResolvedValue(
+        upstreamStream.response
+      );
+
+      const { res, writes } = createMockStreamRes();
+      const handlerPromise = buildAIRouterOpenAIChatHandler()(
+        {
+          params: { workspaceId, routerId },
+          headers: { authorization: 'Bearer tianji-key' },
+          body: {
+            model: 'deepseek-reasoner',
+            messages: [{ role: 'user', content: 'Hola' }],
+            stream: true,
+          },
+        } as any,
+        res as any,
+        vi.fn()
+      );
+
+      upstreamStream.push(
+        'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"deepseek-reasoner","choices":[{"index":0,"delta":{"reasoning_content":"pensando"}}]}\n\n'
+      );
+
+      if (failOnEmptyContent) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(writes).toEqual([AI_GATEWAY_STREAM_HEARTBEAT]);
+
+        upstreamStream.push(
+          'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"deepseek-reasoner","choices":[{"index":0,"delta":{"content":"Respuesta"}}]}\n\n'
+        );
+        await vi.waitFor(() => {
+          expect(writes.join('')).toContain('"content":"Respuesta"');
+        });
+        expect(writes.join('')).toContain('"reasoning_content":"pensando"');
+      } else {
+        await vi.waitFor(() => {
+          expect(writes.join('')).toContain('"reasoning_content":"pensando"');
+        });
+        expect(res.end).not.toHaveBeenCalled();
+
+        upstreamStream.push(
+          'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"deepseek-reasoner","choices":[{"index":0,"delta":{"content":"Respuesta"}}]}\n\n'
+        );
+      }
+
+      upstreamStream.push('data: [DONE]\n\n');
+      upstreamStream.close();
+      await handlerPromise;
+
+      expect(writes.join('')).toContain('"content":"Respuesta"');
+      expect(res.end).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(updateGatewayLog).toHaveBeenCalledTimes(1));
+    }
+  );
+
+  test('does not fail over or trip the circuit on non-retryable streaming HTTP 400 errors', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { createRouterLog, updateGatewayLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-stream-400',
+      routerId: 'router-live-stream-400',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-400-1',
+              gatewayId: 'gw-400-1',
+              provider: 'openai',
+              circuitFailureThreshold: 1,
+              circuitCooldownMs: 60_000,
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-400-2',
+              gatewayId: 'gw-400-2',
+              provider: 'openai',
+            },
+          ],
+        },
+      ],
+    });
+    const fetchMock = vi
+      .spyOn(OpenAI.prototype as any, 'fetchWithTimeout')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: 'context length exceeded',
+              type: 'invalid_request_error',
+            },
+          }),
+          {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          }
+        )
+      );
+
+    const { res, writes } = createMockStreamRes();
+    await buildAIRouterOpenAIChatHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-stream-400',
+          routerId: 'router-live-stream-400',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(writes.join('')).toContain('context length exceeded');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Failed,
+        finalGatewayId: 'gw-400-1',
+        attemptCount: 1,
+        attemptErrors: [
+          expect.objectContaining({
+            gatewayId: 'gw-400-1',
+            statusCode: 400,
+            retryable: false,
+          }),
+        ],
+      }),
+    });
+
+    const [status] = await getAIRouterNodeCircuitStatuses([
+      {
+        id: 'node-400-1',
+        routerId: 'router-live-stream-400',
+        circuitFailureThreshold: 1,
+        circuitCooldownMs: 60_000,
+      },
+    ]);
+    expect(status.state).toBe('closed');
+    expect(status.consecutiveFailures).toBe(0);
+    await vi.waitFor(() => expect(updateGatewayLog).toHaveBeenCalledTimes(1));
+  });
+
+  test('fails over and records circuit failure on retryable streaming HTTP 429 errors', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { createRouterLog, updateGatewayLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-stream-429',
+      routerId: 'router-live-stream-429',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-429-1',
+              gatewayId: 'gw-429-1',
+              provider: 'anthropic',
+              circuitFailureThreshold: 1,
+              circuitCooldownMs: 60_000,
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-429-2',
+              gatewayId: 'gw-429-2',
+              provider: 'anthropic',
+            },
+          ],
+        },
+      ],
+    });
+    const backupStream = createControllableSSEStream();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            type: 'error',
+            error: { type: 'rate_limit_error', message: 'rate limited' },
+          }),
+          {
+            status: 429,
+            headers: { 'content-type': 'application/json' },
+          }
+        )
+      )
+      .mockResolvedValueOnce(backupStream.response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { res, writes } = createMockStreamRes();
+    const handlerPromise = buildAIRouterAnthropicMessagesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-stream-429',
+          routerId: 'router-live-stream-429',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+        },
+        body: {
+          model: 'claude-3-5-haiku-latest',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    backupStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Respaldo"}}\n\n' +
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    );
+    backupStream.close();
+    await handlerPromise;
+
+    expect(writes.join('')).toContain('"text":"Respaldo"');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw-429-2',
+        attemptCount: 2,
+        attemptErrors: [
+          expect.objectContaining({
+            gatewayId: 'gw-429-1',
+            statusCode: 429,
+            retryable: true,
+          }),
+          expect.objectContaining({
+            gatewayId: 'gw-429-2',
+            statusCode: 200,
+            retryable: false,
+          }),
+        ],
+      }),
+    });
+
+    const [status] = await getAIRouterNodeCircuitStatuses([
+      {
+        id: 'node-429-1',
+        routerId: 'router-live-stream-429',
+        circuitFailureThreshold: 1,
+        circuitCooldownMs: 60_000,
+      },
+    ]);
+    expect(status.state).toBe('open');
+    await vi.waitFor(() => expect(updateGatewayLog).toHaveBeenCalledTimes(2));
+  });
+
+  test('aborts the upstream request signal on pre-commit timeout and fails over cleanly', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-timeout-abort',
+      routerId: 'router-live-timeout-abort',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-slow-1',
+              gatewayId: 'gw-slow-1',
+              provider: 'anthropic',
+              timeoutMs: 5_000,
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-fast-2',
+              gatewayId: 'gw-fast-2',
+              provider: 'anthropic',
+            },
+          ],
+        },
+      ],
+    });
+    let firstSignal: AbortSignal | undefined;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            firstSignal = init?.signal ?? undefined;
+            firstSignal?.addEventListener('abort', () => {
+              reject(firstSignal?.reason ?? new Error('aborted'));
+            });
+          })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Rapido"}}\n\n' +
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+          {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          }
+        )
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { res, writes } = createMockStreamRes();
+    const handlerPromise = buildAIRouterAnthropicMessagesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-timeout-abort',
+          routerId: 'router-live-timeout-abort',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+        },
+        body: {
+          model: 'claude-3-5-haiku-latest',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(firstSignal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await handlerPromise;
+
+    expect(firstSignal?.aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(writes.join('')).toContain('"text":"Rapido"');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    const writesAfterEnd = writes.length;
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(writes).toHaveLength(writesAfterEnd);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw-fast-2',
+        attemptCount: 2,
+      }),
+    });
+  });
+
+  test('gates the single router keepalive at Anthropic event boundaries after commit', async () => {
+    vi.useFakeTimers();
+    const { updateGatewayLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-anthropic-boundary-ping',
+      routerId: 'router-live-anthropic-boundary-ping',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-boundary-1',
+              gatewayId: 'gw-boundary-1',
+              provider: 'anthropic',
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    const fetchMock = vi.fn().mockResolvedValue(upstreamStream.response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { res, writes } = createMockStreamRes();
+    const handlerPromise = buildAIRouterAnthropicMessagesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-anthropic-boundary-ping',
+          routerId: 'router-live-anthropic-boundary-ping',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+        },
+        body: {
+          model: 'claude-3-5-haiku-latest',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+
+    // Commit on first complete event, then pause mid-event across a 25s heartbeat tick.
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Uno"}}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"text":"Uno"');
+    });
+
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta",'
+    );
+    await vi.advanceTimersByTimeAsync(25_000);
+
+    // Mid-event tick must NOT inject a heartbeat into the unfinished SSE frame.
+    expect(
+      writes.filter((item) => item === AI_GATEWAY_STREAM_HEARTBEAT)
+    ).toHaveLength(1);
+
+    // Complete the event and advance another 25s -> heartbeat resumes safely.
+    upstreamStream.push('"text":"Dos"}}\n\n');
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(
+      writes.filter((item) => item === AI_GATEWAY_STREAM_HEARTBEAT)
+    ).toHaveLength(2);
+
+    upstreamStream.push('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+    upstreamStream.close();
+    await handlerPromise;
+
+    expect(writes.join('')).toContain('"text":"Dos"');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.waitFor(() => expect(updateGatewayLog).toHaveBeenCalledTimes(1));
+  });
+
+  test('aborts the upstream stream and logs Partial when the client disconnects after commit', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { createRouterLog } = setupGatewayMocks({
+      workspaceId: 'ws-live-client-abort-post-commit',
+      routerId: 'router-live-client-abort-post-commit',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-post-abort-1',
+              gatewayId: 'gw-post-abort-1',
+              provider: 'anthropic',
+              circuitFailureThreshold: 1,
+              circuitCooldownMs: 60_000,
+            },
+          ],
+        },
+      ],
+    });
+    const upstreamStream = createControllableSSEStream();
+    const fetchMock = vi.fn().mockResolvedValue(upstreamStream.response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { res, writes } = createMockStreamRes();
+    const handlerPromise = buildAIRouterAnthropicMessagesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-live-client-abort-post-commit',
+          routerId: 'router-live-client-abort-post-commit',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+        },
+        body: {
+          model: 'claude-3-5-haiku-latest',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const signal = fetchMock.mock.calls[0]?.[1]?.signal as
+      | AbortSignal
+      | undefined;
+
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Mitad"}}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"text":"Mitad"');
+    });
+
+    res.destroy();
+    await handlerPromise;
+
+    expect(signal?.aborted).toBe(true);
+    expect(createRouterLog).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: AIRouterLogsStatus.Partial,
+        finalGatewayId: 'gw-post-abort-1',
+        attemptCount: 1,
+      }),
+    });
+
+    const [status] = await getAIRouterNodeCircuitStatuses([
+      {
+        id: 'node-post-abort-1',
+        routerId: 'router-live-client-abort-post-commit',
+        circuitFailureThreshold: 1,
+        circuitCooldownMs: 60_000,
+      },
+    ]);
+    expect(status.state).toBe('closed');
+    expect(status.consecutiveFailures).toBe(0);
   });
 });

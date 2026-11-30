@@ -69,7 +69,7 @@ vi.mock('../model/aiRouter.js', () => ({
   }) =>
     errorType === 'network' ||
     errorType === 'timeout' ||
-    [429, 500, 502, 503, 504].includes(statusCode ?? 0) ||
+    [429, 500, 502, 503, 504, 529].includes(statusCode ?? 0) ||
     retryableStatusCodes?.includes(statusCode ?? 0) === true,
   resolveAIRouterResponsesWebSocketCandidates: aiRouterMocks.resolveCandidates,
   createAIRouterResponsesWebSocketLog: aiRouterMocks.finishLog,

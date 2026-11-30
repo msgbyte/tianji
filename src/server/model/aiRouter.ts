@@ -1,30 +1,39 @@
 import { CustomGatewayOpenAI, fetchAIGatewayUrl } from '../utils/aiGatewayUrl.js';
 import { AIRouterLogsStatus, type AIGatewayLogs, type Prisma } from '@prisma/client';
-import {
-  type NextFunction,
-  type Request,
-  type RequestHandler,
-  type Response,
-} from 'express';
+import { type Request, type RequestHandler, type Response } from 'express';
 import OpenAI from 'openai';
-import { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import {
   anthropicRequestSchema,
   buildAIGatewayForwardHeaders,
-  buildAnthropicHandler,
-  buildOpenAIHandler,
   buildOpenRouterHeaders,
-  buildOpenAIResponsesHandler,
+  executeAnthropicGatewayAttempt,
+  executeOpenAIChatGatewayAttempt,
+  executeOpenAIResponsesGatewayAttempt,
   getAIGatewayErrorStatusCode,
   openaiRequestSchema,
   openaiResponsesRequestSchema,
   setAIGatewayStreamHeaders,
   startAIGatewayStreamKeepAlive,
   writeAIGatewayAnthropicStreamError,
+  writeAIGatewayStreamError,
 } from './aiGateway.js';
-import type { AIGatewayLogAwareRequest } from './aiGateway.js';
+import type {
+  AIGatewayLogAwareRequest,
+  AIGatewayResponseSink,
+} from './aiGateway.js';
+import {
+  inspectAIGatewayJsonContent,
+  inspectAIGatewaySSEContent,
+  readSSEErrorMessage,
+  type AIGatewayContentInspection,
+} from './aiGateway/streamSink.js';
 import { trackAIGatewayHandler } from './aiGateway/shutdown.js';
+import {
+  AIRouterAttemptTimeoutError,
+  AIRouterFailoverSink,
+  type AIRouterBufferedResponseSnapshot,
+} from './aiRouter/failoverSink.js';
 import { prisma } from './_client.js';
 import { logger } from '../utils/logger.js';
 import { verifyUserApiKey } from './user.js';
@@ -315,7 +324,7 @@ export interface AIRouterFailure {
   retryableStatusCodes?: number[];
 }
 
-const DEFAULT_RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
+const DEFAULT_RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504, 529]);
 
 export function isAIRouterRetryableFailure({
   statusCode,
@@ -538,6 +547,7 @@ export interface AIRouterAttemptResult {
   zeroDataRetention?: boolean;
   ok: boolean;
   committed: boolean;
+  streamedToClient?: boolean;
   gatewayId: string;
   logId?: string;
   statusCode?: number;
@@ -817,13 +827,14 @@ export async function runAIRouterAttempts<
       node.gateway?.zeroDataRetention || result.zeroDataRetention
         ? undefined
         : result.failure?.message;
-    const retryable = result.ok
-      ? false
-      : isAIRouterRetryableFailure({
-          statusCode: result.statusCode,
-          errorType: toAIRouterRetryableErrorType(result.failure?.errorType),
-          retryableStatusCodes: node.retryableStatusCodes,
-        });
+    const retryable =
+      result.ok || result.failure?.errorType === 'client_aborted'
+        ? false
+        : isAIRouterRetryableFailure({
+            statusCode: result.statusCode,
+            errorType: toAIRouterRetryableErrorType(result.failure?.errorType),
+            retryableStatusCodes: node.retryableStatusCodes,
+          });
 
     if (result.ok) {
       await circuitBreaker.recordSuccess(circuitNode);
@@ -1531,11 +1542,13 @@ function buildAIRouterRuntimeHandler(args: {
       const requestPayload = args.schema.parse(req.body);
       const stream = requestPayload.stream === true;
       let stopKeepAlive: (() => void) | undefined;
+      let activeCanWriteHeartbeat = () => true;
 
       if (stream) {
         setAIGatewayStreamHeaders(res);
         stopKeepAlive = startAIGatewayStreamKeepAlive(res, {
           writeInitial: true,
+          canWrite: () => activeCanWriteHeartbeat(),
         });
       }
 
@@ -1547,12 +1560,26 @@ function buildAIRouterRuntimeHandler(args: {
           protocol: args.protocol,
           requestPayload,
           executeAttempt: ({ node, payload }) => {
-            const gatewayHandler = buildAIRouterGatewayHandlerForNode({
+            if (req.aborted || res.destroyed) {
+              return Promise.resolve({
+                ok: false,
+                committed: false,
+                gatewayId: node.gatewayId,
+                statusCode: 499,
+                failure: {
+                  message:
+                    'Client disconnected before attempting gateway request',
+                  errorType: 'client_aborted',
+                },
+              });
+            }
+
+            const gatewayConfig = resolveAIRouterGatewayHandlerConfig({
               protocol: args.protocol,
-              node,
+              modelProvider: getAIRouterNodeProvider(node),
             });
 
-            if (!gatewayHandler) {
+            if (!gatewayConfig) {
               const modelProvider = getAIRouterNodeProvider(node);
 
               return Promise.resolve({
@@ -1567,12 +1594,17 @@ function buildAIRouterRuntimeHandler(args: {
               });
             }
 
-            return executeBufferedAIGatewayAttempt({
+            return executeAIRouterGatewayAttempt({
               req,
+              res,
               protocol: args.protocol,
+              stream,
               node,
               payload,
-              gatewayHandler,
+              gatewayConfig,
+              onCommitHeartbeatGate: (canWrite) => {
+                activeCanWriteHeartbeat = canWrite ?? (() => true);
+              },
             });
           },
         });
@@ -1580,6 +1612,23 @@ function buildAIRouterRuntimeHandler(args: {
         const canReplayAttemptResponse = result
           ? shouldReplayAIRouterAttemptResponse(result)
           : false;
+
+        if (result?.failure?.errorType === 'client_aborted') {
+          return;
+        }
+
+        if (result?.streamedToClient) {
+          if (!res.writableEnded && !res.destroyed) {
+            if (result.ok) {
+              res.end();
+            } else if (typeof res.destroy === 'function') {
+              res.destroy();
+            } else {
+              res.end();
+            }
+          }
+          return;
+        }
 
         if (result?.response && result.ok && canReplayAttemptResponse) {
           replayBufferedResponse(result.response, res);
@@ -1888,30 +1937,20 @@ function toAIRouterRetryableErrorType(
     : 'unknown';
 }
 
-function buildAIRouterGatewayHandlerForNode(args: {
-  protocol: AIRouterProtocol;
-  node: AIRouterAttemptNode;
-}): RequestHandler | null {
-  const config = resolveAIRouterGatewayHandlerConfig({
-    protocol: args.protocol,
-    modelProvider: getAIRouterNodeProvider(args.node),
-  });
-
-  return config ? buildAIRouterGatewayHandler(config) : null;
-}
-
-function buildAIRouterGatewayHandler(
-  config: AIRouterGatewayHandlerConfig
-): RequestHandler {
+function runAIRouterGatewayConfigAttempt(
+  config: AIRouterGatewayHandlerConfig,
+  req: Request,
+  sink: AIGatewayResponseSink
+): Promise<void> {
   if (config.builder === 'openai-chat') {
-    return buildOpenAIHandler(config.options);
+    return executeOpenAIChatGatewayAttempt(req, config.options, sink);
   }
 
   if (config.builder === 'openai-responses') {
-    return buildOpenAIResponsesHandler(config.options);
+    return executeOpenAIResponsesGatewayAttempt(req, config.options, sink);
   }
 
-  return buildAnthropicHandler(config.options);
+  return executeAnthropicGatewayAttempt(req, config.options, sink);
 }
 
 class AIRouterRuntimeError extends Error {
@@ -1924,21 +1963,7 @@ class AIRouterRuntimeError extends Error {
   }
 }
 
-class AIRouterAttemptTimeoutError extends Error {
-  constructor(timeoutMs: number) {
-    super(`AI Router gateway attempt timed out after ${timeoutMs}ms`);
-  }
-}
-
-export interface BufferedResponseSnapshot {
-  statusCode: number;
-  headers: Record<string, number | string | string[]>;
-  chunks: Buffer[];
-  jsonBody?: unknown;
-  wroteBody: boolean;
-  bodyStartedBeforeFailure: boolean;
-  ended: boolean;
-}
+export type BufferedResponseSnapshot = AIRouterBufferedResponseSnapshot;
 
 interface BufferedAIRouterAttemptResult extends AIRouterAttemptResult {
   response?: BufferedResponseSnapshot;
@@ -2097,203 +2122,142 @@ export function buildBufferedAIGatewayAttemptResult(args: {
   };
 }
 
-async function executeBufferedAIGatewayAttempt(args: {
+async function executeAIRouterGatewayAttempt(args: {
   req: Request;
+  res: Response;
   protocol: AIRouterProtocol;
+  stream: boolean;
   node: AIRouterAttemptNode;
   payload: Record<string, unknown>;
-  gatewayHandler: RequestHandler;
+  gatewayConfig: AIRouterGatewayHandlerConfig;
+  onCommitHeartbeatGate: (canWrite?: () => boolean) => void;
 }): Promise<BufferedAIRouterAttemptResult> {
   const attemptRequest = createAIRouterAttemptRequest({
     req: args.req,
     node: args.node,
     payload: args.payload,
   });
-  const bufferedResponse = new BufferedExpressResponse();
+  let cancelTimeout: (() => void) | undefined;
+  let committedBeforeTimeoutSetup = false;
 
-  let error: unknown;
+  const sink = new AIRouterFailoverSink({
+    res: args.res,
+    protocol: args.protocol,
+    stream: args.stream,
+    failOnEmptyContent: args.node.failOnEmptyContent === true,
+    getErrorStatusCode: getAIGatewayErrorStatusCode,
+    onCommit: ({ canWriteHeartbeat }) => {
+      committedBeforeTimeoutSetup = true;
+      cancelTimeout?.();
+      args.onCommitHeartbeatGate(canWriteHeartbeat);
+    },
+    writeStreamError: (res, protocol, error) => {
+      if (protocol === AI_ROUTER_PROTOCOLS.ANTHROPIC_MESSAGES) {
+        writeAIGatewayAnthropicStreamError(res, error);
+      } else {
+        writeAIGatewayStreamError(res, error);
+      }
+    },
+  });
+
+  let thrownError: unknown;
   try {
-    await runGatewayHandlerWithTimeout({
-      handler: args.gatewayHandler,
-      req: attemptRequest.attemptReq,
-      res: bufferedResponse as unknown as Response,
+    await runGatewayAttemptWithTimeout({
+      run: () =>
+        runAIRouterGatewayConfigAttempt(
+          args.gatewayConfig,
+          attemptRequest.attemptReq,
+          sink
+        ),
       timeoutMs: args.node.timeoutMs ?? undefined,
+      clientDisconnectPromise: sink.clientDisconnectPromise,
+      onTimeout: (timeoutMs) => sink.markTimedOut(timeoutMs),
+      registerCancelTimeout: (cancel) => {
+        cancelTimeout = cancel;
+        if (committedBeforeTimeoutSetup) {
+          cancel();
+        }
+      },
     });
   } catch (cause) {
-    error = cause;
+    thrownError = cause;
   } finally {
-    // Timed-out handlers may settle later; release their stream resources now.
-    bufferedResponse.destroy();
+    sink.dispose();
   }
 
   const log = await attemptRequest.getGatewayLog();
   return {
-    ...buildBufferedAIGatewayAttemptResult({
-      protocol: args.protocol,
-      failOnEmptyContent: args.node.failOnEmptyContent,
+    ...sink.buildAttemptResult({
       gatewayId: args.node.gatewayId,
       logId: log?.id,
-      error,
-      response:
-        !error || bufferedResponse.wroteBody
-          ? bufferedResponse.snapshot()
-          : undefined,
+      thrownError,
     }),
     zeroDataRetention: log?.requestPayload === null,
   };
 }
 
-async function runGatewayHandlerWithTimeout(args: {
-  handler: RequestHandler;
-  req: Request;
-  res: Response;
+async function runGatewayAttemptWithTimeout(args: {
+  run: () => Promise<void>;
   timeoutMs?: number;
+  clientDisconnectPromise: Promise<void>;
+  onTimeout: (timeoutMs: number) => void;
+  registerCancelTimeout: (cancel: () => void) => void;
 }) {
-  const handlerPromise = new Promise<void>((resolve, reject) => {
-    const next: NextFunction = (error?: unknown) => {
-      if (error) {
-        reject(error);
-      } else {
-        resolve();
-      }
-    };
-
-    try {
-      Promise.resolve(args.handler(args.req, args.res, next)).then(
-        () => resolve(),
-        reject
-      );
-    } catch (error) {
-      reject(error);
-    }
-  });
-
-  if (!args.timeoutMs || args.timeoutMs <= 0) {
-    await handlerPromise;
-    return;
-  }
-
   let didTimeout = false;
   let timeout: NodeJS.Timeout | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeout = setTimeout(() => {
-      didTimeout = true;
-      reject(new AIRouterAttemptTimeoutError(args.timeoutMs!));
-    }, args.timeoutMs);
-  });
+  let timeoutPromise: Promise<never> | undefined;
 
+  if (args.timeoutMs && args.timeoutMs > 0) {
+    timeoutPromise = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => {
+        didTimeout = true;
+        args.onTimeout(args.timeoutMs!);
+        reject(new AIRouterAttemptTimeoutError(args.timeoutMs!));
+      }, args.timeoutMs);
+    });
+    args.registerCancelTimeout(() => {
+      if (timeout) {
+        clearTimeout(timeout);
+        timeout = undefined;
+      }
+    });
+  }
+
+  const attemptPromise = Promise.resolve().then(() => args.run());
+  const racers: Array<Promise<unknown>> = [
+    attemptPromise,
+    args.clientDisconnectPromise,
+  ];
+  if (timeoutPromise) {
+    racers.push(timeoutPromise);
+  }
+
+  let finishedEarly = false;
   try {
-    await Promise.race([handlerPromise, timeoutPromise]);
+    await Promise.race(racers);
+    finishedEarly = true;
   } finally {
     if (timeout) {
       clearTimeout(timeout);
+      timeout = undefined;
     }
 
-    if (didTimeout) {
-      handlerPromise.catch((error) => {
-        logger.warn('[ai-router] timed out gateway attempt settled later', error);
+    if (didTimeout || finishedEarly) {
+      attemptPromise.catch((error) => {
+        logger.warn(
+          '[ai-router] settled gateway attempt after abort or timeout',
+          error
+        );
       });
     }
   }
 }
 
-class BufferedExpressResponse extends EventEmitter {
-  public statusCode = 200;
-  public headersSent = false;
-  public writableEnded = false;
-  public destroyed = false;
-  public wroteBody = false;
-  private bodyStartedBeforeFailure = false;
-  private readonly headers = new Map<string, number | string | string[]>();
-  private readonly chunks: Buffer[] = [];
-  private jsonBody: unknown;
-
-  status(code: number) {
-    if (this.wroteBody && code >= 400) {
-      this.bodyStartedBeforeFailure = true;
-    }
-
-    this.statusCode = code;
-    return this;
-  }
-
-  setHeader(name: string, value: number | string | readonly string[]) {
-    this.headers.set(name.toLowerCase(), normalizeHeaderValue(value));
-    return this;
-  }
-
-  getHeader(name: string) {
-    return this.headers.get(name.toLowerCase());
-  }
-
-  getHeaders() {
-    return Object.fromEntries(this.headers);
-  }
-
-  json(body: unknown) {
-    this.jsonBody = body;
-    if (!this.getHeader('content-type')) {
-      this.setHeader('content-type', 'application/json; charset=utf-8');
-    }
-    this.write(JSON.stringify(body));
-    this.end();
-    return this;
-  }
-
-  write(chunk: unknown) {
-    if (this.writableEnded || this.destroyed) {
-      return false;
-    }
-    if (chunk !== undefined) {
-      this.chunks.push(toBuffer(chunk));
-      this.wroteBody = true;
-    }
-    this.headersSent = true;
-    return true;
-  }
-
-  end(chunk?: unknown) {
-    if (this.writableEnded || this.destroyed) {
-      return this;
-    }
-    if (chunk !== undefined) {
-      this.write(chunk);
-    }
-    this.headersSent = true;
-    this.writableEnded = true;
-    this.emit('finish');
-    return this;
-  }
-
-  destroy() {
-    if (!this.destroyed) {
-      this.destroyed = true;
-      this.emit('close');
-    }
-    return this;
-  }
-
-  flush() {
-    return undefined;
-  }
-
-  snapshot(): BufferedResponseSnapshot {
-    return {
-      statusCode: this.statusCode,
-      headers: Object.fromEntries(this.headers),
-      chunks: [...this.chunks],
-      jsonBody: this.jsonBody,
-      wroteBody: this.wroteBody,
-      bodyStartedBeforeFailure: this.bodyStartedBeforeFailure,
-      ended: this.writableEnded,
-    };
-  }
-}
-
-// AI Router v1 intentionally buffers each attempt, including SSE streams,
-// before replaying to the client. This trades streaming latency and memory for
-// failover safety: the router can try the next gateway until a response is
-// committed to the real client.
+// Non-streaming attempts and pre-commit SSE prefixes stay buffered so the
+// router can fail over to the next gateway before anything is committed to the
+// client. Streaming attempts switch to live passthrough on the first valid
+// output event; replayBufferedResponse handles non-streaming responses and any
+// stream that completes before triggering early commit.
 function replayBufferedResponse(
   snapshot: BufferedResponseSnapshot,
   res: Response
@@ -2346,65 +2310,19 @@ function readJsonErrorMessage(value: unknown): string | null {
   return typeof message === 'string' && message ? message : null;
 }
 
-function readSSEErrorMessage(chunks: Buffer[]): string | null {
-  for (const event of parseAIRouterSSEEvents(chunks)) {
-    const message = readSSEEventErrorMessage(event);
-
-    if (message) {
-      return message;
-    }
-  }
-
-  return null;
-}
-
-function readSSEEventErrorMessage(value: unknown): string | null {
-  if (!isAIRouterRecord(value)) {
-    return null;
-  }
-
-  const error = value.error;
-
-  if (typeof error === 'string' && error) {
-    return error;
-  }
-
-  if (isAIRouterRecord(error)) {
-    const nestedError = error.error;
-    const message =
-      error.message ??
-      (isAIRouterRecord(nestedError) ? nestedError.message : undefined);
-
-    if (typeof message === 'string' && message) {
-      return message;
-    }
-  }
-
-  if (value.type === 'error' && typeof value.message === 'string') {
-    return value.message;
-  }
-
-  return null;
-}
-
-export interface AIRouterBufferedContentInspection {
-  parsed: boolean;
-  empty: boolean;
-  hasToolWork: boolean;
-  text: string;
-}
+export type AIRouterBufferedContentInspection = AIGatewayContentInspection;
 
 export function inspectAIRouterBufferedResponseContent(
   protocol: AIRouterProtocol,
   snapshot: BufferedResponseSnapshot
 ): AIRouterBufferedContentInspection {
-  const fromJson = inspectAIRouterJsonContent(protocol, snapshot.jsonBody);
+  const fromJson = inspectAIGatewayJsonContent(protocol, snapshot.jsonBody);
 
   if (fromJson.parsed) {
     return fromJson;
   }
 
-  return inspectAIRouterSSEContent(protocol, snapshot.chunks);
+  return inspectAIGatewaySSEContent(protocol, snapshot.chunks);
 }
 
 function isAIRouterBufferedResponseEmptyContent(
@@ -2416,383 +2334,8 @@ function isAIRouterBufferedResponseEmptyContent(
   return inspection.parsed && inspection.empty;
 }
 
-function inspectAIRouterJsonContent(
-  protocol: AIRouterProtocol,
-  body: unknown
-): AIRouterBufferedContentInspection {
-  if (protocol === AI_ROUTER_PROTOCOLS.OPENAI_CHAT) {
-    return inspectOpenAIChatJsonContent(body);
-  }
-
-  if (protocol === AI_ROUTER_PROTOCOLS.OPENAI_RESPONSES) {
-    return inspectOpenAIResponsesJsonContent(body);
-  }
-
-  if (protocol === AI_ROUTER_PROTOCOLS.ANTHROPIC_MESSAGES) {
-    return inspectAnthropicMessagesJsonContent(body);
-  }
-
-  return unparsedAIRouterContentInspection();
-}
-
-function inspectOpenAIChatJsonContent(
-  body: unknown
-): AIRouterBufferedContentInspection {
-  if (!isAIRouterRecord(body) || !Array.isArray(body.choices)) {
-    return unparsedAIRouterContentInspection();
-  }
-
-  let parsed = false;
-  let text = '';
-  let hasToolWork = false;
-
-  for (const choice of body.choices) {
-    if (!isAIRouterRecord(choice) || !isAIRouterRecord(choice.message)) {
-      continue;
-    }
-
-    const message = choice.message;
-
-    if (typeof message.content === 'string') {
-      parsed = true;
-      text += message.content;
-    }
-
-    hasToolWork =
-      hasToolWork ||
-      (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) ||
-      (message.function_call !== undefined && message.function_call !== null);
-  }
-
-  return parsed || hasToolWork
-    ? parsedAIRouterContentInspection(text, hasToolWork)
-    : unparsedAIRouterContentInspection();
-}
-
-function inspectOpenAIResponsesJsonContent(
-  body: unknown
-): AIRouterBufferedContentInspection {
-  if (!isAIRouterRecord(body)) {
-    return unparsedAIRouterContentInspection();
-  }
-
-  const hasDirectText = typeof body.output_text === 'string';
-  let parsed = hasDirectText;
-  let text = hasDirectText ? body.output_text : '';
-  let hasToolWork = false;
-
-  if (Array.isArray(body.output)) {
-    for (const item of body.output) {
-      if (!isAIRouterRecord(item)) {
-        continue;
-      }
-
-      if (isOpenAIResponsesToolWorkType(item.type)) {
-        parsed = true;
-        hasToolWork = true;
-      }
-
-      if (hasDirectText || !Array.isArray(item.content)) {
-        continue;
-      }
-
-      for (const content of item.content) {
-        const contentText = getOpenAIResponsesContentText(content);
-
-        if (contentText !== null) {
-          parsed = true;
-          text += contentText;
-        }
-      }
-    }
-  }
-
-  return parsed
-    ? parsedAIRouterContentInspection(text, hasToolWork)
-    : unparsedAIRouterContentInspection();
-}
-
-function inspectAnthropicMessagesJsonContent(
-  body: unknown
-): AIRouterBufferedContentInspection {
-  if (!isAIRouterRecord(body) || !Array.isArray(body.content)) {
-    return unparsedAIRouterContentInspection();
-  }
-
-  let text = '';
-  let hasToolWork = false;
-  let parsed = false;
-
-  for (const content of body.content) {
-    if (!isAIRouterRecord(content)) {
-      continue;
-    }
-
-    if (content.type === 'text' && typeof content.text === 'string') {
-      parsed = true;
-      text += content.text;
-    }
-
-    if (content.type === 'tool_use') {
-      parsed = true;
-      hasToolWork = true;
-    }
-  }
-
-  return parsed
-    ? parsedAIRouterContentInspection(text, hasToolWork)
-    : unparsedAIRouterContentInspection();
-}
-
-function inspectAIRouterSSEContent(
-  protocol: AIRouterProtocol,
-  chunks: Buffer[]
-): AIRouterBufferedContentInspection {
-  const events = parseAIRouterSSEEvents(chunks);
-
-  if (events.length === 0) {
-    return unparsedAIRouterContentInspection();
-  }
-
-  if (protocol === AI_ROUTER_PROTOCOLS.OPENAI_CHAT) {
-    return inspectOpenAIChatSSEContent(events);
-  }
-
-  if (protocol === AI_ROUTER_PROTOCOLS.OPENAI_RESPONSES) {
-    return inspectOpenAIResponsesSSEContent(events);
-  }
-
-  if (protocol === AI_ROUTER_PROTOCOLS.ANTHROPIC_MESSAGES) {
-    return inspectAnthropicMessagesSSEContent(events);
-  }
-
-  return unparsedAIRouterContentInspection();
-}
-
-function inspectOpenAIChatSSEContent(
-  events: unknown[]
-): AIRouterBufferedContentInspection {
-  let parsed = false;
-  let text = '';
-  let hasToolWork = false;
-
-  for (const event of events) {
-    if (!isAIRouterRecord(event) || !Array.isArray(event.choices)) {
-      continue;
-    }
-
-    for (const choice of event.choices) {
-      if (!isAIRouterRecord(choice) || !isAIRouterRecord(choice.delta)) {
-        continue;
-      }
-
-      const delta = choice.delta;
-
-      if (typeof delta.content === 'string') {
-        parsed = true;
-        text += delta.content;
-      }
-
-      hasToolWork =
-        hasToolWork ||
-        (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) ||
-        (delta.function_call !== undefined && delta.function_call !== null);
-    }
-  }
-
-  return parsed || hasToolWork
-    ? parsedAIRouterContentInspection(text, hasToolWork)
-    : unparsedAIRouterContentInspection();
-}
-
-function inspectOpenAIResponsesSSEContent(
-  events: unknown[]
-): AIRouterBufferedContentInspection {
-  let parsed = false;
-  let text = '';
-  let hasToolWork = false;
-
-  for (const event of events) {
-    if (!isAIRouterRecord(event) || typeof event.type !== 'string') {
-      continue;
-    }
-
-    if (event.type === 'response.output_text.delta') {
-      parsed = true;
-
-      if (typeof event.delta === 'string') {
-        text += event.delta;
-      }
-    }
-
-    if (event.type === 'response.function_call_arguments.delta') {
-      parsed = true;
-      hasToolWork = true;
-    }
-
-    if (
-      event.type === 'response.output_item.added' ||
-      event.type === 'response.output_item.done'
-    ) {
-      const item = isAIRouterRecord(event.item)
-        ? event.item
-        : isAIRouterRecord(event.output_item)
-          ? event.output_item
-          : null;
-
-      if (item && isOpenAIResponsesToolWorkType(item.type)) {
-        parsed = true;
-        hasToolWork = true;
-      }
-    }
-  }
-
-  return parsed
-    ? parsedAIRouterContentInspection(text, hasToolWork)
-    : unparsedAIRouterContentInspection();
-}
-
-function inspectAnthropicMessagesSSEContent(
-  events: unknown[]
-): AIRouterBufferedContentInspection {
-  let parsed = false;
-  let text = '';
-  let hasToolWork = false;
-
-  for (const event of events) {
-    if (!isAIRouterRecord(event) || typeof event.type !== 'string') {
-      continue;
-    }
-
-    if (event.type === 'content_block_delta') {
-      const delta = event.delta;
-
-      if (isAIRouterRecord(delta) && delta.type === 'text_delta') {
-        if (typeof delta.text === 'string') {
-          parsed = true;
-          text += delta.text;
-        }
-      }
-    }
-
-    if (event.type === 'content_block_start') {
-      const contentBlock = event.content_block;
-
-      if (
-        isAIRouterRecord(contentBlock) &&
-        contentBlock.type === 'tool_use'
-      ) {
-        parsed = true;
-        hasToolWork = true;
-      }
-    }
-  }
-
-  return parsed
-    ? parsedAIRouterContentInspection(text, hasToolWork)
-    : unparsedAIRouterContentInspection();
-}
-
-function parseAIRouterSSEEvents(chunks: Buffer[]): unknown[] {
-  const events: unknown[] = [];
-  const text = Buffer.concat(chunks).toString('utf8');
-
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.startsWith('data: ')) {
-      continue;
-    }
-
-    const data = line.slice('data: '.length).trim();
-
-    if (!data || data === '[DONE]') {
-      continue;
-    }
-
-    try {
-      events.push(JSON.parse(data));
-    } catch {
-      continue;
-    }
-  }
-
-  return events;
-}
-
-function getOpenAIResponsesContentText(content: unknown): string | null {
-  if (!isAIRouterRecord(content)) {
-    return null;
-  }
-
-  if (typeof content.text === 'string') {
-    return content.text;
-  }
-
-  if (isAIRouterRecord(content.text) && typeof content.text.value === 'string') {
-    return content.text.value;
-  }
-
-  return null;
-}
-
-function isOpenAIResponsesToolWorkType(type: unknown): boolean {
-  return (
-    type === 'function_call' ||
-    type === 'tool_call' ||
-    type === 'web_search_call' ||
-    type === 'file_search_call' ||
-    type === 'computer_call'
-  );
-}
-
-function parsedAIRouterContentInspection(
-  text: string,
-  hasToolWork: boolean
-): AIRouterBufferedContentInspection {
-  const trimmedText = text.trim();
-
-  return {
-    parsed: true,
-    empty: !hasToolWork && trimmedText.length === 0,
-    hasToolWork,
-    text: trimmedText,
-  };
-}
-
-function unparsedAIRouterContentInspection(): AIRouterBufferedContentInspection {
-  return {
-    parsed: false,
-    empty: false,
-    hasToolWork: false,
-    text: '',
-  };
-}
-
-function isAIRouterRecord(value: unknown): value is Record<string, any> {
-  return Boolean(value && typeof value === 'object');
-}
-
 function compactObject<T extends Record<string, unknown>>(value: T) {
   return Object.fromEntries(
     Object.entries(value).filter(([, item]) => item !== undefined)
   );
-}
-
-function normalizeHeaderValue(
-  value: number | string | readonly string[]
-): number | string | string[] {
-  return typeof value === 'string' || typeof value === 'number'
-    ? value
-    : [...value];
-}
-
-function toBuffer(chunk: unknown) {
-  if (Buffer.isBuffer(chunk)) {
-    return chunk;
-  }
-
-  if (chunk instanceof Uint8Array) {
-    return Buffer.from(chunk);
-  }
-
-  return Buffer.from(String(chunk));
 }
