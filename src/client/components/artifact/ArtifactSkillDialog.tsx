@@ -1,21 +1,49 @@
 import React from 'react';
 import { useTranslation } from '@i18next-toolkit/react';
-import { DialogWrapper } from '@/components/DialogWrapper';
 import { CodeBlock } from '@/components/CodeBlock';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import { useCurrentWorkspaceId } from '@/store/user';
 
-export function ArtifactSkillDialog() {
+export interface ArtifactSkillDialogProps {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  showTrigger?: boolean;
+}
+
+export function ArtifactSkillDialog({
+  open,
+  onOpenChange,
+  showTrigger = true,
+}: ArtifactSkillDialogProps = {}) {
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
   const archive = 'https://tianji.dev/skills/tianji-artifacts.tar.gz';
   return (
-    <DialogWrapper
-      title={t('Install Artifacts Skill')}
-      description={t(
-        'Let your AI create and update HTML artifacts in this workspace.'
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {showTrigger && (
+        <DialogTrigger asChild>
+          <Button variant="outline" size="sm">
+            {t('Install Skill')}
+          </Button>
+        </DialogTrigger>
       )}
-      content={
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t('Install Artifacts Skill')}</DialogTitle>
+          <DialogDescription>
+            {t(
+              'Let your AI create and update HTML artifacts in this workspace.'
+            )}
+          </DialogDescription>
+        </DialogHeader>
         <div className="max-h-[65vh] space-y-3 overflow-auto text-sm">
           <p>{t('Claude Code')}</p>
           <CodeBlock
@@ -57,11 +85,7 @@ export function ArtifactSkillDialog() {
             </a>
           </div>
         </div>
-      }
-    >
-      <Button variant="outline" size="sm">
-        {t('Install Skill')}
-      </Button>
-    </DialogWrapper>
+      </DialogContent>
+    </Dialog>
   );
 }
