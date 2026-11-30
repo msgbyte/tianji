@@ -76,12 +76,13 @@ function PageComponent() {
   ]);
 
   useEffect(() => {
-    if (pathname === Route.fullPath) {
+    if (pathname === Route.fullPath || pathname === `${Route.fullPath}/`) {
       navigate({
         to: '/settings/profile',
+        replace: true,
       });
     }
-  }, []);
+  }, [pathname, navigate]);
 
   return (
     <Layout

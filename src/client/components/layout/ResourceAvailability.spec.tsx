@@ -9,6 +9,7 @@ import {
 import { beforeEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useSettingsStore } from '@/store/settings';
+import { trpc } from '@/api/trpc';
 import { Route as PageRoute } from '@/routes/page';
 import { Route as DetailRoute } from '@/routes/page/$slug/index';
 import type { LayoutProps } from './types';
@@ -147,6 +148,7 @@ it('keeps page memory after deletion and list refresh, then clears it when the m
   await waitFor(() =>
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/page', replace: true })
   );
+  expect(mocks.refetchList).toHaveBeenCalledWith();
   mocks.pathname = '/page';
   view.rerender(<App showDetail={false} />);
   expect(remembered()).toBe('/page/test-page');
@@ -209,3 +211,94 @@ it('preserves the destination workspace page memory when switching workspaces wi
   view.unmount();
   queryClient.clear();
 });
+
+it.each(['status', 'static'] as const)(
+  'refetches the type="all" and type="status" page lists without a type filter after deleting a %s page',
+  async (pageType) => {
+    const targetPage = {
+      ...page,
+      type: pageType,
+    };
+    mocks.fetchList.mockResolvedValue([targetPage]);
+    mocks.fetchDetail.mockResolvedValue(targetPage);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // Mirror tRPC query-key matching: omitting input refetches every getAllPages query,
+    // while passing { workspaceId, type: 'status' } only matches the status-only key.
+    mocks.refetchList.mockImplementation((input?: unknown) =>
+      queryClient.refetchQueries({
+        queryKey: input === undefined ? ['pages'] : ['pages', input],
+      })
+    );
+
+    function StatusPagesSubscriber() {
+      trpc.page.getAllPages.useQuery({
+        workspaceId: 'workspace-1',
+        type: 'status',
+      });
+      return null;
+    }
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <Page />
+        <StatusPagesSubscriber />
+        <Detail />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Select resource' })
+      ).toHaveTextContent('Test page')
+    );
+    expect(
+      queryClient.getQueryData([
+        'pages',
+        { workspaceId: 'workspace-1', type: 'all' },
+      ])
+    ).toEqual([targetPage]);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete page' }));
+
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: '/page',
+        replace: true,
+      })
+    );
+    expect(mocks.remove).toHaveBeenCalledTimes(1);
+    expect(mocks.remove.mock.calls[0]?.[0]).toEqual({
+      workspaceId: 'workspace-1',
+      id: targetPage.id,
+    });
+    expect(mocks.refetchList).toHaveBeenCalledTimes(1);
+    expect(mocks.refetchList).toHaveBeenCalledWith();
+    expect(mocks.remove.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.refetchList.mock.invocationCallOrder[0]
+    );
+
+    await waitFor(() => {
+      expect(
+        queryClient.getQueryData([
+          'pages',
+          { workspaceId: 'workspace-1', type: 'all' },
+        ])
+      ).toEqual([]);
+      expect(
+        queryClient.getQueryData([
+          'pages',
+          { workspaceId: 'workspace-1', type: 'status' },
+        ])
+      ).toEqual([]);
+      expect(
+        screen.getByRole('button', { name: 'Select resource' })
+      ).toHaveTextContent('Select resource');
+    });
+
+    view.unmount();
+    queryClient.clear();
+  }
+);

@@ -47,10 +47,7 @@ function PageComponent() {
       id: pageInfo.id,
     });
 
-    trpcUtils.page.getAllPages.refetch({
-      workspaceId: pageInfo.workspaceId,
-      type: 'status',
-    });
+    trpcUtils.page.getAllPages.refetch();
 
     navigate({
       to: '/page',
