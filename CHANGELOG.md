@@ -1,5 +1,60 @@
 
 
+## [2.0.0](https://github.com/msgbyte/tianji/compare/v1.34.13...v2.0.0) (2026-11-30)
+
+### Features
+
+* **analytics:** open resources from overview table rows ([c255114](https://github.com/msgbyte/tianji/commit/c25511415315fc6e4e6f76c0fb82854e08002177))
+* **application:** redesign application analytics and overview ([b72bd50](https://github.com/msgbyte/tianji/commit/b72bd50dcb877abd4f41b2043c68b40c71044f5f))
+* **layout:** consolidate workspace navigation and resource selection ([9f1b1cb](https://github.com/msgbyte/tianji/commit/9f1b1cbf8fbbe344e3928f24d68f8e1815ae6ac1))
+* **navigation:** add explicit parent links to detail and editing pages ([9153470](https://github.com/msgbyte/tianji/commit/9153470376ba649681509dd00c2c5a51a9b13db2))
+* **navigation:** remember workspace resources and recover missing destinations ([bcc0d5d](https://github.com/msgbyte/tianji/commit/bcc0d5d0307931e984819a67c376d042112e74e9))
+* **seed:** add transactional analytics demo fixtures ([679f386](https://github.com/msgbyte/tianji/commit/679f38690dddb3626de063a35a937a41bb153681))
+* **seed:** append fixtures to an existing website ([0d6ce0d](https://github.com/msgbyte/tianji/commit/0d6ce0d3156df474915f866e336e5a09afd7a94d))
+* **tables:** open log and result details from entire rows ([28e857a](https://github.com/msgbyte/tianji/commit/28e857a723c016d23609dc378295d91447f6158d))
+* **tables:** open resource rows while preserving inline controls ([b202686](https://github.com/msgbyte/tianji/commit/b2026869b943e823bcc42a5bc6c583becef92b66))
+* **test-cli:** simulate continuous heartbeats and events ([d61d52f](https://github.com/msgbyte/tianji/commit/d61d52f23df13a6f7e72fe853fed4cfd91a41378))
+* **website:** add agent instructions to the usage dialog ([c842120](https://github.com/msgbyte/tianji/commit/c842120878b5b19cd03723828ac1fd6ffab585b4))
+* **website:** redesign website analytics and overview ([2c3cce2](https://github.com/msgbyte/tianji/commit/2c3cce2097fe907743f858055e67e5f786e6e86a))
+
+### Bug Fixes
+
+* **a11y:** expose code copy controls to keyboard and touch users ([bf6a11a](https://github.com/msgbyte/tianji/commit/bf6a11a8b8ac958621bd7843c5ac3df487a09201))
+* **a11y:** leave room for focus rings in composite page titles ([d55ed0b](https://github.com/msgbyte/tianji/commit/d55ed0bfc26409ef7d2572e5ac3574c096b59de6))
+* **ai-router:** restore status search tags ([83918fc](https://github.com/msgbyte/tianji/commit/83918fc05b3bf8d50b036ac404eb42e22adc22a4))
+* **ai:** prevent narrow-viewport clipping in observer and route editor ([931e6b2](https://github.com/msgbyte/tianji/commit/931e6b28c93a9c2be51a1df91c66e862cd87fd49))
+* **alpha:** gate insights entry points with the alpha setting ([13799e3](https://github.com/msgbyte/tianji/commit/13799e3a473e4236f091f59d38c0993bdae92f53))
+* **artifacts:** hide stale resource metadata after query errors ([366eec0](https://github.com/msgbyte/tianji/commit/366eec054ddae16ccd99078eb7c50124d29e533d))
+* **artifacts:** restore collection browsing and resource metadata ([d33d438](https://github.com/msgbyte/tianji/commit/d33d4389371c6e8bc9c6c68ba694c8b363971a5f))
+* **charts:** wrap and constrain long event legends ([9fd2f5d](https://github.com/msgbyte/tianji/commit/9fd2f5ddecc601ebe247e3d7a96e2865783d3ee8))
+* **client:** allow scrolling mobile account menu inside sheet ([4de2f69](https://github.com/msgbyte/tianji/commit/4de2f69e0864df9c9d40a524d6a05d6b4b402a73))
+* **client:** fix /settings redirect and page delete list refetch ([7dc533f](https://github.com/msgbyte/tianji/commit/7dc533fc0363a09fedb71663facbd408287656b2))
+* **client:** lift drawer modals out of ResourceSelector portal ([dc98a95](https://github.com/msgbyte/tianji/commit/dc98a9554a527a7021b40f96310503c37ec29c71))
+* **date:** format hourly labels with a 12-hour clock ([b43f778](https://github.com/msgbyte/tianji/commit/b43f778069772c26f77b8009085f791a74832247))
+* **forms:** keep submit controls reachable in short viewports ([95349cd](https://github.com/msgbyte/tianji/commit/95349cd0214d397ec662d1c989403797fd9ca2b9))
+* **layout:** preserve keyboard focus rings ([09eab01](https://github.com/msgbyte/tianji/commit/09eab01f285ffc694d185a5eda0d818bd8b389c4))
+* **layout:** restore the mobile development ai panel ([0b27a48](https://github.com/msgbyte/tianji/commit/0b27a48ff6af4f0867092342816614e26111e728))
+* **monitor:** unify collection page scrolling inside CommonList table ScrollArea ([8d628a7](https://github.com/msgbyte/tianji/commit/8d628a7ed81d9ddc774ec825ea457697a7156d26))
+* **navigation:** match resource links with query strings ([d05d687](https://github.com/msgbyte/tianji/commit/d05d687598c54e590232b4c40fd4af1ecd2ff9f1))
+* **navigation:** show resource counts in collapsed tooltips ([25f67b4](https://github.com/msgbyte/tianji/commit/25f67b407d58fab22b704c12f216fae16dfb5052))
+* **select:** prevent dropdown indicators from shrinking ([a685c10](https://github.com/msgbyte/tianji/commit/a685c10a4082fb800efd6ebf5b09133eb9d4160d))
+* **settings:** keep workspace controls within narrow viewports ([8f5559f](https://github.com/msgbyte/tianji/commit/8f5559ff7e256c0c0ab0adf4ea08564d7227cb98))
+* **website:** fit event charts into narrow dashboard panels ([f5741e9](https://github.com/msgbyte/tianji/commit/f5741e9f9ac1e198c2c9a4362ed97a85534e8504))
+* **website:** restore numeric referrer percentages ([8b7ab90](https://github.com/msgbyte/tianji/commit/8b7ab9046ed14566636c61e3eb83a4878b72af7f))
+* **worker:** remove the fullscreen dialog height cap ([63ae610](https://github.com/msgbyte/tianji/commit/63ae6104cf9e83f6fbe3ebae9aeb405c1db053a6))
+
+### Document
+
+* **design:** record workspace redesign and validation ([015999e](https://github.com/msgbyte/tianji/commit/015999ea67239a750e260c07331843143159c095))
+* **qa:** record redesign parity repairs and validation ([c70a5b2](https://github.com/msgbyte/tianji/commit/c70a5b2d62e656d92a04c2ea0adb4a12bb25367d))
+
+### Others
+
+* **application:** label integration prompts as agent instructions ([53d7d1e](https://github.com/msgbyte/tianji/commit/53d7d1eca9b267daa8a94254fd5e6477ff178385))
+* **insights:** share the target selector in the workspace topbar ([b8663c3](https://github.com/msgbyte/tianji/commit/b8663c39e1dbd86b355bd8f8591c82faa76821f1))
+* **website:** move settings into the actions menu ([3dee353](https://github.com/msgbyte/tianji/commit/3dee3535c963f793ae6e6da6702ebf3a89b04e6c))
+* **workspace:** share the workspace creation dialog ([6e33315](https://github.com/msgbyte/tianji/commit/6e333159877e51fbd84fe4bbd8da0fb66e5818a6))
+
 ## [1.34.13](https://github.com/msgbyte/tianji/compare/v1.34.12...v1.34.13) (2026-11-30)
 
 ### Features
