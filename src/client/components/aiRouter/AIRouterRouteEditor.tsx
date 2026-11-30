@@ -591,7 +591,7 @@ export const AIRouterRouteEditor: React.FC<AIRouterRouteEditorProps> =
                                       </div>
                                     </div>
 
-                                    <div className="grid grid-cols-2 gap-2 text-xs md:grid-cols-6">
+                                    <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
                                       <Metric
                                         label={t('Weight')}
                                         value={node.weight}
@@ -1085,9 +1085,9 @@ function OptionalLabel({
 
 function Metric(props: { label: React.ReactNode; value: React.ReactNode }) {
   return (
-    <div className="min-w-0 rounded border px-2 py-1">
-      <div className="text-muted-foreground truncate">{props.label}</div>
-      <div className="truncate font-medium">{props.value}</div>
+    <div className="min-w-0 break-words rounded border px-2 py-1">
+      <div className="text-muted-foreground">{props.label}</div>
+      <div className="font-medium">{props.value}</div>
     </div>
   );
 }
