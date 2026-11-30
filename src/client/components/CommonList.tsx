@@ -40,6 +40,7 @@ interface CommonListProps {
   contentLabel?: string;
   numberLabel?: string;
   items: CommonListItem[];
+  beforeContent?: React.ReactNode;
   emptyDescription?: React.ReactNode;
   onCreate?: () => void;
 }
@@ -75,182 +76,197 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
   const hasTags = props.items.some((item) => item.tags?.length);
   const hasNumber = Boolean(props.numberLabel);
 
+  const searchForm = (
+    <form onSubmit={(event) => event.preventDefault()}>
+      <div className="relative">
+        <LuSearch className="text-muted-foreground absolute left-2 top-2.5 h-4 w-4" />
+        <Input
+          placeholder={t('Search')}
+          aria-label={t('Search resources')}
+          className="pl-8"
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+        />
+      </div>
+    </form>
+  );
+
   return (
     <div className="common-list flex h-full min-h-0 flex-col">
-      {isTable && !props.isLoading && props.items.length > 0 && (
-        <div className="bg-muted/30 mb-5 flex shrink-0 items-start gap-3 rounded-lg border p-4">
-          <LuLayers
-            className="text-muted-foreground mt-0.5 h-5 w-5 shrink-0"
-            aria-hidden
-          />
-          <div>
-            <h2 className="text-sm font-medium">
-              {t('Select a resource to get started')}
-            </h2>
-            <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
-              {t(
-                'Choose an item below to view its details. Use the selector at the top left to switch resources at any time.'
-              )}
-            </p>
-          </div>
-        </div>
-      )}
-      {props.hasSearch && (!isTable || props.items.length > 0) && (
-        <div
-          className={cn(
-            'shrink-0',
-            isTable ? 'resource-section-heading !mt-0' : 'px-3 py-3'
-          )}
-        >
-          {isTable && (
-            <h2>
-              {t('All resources')}{' '}
-              <span className="text-muted-foreground ml-2 font-normal">
-                {props.items.length}
-              </span>
-            </h2>
-          )}
-          <form onSubmit={(event) => event.preventDefault()}>
-            <div className="relative">
-              <LuSearch className="text-muted-foreground absolute left-2 top-2.5 h-4 w-4" />
-              <Input
-                placeholder={t('Search')}
-                aria-label={t('Search resources')}
-                className="pl-8"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-            </div>
-          </form>
-        </div>
+      {!isTable && props.hasSearch && (
+        <div className="shrink-0 px-3 py-3">{searchForm}</div>
       )}
 
       <ScrollArea className="common-list-scroll min-h-0 flex-1">
-        {isTable &&
-        !props.isLoading &&
-        !props.isFiltered &&
-        props.items.length === 0 ? (
-          <div className="flex min-h-72 flex-col items-center justify-center px-4 py-12 text-center">
-            <div className="bg-muted text-muted-foreground mb-5 rounded-xl p-3">
-              <LuLayers size={24} aria-hidden />
-            </div>
-            <h2 className="text-lg font-semibold">{t('No resources yet')}</h2>
-            <div className="text-muted-foreground mt-2 max-w-md text-sm leading-relaxed">
-              {props.emptyDescription}
-            </div>
-            {props.onCreate ? (
-              <Button className="mt-6" Icon={LuPlus} onClick={props.onCreate}>
-                {t('Create your first resource')}
-              </Button>
-            ) : (
-              <p className="text-muted-foreground mt-4 max-w-md text-xs leading-relaxed">
-                {t(
-                  'Ask a workspace member with write access to create a resource.'
-                )}
-              </p>
+        {isTable ? (
+          <div className="min-w-0">
+            {props.beforeContent}
+            {!props.isLoading && props.items.length > 0 && (
+              <div className="bg-muted/30 mb-5 flex items-start gap-3 rounded-lg border p-4">
+                <LuLayers
+                  className="text-muted-foreground mt-0.5 h-5 w-5 shrink-0"
+                  aria-hidden
+                />
+                <div>
+                  <h2 className="text-sm font-medium">
+                    {t('Select a resource to get started')}
+                  </h2>
+                  <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
+                    {t(
+                      'Choose an item below to view its details. Use the selector at the top left to switch resources at any time.'
+                    )}
+                  </p>
+                </div>
+              </div>
             )}
-          </div>
-        ) : isTable ? (
-          <div className="overflow-hidden rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('Name')}</TableHead>
-                  {hasTags && <TableHead>{t('Type / status')}</TableHead>}
-                  {hasContent && (
-                    <TableHead>{props.contentLabel ?? t('Details')}</TableHead>
-                  )}
-                  {hasNumber && (
-                    <TableHead className="text-right">
-                      {props.numberLabel}
-                    </TableHead>
-                  )}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {finalList.map((item) => (
-                  <TableRow
-                    key={item.id}
-                    onClick={() => {
-                      globalEventBus.emit('commonListSelected');
-                      navigate({ to: item.href });
-                    }}
+            {props.hasSearch && props.items.length > 0 && (
+              <div className="resource-section-heading !mt-0">
+                <h2>
+                  {t('All resources')}{' '}
+                  <span className="text-muted-foreground ml-2 font-normal">
+                    {props.items.length}
+                  </span>
+                </h2>
+                {searchForm}
+              </div>
+            )}
+            {!props.isLoading &&
+            !props.isFiltered &&
+            props.items.length === 0 ? (
+              <div className="flex min-h-72 flex-col items-center justify-center px-4 py-12 text-center">
+                <div className="bg-muted text-muted-foreground mb-5 rounded-xl p-3">
+                  <LuLayers size={24} aria-hidden />
+                </div>
+                <h2 className="text-lg font-semibold">
+                  {t('No resources yet')}
+                </h2>
+                <div className="text-muted-foreground mt-2 max-w-md text-sm leading-relaxed">
+                  {props.emptyDescription}
+                </div>
+                {props.onCreate ? (
+                  <Button
+                    className="mt-6"
+                    Icon={LuPlus}
+                    onClick={props.onCreate}
                   >
-                    <TableCell className="min-w-44 py-4 font-medium">
-                      <Link
-                        to={item.href}
-                        className="common-list-item rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
-                        onClick={() =>
-                          globalEventBus.emit('commonListSelected')
-                        }
-                      >
-                        {item.title}
-                      </Link>
-                    </TableCell>
-                    {hasTags && (
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1.5">
-                          {item.tags?.map((tag) =>
-                            React.isValidElement(tag) ? (
-                              tag
-                            ) : (
-                              <Badge
-                                key={String(tag)}
-                                variant={getBadgeVariantFromLabel(String(tag))}
-                              >
-                                {tag}
-                              </Badge>
-                            )
-                          )}
-                        </div>
-                      </TableCell>
+                    {t('Create your first resource')}
+                  </Button>
+                ) : (
+                  <p className="text-muted-foreground mt-4 max-w-md text-xs leading-relaxed">
+                    {t(
+                      'Ask a workspace member with write access to create a resource.'
                     )}
-                    {hasContent && (
-                      <TableCell>
-                        <div className="text-muted-foreground min-w-36 max-w-md">
-                          {item.content ?? '—'}
-                        </div>
-                      </TableCell>
-                    )}
-                    {hasNumber && (
-                      <TableCell className="text-right tabular-nums">
-                        {typeof item.number === 'number'
-                          ? formatNumber(item.number)
-                          : '—'}
-                      </TableCell>
-                    )}
-                  </TableRow>
-                ))}
-                {(props.isLoading || finalList.length === 0) && (
-                  <TableRow>
-                    <TableCell
-                      colSpan={
-                        1 +
-                        Number(hasTags) +
-                        Number(hasContent) +
-                        Number(hasNumber)
-                      }
-                      className="h-40 text-center"
-                    >
-                      {props.isLoading ? (
-                        <Spinner size={24} className="mx-auto" />
-                      ) : (
-                        <Empty
-                          description={
-                            searchText
-                              ? t('No results found.')
-                              : props.emptyDescription
-                          }
-                        />
-                      )}
-                    </TableCell>
-                  </TableRow>
+                  </p>
                 )}
-              </TableBody>
-            </Table>
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded-lg border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('Name')}</TableHead>
+                      {hasTags && <TableHead>{t('Type / status')}</TableHead>}
+                      {hasContent && (
+                        <TableHead>
+                          {props.contentLabel ?? t('Details')}
+                        </TableHead>
+                      )}
+                      {hasNumber && (
+                        <TableHead className="text-right">
+                          {props.numberLabel}
+                        </TableHead>
+                      )}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {finalList.map((item) => (
+                      <TableRow
+                        key={item.id}
+                        onClick={() => {
+                          globalEventBus.emit('commonListSelected');
+                          navigate({ to: item.href });
+                        }}
+                      >
+                        <TableCell className="min-w-44 py-4 font-medium">
+                          <Link
+                            to={item.href}
+                            className="common-list-item rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
+                            onClick={() =>
+                              globalEventBus.emit('commonListSelected')
+                            }
+                          >
+                            {item.title}
+                          </Link>
+                        </TableCell>
+                        {hasTags && (
+                          <TableCell>
+                            <div className="flex flex-wrap gap-1.5">
+                              {item.tags?.map((tag) =>
+                                React.isValidElement(tag) ? (
+                                  tag
+                                ) : (
+                                  <Badge
+                                    key={String(tag)}
+                                    variant={getBadgeVariantFromLabel(
+                                      String(tag)
+                                    )}
+                                  >
+                                    {tag}
+                                  </Badge>
+                                )
+                              )}
+                            </div>
+                          </TableCell>
+                        )}
+                        {hasContent && (
+                          <TableCell>
+                            <div className="text-muted-foreground min-w-36 max-w-md">
+                              {item.content ?? '—'}
+                            </div>
+                          </TableCell>
+                        )}
+                        {hasNumber && (
+                          <TableCell className="text-right tabular-nums">
+                            {typeof item.number === 'number'
+                              ? formatNumber(item.number)
+                              : '—'}
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    ))}
+                    {(props.isLoading || finalList.length === 0) && (
+                      <TableRow>
+                        <TableCell
+                          colSpan={
+                            1 +
+                            Number(hasTags) +
+                            Number(hasContent) +
+                            Number(hasNumber)
+                          }
+                          className="h-40 text-center"
+                        >
+                          {props.isLoading ? (
+                            <Spinner size={24} className="mx-auto" />
+                          ) : (
+                            <Empty
+                              description={
+                                searchText
+                                  ? t('No results found.')
+                                  : props.emptyDescription
+                              }
+                            />
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-1 px-2 py-2">
+            {props.beforeContent}
             {props.isLoading && (
               <div className="flex justify-center py-8">
                 <Spinner size={24} />

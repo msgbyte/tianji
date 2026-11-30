@@ -102,56 +102,56 @@ function MonitorComponent() {
             />
           }
         >
-          <div className="flex h-full min-h-0 flex-col">
-            {isCollection && !inDrawer && (
-              <>
-                <div className="dashboard-metrics shrink-0">
-                  <MetricCard
-                    label={t('Total monitors')}
-                    value={data.length}
-                    hideComparison
-                  />
-                  <MetricCard
-                    label={t('Active')}
-                    value={activeCount}
-                    hideComparison
-                  />
-                  <MetricCard
-                    label={t('Paused')}
-                    value={data.length - activeCount}
-                    hideComparison
-                  />
-                </div>
-                <Tabs
-                  value={filter}
-                  onValueChange={setFilter}
-                  className="mb-4 shrink-0"
-                >
-                  <TabsList>
-                    <TabsTrigger value="all">{t('All monitors')}</TabsTrigger>
-                    <TabsTrigger value="active">{t('Active')}</TabsTrigger>
-                    <TabsTrigger value="paused">{t('Paused')}</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-              </>
-            )}
-            <CommonList
-              variant={isCollection && !inDrawer ? 'table' : 'list'}
-              onCreate={hasWritePermission ? handleClickAdd : undefined}
-              contentLabel={t('Recent checks')}
-              hasSearch={true}
-              items={inDrawer ? items : filteredItems}
-              isFiltered={!inDrawer && isFiltered}
-              isLoading={isLoading}
-              emptyDescription={
-                !inDrawer && isFiltered
-                  ? t('No monitors match this filter.')
-                  : t(
-                      'Not have any monitor yet, add one to monitor your server status realtime.'
-                    )
-              }
-            />
-          </div>
+          <CommonList
+            variant={isCollection && !inDrawer ? 'table' : 'list'}
+            beforeContent={
+              isCollection && !inDrawer ? (
+                <>
+                  <div className="dashboard-metrics">
+                    <MetricCard
+                      label={t('Total monitors')}
+                      value={data.length}
+                      hideComparison
+                    />
+                    <MetricCard
+                      label={t('Active')}
+                      value={activeCount}
+                      hideComparison
+                    />
+                    <MetricCard
+                      label={t('Paused')}
+                      value={data.length - activeCount}
+                      hideComparison
+                    />
+                  </div>
+                  <Tabs
+                    value={filter}
+                    onValueChange={setFilter}
+                    className="mb-4"
+                  >
+                    <TabsList>
+                      <TabsTrigger value="all">{t('All monitors')}</TabsTrigger>
+                      <TabsTrigger value="active">{t('Active')}</TabsTrigger>
+                      <TabsTrigger value="paused">{t('Paused')}</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                </>
+              ) : undefined
+            }
+            onCreate={hasWritePermission ? handleClickAdd : undefined}
+            contentLabel={t('Recent checks')}
+            hasSearch={true}
+            items={inDrawer ? items : filteredItems}
+            isFiltered={!inDrawer && isFiltered}
+            isLoading={isLoading}
+            emptyDescription={
+              !inDrawer && isFiltered
+                ? t('No monitors match this filter.')
+                : t(
+                    'Not have any monitor yet, add one to monitor your server status realtime.'
+                  )
+            }
+          />
         </CommonWrapper>
       )}
     />
