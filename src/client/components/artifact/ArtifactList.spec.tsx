@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { globalEventBus } from '@/utils/event';
 import { ArtifactList } from './ArtifactList';
 
 const mocks = vi.hoisted(() => ({
@@ -143,4 +144,33 @@ test('shows navigable collection rows and keeps skill installation available', (
   expect(
     screen.getByRole('link', { name: 'Second report' })
   ).toBeInTheDocument();
+});
+
+test('emits commonListSelected before opening the lifted skill dialog in drawer mode', () => {
+  const emitSpy = vi.spyOn(globalEventBus, 'emit');
+  const onOpenSkillDialog = vi.fn();
+
+  render(<ArtifactList inDrawer onOpenSkillDialog={onOpenSkillDialog} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Install Skill' }));
+
+  expect(emitSpy).toHaveBeenCalledExactlyOnceWith('commonListSelected');
+  expect(onOpenSkillDialog).toHaveBeenCalledTimes(1);
+  expect(emitSpy.mock.invocationCallOrder[0]).toBeLessThan(
+    onOpenSkillDialog.mock.invocationCallOrder[0]
+  );
+
+  emitSpy.mockRestore();
+});
+
+test('does not emit commonListSelected when opening the lifted skill dialog outside a drawer', () => {
+  const emitSpy = vi.spyOn(globalEventBus, 'emit');
+  const onOpenSkillDialog = vi.fn();
+
+  render(<ArtifactList onOpenSkillDialog={onOpenSkillDialog} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Install Skill' }));
+
+  expect(emitSpy).not.toHaveBeenCalled();
+  expect(onOpenSkillDialog).toHaveBeenCalledTimes(1);
+
+  emitSpy.mockRestore();
 });

@@ -15,9 +15,11 @@ import {
   useRouterState,
 } from '@tanstack/react-router';
 import { LuPlus } from 'react-icons/lu';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { AIGatewaySparkline } from '@/components/aiGateway/AIGatewaySparkline';
 import { AIGatewayPricingBtn } from '@/components/aiGateway/AIGatewayPricingBtn';
+import { AIGatewayPricingModal } from '@/components/aiGateway/AIGatewayPricingModal';
+import { globalEventBus } from '@/utils/event';
 
 export const Route = createFileRoute('/aiGateway')({
   beforeLoad: routeAuthBeforeLoad,
@@ -49,62 +51,84 @@ function AIGatewayComponent() {
       : [];
   }, [data]);
 
+  const [pricingModalOpen, setPricingModalOpen] = useState(false);
+
   const handleClickAdd = useEvent(() => {
     navigate({
       to: '/aiGateway/add',
     });
   });
 
-  return (
-    <Layout
-      listAsPage={isCollection}
-      resources={items}
-      renderList={(inDrawer) => (
-        <CommonWrapper
-          headerPosition={inDrawer ? 'bottom' : 'top'}
-          header={
-            <CommonHeader
-              desc={
-                isCollection && !inDrawer
-                  ? t('Monitor AI requests, usage, and costs in one place.')
-                  : undefined
-              }
-              title={t('AI Gateway')}
-              actions={
-                <div className="flex flex-wrap items-center gap-2">
-                  <AIGatewayPricingBtn />
+  const handleOpenPricing = useEvent((inDrawer: boolean) => {
+    if (inDrawer) {
+      globalEventBus.emit('commonListSelected');
+    }
+    setPricingModalOpen(true);
+  });
 
-                  {hasWritePermission && (
-                    <Button
-                      className={cn(
-                        pathname === '/aiGateway/add' && '!bg-muted'
-                      )}
-                      variant="outline"
-                      Icon={LuPlus}
-                      onClick={handleClickAdd}
-                    >
-                      {t('Add')}
-                    </Button>
-                  )}
-                </div>
-              }
+  const handleClosePricing = useEvent(() => {
+    setPricingModalOpen(false);
+  });
+
+  return (
+    <>
+      <Layout
+        listAsPage={isCollection}
+        resources={items}
+        renderList={(inDrawer) => (
+          <CommonWrapper
+            headerPosition={inDrawer ? 'bottom' : 'top'}
+            header={
+              <CommonHeader
+                desc={
+                  isCollection && !inDrawer
+                    ? t('Monitor AI requests, usage, and costs in one place.')
+                    : undefined
+                }
+                title={t('AI Gateway')}
+                actions={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AIGatewayPricingBtn
+                      onClick={() => handleOpenPricing(inDrawer)}
+                    />
+
+                    {hasWritePermission && (
+                      <Button
+                        className={cn(
+                          pathname === '/aiGateway/add' && '!bg-muted'
+                        )}
+                        variant="outline"
+                        Icon={LuPlus}
+                        onClick={handleClickAdd}
+                      >
+                        {t('Add')}
+                      </Button>
+                    )}
+                  </div>
+                }
+              />
+            }
+          >
+            <CommonList
+              variant={isCollection && !inDrawer ? 'table' : 'list'}
+              onCreate={hasWritePermission ? handleClickAdd : undefined}
+              contentLabel={t('Recent requests')}
+              hasSearch={true}
+              items={items}
+              direction="horizontal"
+              isLoading={isLoading}
+              emptyDescription={t(
+                'No AI Gateway has been added yet. You can create one to integrate with external AI services.'
+              )}
             />
-          }
-        >
-          <CommonList
-            variant={isCollection && !inDrawer ? 'table' : 'list'}
-            onCreate={hasWritePermission ? handleClickAdd : undefined}
-            contentLabel={t('Recent requests')}
-            hasSearch={true}
-            items={items}
-            direction="horizontal"
-            isLoading={isLoading}
-            emptyDescription={t(
-              'No AI Gateway has been added yet. You can create one to integrate with external AI services.'
-            )}
-          />
-        </CommonWrapper>
-      )}
-    />
+          </CommonWrapper>
+        )}
+      />
+
+      <AIGatewayPricingModal
+        isOpen={pricingModalOpen}
+        onClose={handleClosePricing}
+      />
+    </>
   );
 }

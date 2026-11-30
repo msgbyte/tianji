@@ -7,14 +7,32 @@ import { CommonWrapper } from '@/components/CommonWrapper';
 import { CommonList } from '@/components/CommonList';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useEvent } from '@/hooks/useEvent';
 import { useCurrentWorkspaceId } from '@/store/user';
+import { globalEventBus } from '@/utils/event';
 import { ArtifactSkillDialog } from './ArtifactSkillDialog';
 
-export function ArtifactList({ inDrawer = false }: { inDrawer?: boolean }) {
+export interface ArtifactListProps {
+  inDrawer?: boolean;
+  onOpenSkillDialog?: () => void;
+}
+
+export function ArtifactList({
+  inDrawer = false,
+  onOpenSkillDialog,
+}: ArtifactListProps) {
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, { wait: 250 });
+
+  const handleClickInstallSkill = useEvent(() => {
+    if (inDrawer) {
+      globalEventBus.emit('commonListSelected');
+    }
+    onOpenSkillDialog?.();
+  });
+
   return (
     <CommonWrapper
       headerPosition={inDrawer ? 'bottom' : 'top'}
@@ -28,7 +46,20 @@ export function ArtifactList({ inDrawer = false }: { inDrawer?: boolean }) {
                 )
               : undefined
           }
-          actions={<ArtifactSkillDialog />}
+          actions={
+            onOpenSkillDialog ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleClickInstallSkill}
+              >
+                {t('Install Skill')}
+              </Button>
+            ) : (
+              <ArtifactSkillDialog />
+            )
+          }
         />
       }
     >

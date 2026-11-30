@@ -4,26 +4,35 @@ import { useTranslation } from '@i18next-toolkit/react';
 import { LuDollarSign } from 'react-icons/lu';
 import { AIGatewayPricingModal } from './AIGatewayPricingModal';
 
-export const AIGatewayPricingBtn: React.FC = React.memo(() => {
-  const { t } = useTranslation();
-  const [isModalOpen, setIsModalOpen] = useState(false);
+export interface AIGatewayPricingBtnProps {
+  onClick?: () => void;
+}
 
-  return (
-    <>
-      <Button
-        size="icon"
-        variant="outline"
-        Icon={LuDollarSign}
-        onClick={() => setIsModalOpen(true)}
-        title={t('View Model Pricing')}
-      />
+export const AIGatewayPricingBtn: React.FC<AIGatewayPricingBtnProps> =
+  React.memo(({ onClick }) => {
+    const { t } = useTranslation();
+    const [isModalOpen, setIsModalOpen] = useState(false);
 
-      <AIGatewayPricingModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-      />
-    </>
-  );
-});
+    return (
+      <>
+        <Button
+          type="button"
+          size="icon"
+          variant="outline"
+          Icon={LuDollarSign}
+          onClick={onClick ?? (() => setIsModalOpen(true))}
+          title={t('View Model Pricing')}
+          aria-label={t('View Model Pricing')}
+        />
+
+        {!onClick && (
+          <AIGatewayPricingModal
+            isOpen={isModalOpen}
+            onClose={() => setIsModalOpen(false)}
+          />
+        )}
+      </>
+    );
+  });
 
 AIGatewayPricingBtn.displayName = 'AIGatewayPricingBtn';
