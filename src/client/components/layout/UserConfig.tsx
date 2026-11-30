@@ -48,6 +48,8 @@ import { recordEvent } from '@/utils/tracker';
 const rowClass = 'gap-2.5 rounded-md';
 const iconClass = 'text-muted-foreground h-4 w-4 shrink-0';
 const hintClass = 'text-muted-foreground truncate text-xs';
+const subContentClass =
+  'max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-[calc(100vw-24px)] overflow-y-auto';
 const externalIcon = (
   <LuArrowUpRight
     className="text-muted-foreground ml-auto h-3.5 w-3.5 shrink-0"
@@ -58,6 +60,7 @@ const externalIcon = (
 interface UserConfigProps {
   isCollapsed: boolean;
   onNavigate?: () => void;
+  menuPortalContainer?: HTMLElement | null;
 }
 export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
   const userInfo = useUserInfo();
@@ -156,6 +159,7 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
         </DropdownMenuTrigger>
 
         <DropdownMenuContent
+          container={props.menuPortalContainer}
           onCloseAutoFocus={(event) => {
             if (showNewWorkspaceDialog) event.preventDefault();
           }}
@@ -185,8 +189,11 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
                 </span>
               </span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuSubContent className="max-h-80 max-w-[calc(100vw-24px)] overflow-y-auto">
+            <DropdownMenuPortal container={props.menuPortalContainer}>
+              <DropdownMenuSubContent
+                collisionPadding={12}
+                className="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] max-w-[calc(100vw-24px)] overflow-y-auto"
+              >
                 <DropdownMenuRadioGroup value={workspaceId}>
                   {userInfo?.workspaces.map(({ workspace }) => (
                     <DropdownMenuRadioItem
@@ -269,8 +276,11 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
               <span className="flex-1">{t('Language')}</span>
               <span className={hintClass}>{languageLabel}</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuSubContent>
+            <DropdownMenuPortal container={props.menuPortalContainer}>
+              <DropdownMenuSubContent
+                collisionPadding={12}
+                className={subContentClass}
+              >
                 <DropdownMenuRadioGroup
                   value={i18n.language ?? 'en'}
                   onValueChange={setLanguage}
@@ -294,8 +304,11 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
               <span className="flex-1">{t('Theme')}</span>
               <span className={hintClass}>{themeLabel}</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuSubContent>
+            <DropdownMenuPortal container={props.menuPortalContainer}>
+              <DropdownMenuSubContent
+                collisionPadding={12}
+                className={subContentClass}
+              >
                 <DropdownMenuRadioGroup
                   value={colorScheme}
                   onValueChange={handleChangeColorSchema}
@@ -330,8 +343,11 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
               <LuMessagesSquare className={iconClass} aria-hidden />
               {t('Community')}
             </DropdownMenuSubTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuSubContent>
+            <DropdownMenuPortal container={props.menuPortalContainer}>
+              <DropdownMenuSubContent
+                collisionPadding={12}
+                className={subContentClass}
+              >
                 <DropdownMenuItem
                   className="gap-2.5"
                   onClick={() => window.open('https://discord.gg/8Vv47wAEej')}
