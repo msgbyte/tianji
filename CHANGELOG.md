@@ -1,5 +1,11 @@
 
 
+## [1.34.13](https://github.com/msgbyte/tianji/compare/v1.34.12...v1.34.13) (2026-11-30)
+
+### Features
+
+* **ai-router:** stream responses live via gateway sink and retry HTTP 529 ([617c07b](https://github.com/msgbyte/tianji/commit/617c07b8eb713ca55a8452a44b6d4f864abd049c))
+
 ## [1.34.12](https://github.com/msgbyte/tianji/compare/v1.34.11...v1.34.12) (2026-11-29)
 
 ### Features
