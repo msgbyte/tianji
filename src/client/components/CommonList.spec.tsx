@@ -158,3 +158,140 @@ describe('CommonList table navigation', () => {
     ).toBeInTheDocument();
   });
 });
+
+async function renderCommonList(
+  props: Partial<React.ComponentProps<typeof CommonList>> = {}
+) {
+  const rootRoute = createRootRoute();
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/feed',
+        component: () => (
+          <CommonList
+            items={[
+              {
+                id: 'channel-1',
+                title: 'New Channel',
+                number: 42,
+                href: '/feed/channel-1',
+              },
+              {
+                id: 'channel-2',
+                title: 'Alerts Channel',
+                number: 7,
+                href: '/feed/channel-2',
+              },
+            ]}
+            {...props}
+          />
+        ),
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ['/feed'] }),
+  });
+  const view = render(<RouterProvider router={router} />);
+  await router.load();
+  return view;
+}
+
+describe('CommonList scroll layout', () => {
+  it('places beforeContent, guidance banner, search bar, and table inside the single scroll container in table mode', async () => {
+    const { container } = await renderCommonList({
+      variant: 'table',
+      hasSearch: true,
+      beforeContent: <div data-testid="table-before-content">Summary</div>,
+    });
+
+    const listRoot = container.querySelector('.common-list')!;
+    const scrollArea = container.querySelector('.common-list-scroll')!;
+    expect(listRoot).toBeInTheDocument();
+    expect(scrollArea).toBeInTheDocument();
+    expect(Array.from(listRoot.children)).toEqual([scrollArea]);
+
+    const beforeContent = screen.getByTestId('table-before-content');
+    const guidance = screen.getByRole('heading', {
+      name: 'Select a resource to get started',
+    });
+    const sectionHeading = screen.getByRole('heading', {
+      name: /All resources/,
+    });
+    const searchInput = screen.getByRole('textbox', {
+      name: 'Search resources',
+    });
+    const table = screen.getByRole('table');
+
+    expect(scrollArea.contains(beforeContent)).toBe(true);
+    expect(scrollArea.contains(guidance)).toBe(true);
+    expect(scrollArea.contains(sectionHeading)).toBe(true);
+    expect(scrollArea.contains(searchInput)).toBe(true);
+    expect(scrollArea.contains(table)).toBe(true);
+
+    fireEvent.change(searchInput, { target: { value: 'Alerts' } });
+    expect(
+      screen.getByRole('link', { name: 'Alerts Channel' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'New Channel' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps beforeContent and empty-collection guidance inside the scroll container when table has no items', async () => {
+    const onCreate = vi.fn();
+    const { container } = await renderCommonList({
+      variant: 'table',
+      hasSearch: true,
+      items: [],
+      beforeContent: <div data-testid="table-before-content">Summary</div>,
+      emptyDescription: 'Create a channel to begin.',
+      onCreate,
+    });
+
+    const listRoot = container.querySelector('.common-list')!;
+    const scrollArea = container.querySelector('.common-list-scroll')!;
+    expect(Array.from(listRoot.children)).toEqual([scrollArea]);
+    expect(
+      scrollArea.contains(screen.getByTestId('table-before-content'))
+    ).toBe(true);
+    expect(
+      scrollArea.contains(
+        screen.getByRole('heading', { name: 'No resources yet' })
+      )
+    ).toBe(true);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Create your first resource' })
+    );
+    expect(onCreate).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the search bar pinned outside the scroll container in list mode', async () => {
+    const { container } = await renderCommonList({
+      variant: 'list',
+      hasSearch: true,
+    });
+
+    const listRoot = container.querySelector('.common-list')!;
+    const scrollArea = container.querySelector('.common-list-scroll')!;
+    const searchInput = screen.getByRole('textbox', {
+      name: 'Search resources',
+    });
+    const itemButton = screen.getByRole('button', { name: /New Channel/ });
+
+    expect(listRoot.contains(searchInput)).toBe(true);
+    expect(scrollArea.contains(searchInput)).toBe(false);
+    expect(searchInput.closest('.shrink-0')?.nextElementSibling).toBe(
+      scrollArea
+    );
+    expect(scrollArea.contains(itemButton)).toBe(true);
+
+    fireEvent.change(searchInput, { target: { value: 'Alerts' } });
+    expect(
+      screen.getByRole('button', { name: /Alerts Channel/ })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /New Channel/ })
+    ).not.toBeInTheDocument();
+  });
+});
