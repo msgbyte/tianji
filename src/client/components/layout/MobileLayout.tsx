@@ -20,6 +20,8 @@ import { AIPanel } from '../ai/AIPanel';
 export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [menuPortalContainer, setMenuPortalContainer] =
+    useState<HTMLDivElement | null>(null);
   const href = useRouterState({ select: (state) => state.location.href });
   useWatch([href], () => setOpen(false));
   return (
@@ -37,12 +39,17 @@ export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
             </Button>
           </SheetTrigger>
           <SheetContent
+            ref={setMenuPortalContainer}
             side="left"
             className="workspace-shell workspace-mobile-nav w-[280px] max-w-[90vw] p-0"
             aria-describedby={undefined}
           >
             <SheetTitle className="sr-only">{t('Navigation')}</SheetTitle>
-            <Sidebar onNavigate={() => setOpen(false)} showSearch={false} />
+            <Sidebar
+              onNavigate={() => setOpen(false)}
+              showSearch={false}
+              menuPortalContainer={menuPortalContainer}
+            />
           </SheetContent>
         </Sheet>
         <div className="min-w-0 flex-1">

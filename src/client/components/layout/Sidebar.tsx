@@ -13,7 +13,14 @@ export const Sidebar: React.FC<{
   onToggle?: () => void;
   onNavigate?: () => void;
   showSearch?: boolean;
-}> = ({ isCollapsed = false, onToggle, onNavigate, showSearch = true }) => {
+  menuPortalContainer?: HTMLElement | null;
+}> = ({
+  isCollapsed = false,
+  onToggle,
+  onNavigate,
+  showSearch = true,
+  menuPortalContainer,
+}) => {
   const { t } = useTranslation();
   const groups = useWorkspaceNavigation();
   return (
@@ -71,7 +78,11 @@ export const Sidebar: React.FC<{
         <div className="px-3">
           <FreeTierTip isCollapsed={isCollapsed} />
         </div>
-        <UserConfig isCollapsed={isCollapsed} onNavigate={onNavigate} />
+        <UserConfig
+          isCollapsed={isCollapsed}
+          onNavigate={onNavigate}
+          menuPortalContainer={menuPortalContainer}
+        />
       </div>
     </div>
   );
