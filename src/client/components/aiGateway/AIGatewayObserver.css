@@ -637,13 +637,14 @@
 
 .observer-meta-fold dl > div {
   display: grid;
-  grid-template-columns: 100px minmax(0, 1fr);
+  grid-template-columns: min(40%, 100px) minmax(0, 1fr);
   gap: 8px;
   font: 10px var(--observer-mono);
+  overflow-wrap: anywhere;
 }
 
 .observer-meta-fold dt { color: var(--observer-faint); }
-.observer-meta-fold dd { margin: 0; overflow: hidden; color: var(--observer-muted); text-overflow: ellipsis; }
+.observer-meta-fold dd { margin: 0; color: var(--observer-muted); }
 
 .observer-detail-tabs {
   display: flex;
@@ -989,6 +990,8 @@
   .observer-toolbar { flex-wrap: wrap; }
   .observer-search { max-width: none; }
   .observer-resize { height: 6px !important; }
+  .observer-detail { overflow-y: auto; }
+  .observer-tab-panel { flex: 1 0 auto; }
 }
 
 @media (max-width: 760px) {
