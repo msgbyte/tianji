@@ -12,8 +12,13 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Progress } from '../ui/progress';
 import dayjs from 'dayjs';
-import { filesize } from 'filesize';
-import prettyMilliseconds from 'pretty-ms';
+import {
+  calcUsageRatio,
+  formatServerFileSize,
+  formatServerPercent,
+  formatServerUptime,
+  toFiniteNumber,
+} from './utils';
 import { UpDownCounter } from '../UpDownCounter';
 import { ColorizedText } from './ColorizedText';
 import {
@@ -39,11 +44,19 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
   ({ server, showDetailButton, onDetailClick }) => {
     const { t } = useTranslation();
     const isOnline = isServerOnline(server);
-    const cpuPercent = server.payload.cpu;
-    const memoryPercent =
-      (server.payload.memory_used / server.payload.memory_total) * 100;
-    const hddPercent =
-      (server.payload.hdd_used / server.payload.hdd_total) * 100;
+    const cpuPercent = toFiniteNumber(server.payload?.cpu);
+    const cpuProgress =
+      cpuPercent !== null ? Math.min(100, Math.max(0, cpuPercent)) : 0;
+    const memoryRatio = calcUsageRatio(
+      server.payload?.memory_used,
+      server.payload?.memory_total
+    );
+    const memoryPercent = Math.min(100, memoryRatio * 100);
+    const hddRatio = calcUsageRatio(
+      server.payload?.hdd_used,
+      server.payload?.hdd_total
+    );
+    const hddPercent = Math.min(100, hddRatio * 100);
 
     return (
       <Card
@@ -62,7 +75,7 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
                 )}
               />
               <span className="truncate">{server.name}</span>
-              {server.payload.docker && (
+              {server.payload?.docker && (
                 <Tooltip>
                   <TooltipTrigger>
                     <FaDocker className="h-4 w-4 flex-shrink-0 text-blue-500" />
@@ -94,11 +107,11 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
           </CardTitle>
           <div className="text-muted-foreground truncate text-sm">
             {server.hostname}
-            {server.payload.country && (
-              <SimpleTooltip content={server.payload.ip}>
+            {server.payload?.country && (
+              <SimpleTooltip content={server.payload?.ip}>
                 <div className="text-muted-foreground ml-1">
                   (
-                  <CountryName country={server.payload.country} />)
+                  <CountryName country={server.payload?.country} />)
                 </div>
               </SimpleTooltip>
             )}
@@ -111,14 +124,12 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
             <div className="flex items-center gap-2">
               <FaClock className="text-muted-foreground h-4 w-4" />
               <span className="text-muted-foreground">{t('Uptime')}:</span>
-              <span>
-                {prettyMilliseconds(Number(server.payload.uptime) * 1000)}
-              </span>
+              <span>{formatServerUptime(server.payload?.uptime)}</span>
             </div>
             <div className="flex items-center gap-2">
               <LuCpu className="text-muted-foreground h-4 w-4" />
               <span className="text-muted-foreground">{t('CPU Load')}:</span>
-              <span>{server.payload.load}</span>
+              <span>{toFiniteNumber(server.payload?.load) ?? '-'}</span>
             </div>
           </div>
 
@@ -132,15 +143,19 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
               <div>
                 <div className="text-muted-foreground">{t('Total')}</div>
                 <UpDownCounter
-                  up={filesize(server.payload.network_out)}
-                  down={filesize(server.payload.network_in)}
+                  up={formatServerFileSize(server.payload?.network_out)}
+                  down={formatServerFileSize(server.payload?.network_in)}
                 />
               </div>
               <div>
                 <div className="text-muted-foreground">{t('Traffic')}</div>
                 <UpDownCounter
-                  up={filesize(server.payload.network_tx) + '/s'}
-                  down={filesize(server.payload.network_rx) + '/s'}
+                  up={formatServerFileSize(server.payload?.network_tx, {
+                    suffix: '/s',
+                  })}
+                  down={formatServerFileSize(server.payload?.network_rx, {
+                    suffix: '/s',
+                  })}
                 />
               </div>
             </div>
@@ -155,11 +170,13 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
                   <LuCpu className="text-muted-foreground h-4 w-4" />
                   <span className="text-sm font-medium">CPU</span>
                 </div>
-                <ColorizedText percent={cpuPercent / 100}>
-                  {cpuPercent}%
+                <ColorizedText
+                  percent={cpuPercent !== null ? cpuPercent / 100 : 0}
+                >
+                  {formatServerPercent(cpuPercent)}
                 </ColorizedText>
               </div>
-              <Progress value={cpuPercent} className="h-2" />
+              <Progress value={cpuProgress} className="h-2" />
             </div>
 
             {/* Memory */}
@@ -170,10 +187,17 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
                   <span className="text-sm font-medium">RAM</span>
                 </div>
                 <div className="text-sm">
-                  <ColorizedText percent={memoryPercent / 100}>
-                    {filesize(server.payload.memory_used * 1024, { base: 2 })}
+                  <ColorizedText percent={memoryRatio}>
+                    {formatServerFileSize(server.payload?.memory_used, {
+                      multiplier: 1024,
+                      base: 2,
+                    })}
                   </ColorizedText>{' '}
-                  / {filesize(server.payload.memory_total * 1024, { base: 2 })}
+                  /{' '}
+                  {formatServerFileSize(server.payload?.memory_total, {
+                    multiplier: 1024,
+                    base: 2,
+                  })}
                 </div>
               </div>
               <Progress value={memoryPercent} className="h-2" />
@@ -187,13 +211,15 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
                   <span className="text-sm font-medium">HDD</span>
                 </div>
                 <div className="text-sm">
-                  <ColorizedText percent={hddPercent / 100}>
-                    {filesize(server.payload.hdd_used * 1024 * 1024, {
+                  <ColorizedText percent={hddRatio}>
+                    {formatServerFileSize(server.payload?.hdd_used, {
+                      multiplier: 1024 * 1024,
                       base: 2,
                     })}
                   </ColorizedText>{' '}
                   /{' '}
-                  {filesize(server.payload.hdd_total * 1024 * 1024, {
+                  {formatServerFileSize(server.payload?.hdd_total, {
+                    multiplier: 1024 * 1024,
                     base: 2,
                   })}
                 </div>

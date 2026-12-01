@@ -14,8 +14,13 @@ import {
   TooltipTrigger,
 } from '../ui/tooltip';
 import dayjs from 'dayjs';
-import { filesize } from 'filesize';
-import prettyMilliseconds from 'pretty-ms';
+import {
+  calcUsageRatio,
+  formatServerFileSize,
+  formatServerPercent,
+  formatServerUptime,
+  toFiniteNumber,
+} from './utils';
 import { UpDownCounter } from '../UpDownCounter';
 import { ScrollArea, ScrollBar } from '../ui/scroll-area';
 import { ServerRowExpendView } from './ServerRowExpendView';
@@ -71,7 +76,7 @@ export const ServerList: React.FC<ServerListProps> = React.memo((props) => {
               </Tooltip>
             )}
 
-            {props.row.original.payload.docker && (
+            {props.row.original.payload?.docker && (
               <Tooltip>
                 <TooltipTrigger onClick={props.row.getToggleExpandedHandler()}>
                   <FaDocker />
@@ -96,30 +101,31 @@ export const ServerList: React.FC<ServerListProps> = React.memo((props) => {
         header: t('IP'),
         size: 150,
         cell: (props) =>
-          props.row.original.payload.country ? (
-            <SimpleTooltip content={props.row.original.payload.ip}>
-              <CountryName country={props.row.original.payload.country} />
+          props.row.original.payload?.country ? (
+            <SimpleTooltip content={props.row.original.payload?.ip}>
+              <CountryName country={props.row.original.payload?.country} />
             </SimpleTooltip>
           ) : (
-            <span>{props.row.original.payload.ip}</span>
+            <span>{props.row.original.payload?.ip}</span>
           ),
       }),
       columnHelper.accessor('payload.uptime', {
         header: t('Uptime'),
         size: 150,
-        cell: (props) => prettyMilliseconds(Number(props.getValue()) * 1000),
+        cell: (props) => formatServerUptime(props.getValue()),
       }),
       columnHelper.accessor('payload.load', {
         header: t('CPU Load'),
         size: 85,
+        cell: (props) => toFiniteNumber(props.getValue()) ?? '-',
       }),
       columnHelper.display({
         header: t('Network'),
         size: 110,
         cell: (props) => (
           <UpDownCounter
-            up={filesize(props.row.original.payload.network_out)}
-            down={filesize(props.row.original.payload.network_in)}
+            up={formatServerFileSize(props.row.original.payload?.network_out)}
+            down={formatServerFileSize(props.row.original.payload?.network_in)}
           />
         ),
       }),
@@ -128,19 +134,26 @@ export const ServerList: React.FC<ServerListProps> = React.memo((props) => {
         size: 130,
         cell: (props) => (
           <UpDownCounter
-            up={filesize(props.row.original.payload.network_tx) + '/s'}
-            down={filesize(props.row.original.payload.network_rx) + '/s'}
+            up={formatServerFileSize(props.row.original.payload?.network_tx, {
+              suffix: '/s',
+            })}
+            down={formatServerFileSize(props.row.original.payload?.network_rx, {
+              suffix: '/s',
+            })}
           />
         ),
       }),
       columnHelper.accessor('payload.cpu', {
         header: t('CPU Usage'),
         size: 100,
-        cell: (props) => (
-          <ColorizedText percent={props.getValue() / 100}>
-            {props.getValue()}%
-          </ColorizedText>
-        ),
+        cell: (props) => {
+          const cpu = toFiniteNumber(props.getValue());
+          return (
+            <ColorizedText percent={cpu !== null ? cpu / 100 : 0}>
+              {formatServerPercent(cpu)}
+            </ColorizedText>
+          );
+        },
       }),
       columnHelper.display({
         header: 'RAM',
@@ -149,19 +162,21 @@ export const ServerList: React.FC<ServerListProps> = React.memo((props) => {
           <div className="text-xs">
             <div>
               <ColorizedText
-                percent={
-                  props.row.original.payload.memory_used /
-                  props.row.original.payload.memory_total
-                }
+                percent={calcUsageRatio(
+                  props.row.original.payload?.memory_used,
+                  props.row.original.payload?.memory_total
+                )}
               >
-                {filesize(props.row.original.payload.memory_used * 1024, {
+                {formatServerFileSize(props.row.original.payload?.memory_used, {
+                  multiplier: 1024,
                   base: 2,
                 })}
               </ColorizedText>{' '}
               /{' '}
             </div>
             <div>
-              {filesize(props.row.original.payload.memory_total * 1024, {
+              {formatServerFileSize(props.row.original.payload?.memory_total, {
+                multiplier: 1024,
                 base: 2,
               })}
             </div>
@@ -175,19 +190,21 @@ export const ServerList: React.FC<ServerListProps> = React.memo((props) => {
           <div className="text-xs">
             <div>
               <ColorizedText
-                percent={
-                  props.row.original.payload.hdd_used /
-                  props.row.original.payload.hdd_total
-                }
+                percent={calcUsageRatio(
+                  props.row.original.payload?.hdd_used,
+                  props.row.original.payload?.hdd_total
+                )}
               >
-                {filesize(props.row.original.payload.hdd_used * 1024 * 1024, {
+                {formatServerFileSize(props.row.original.payload?.hdd_used, {
+                  multiplier: 1024 * 1024,
                   base: 2,
                 })}
               </ColorizedText>{' '}
               /{' '}
             </div>
             <div>
-              {filesize(props.row.original.payload.hdd_total * 1024 * 1024, {
+              {formatServerFileSize(props.row.original.payload?.hdd_total, {
+                multiplier: 1024 * 1024,
                 base: 2,
               })}
             </div>

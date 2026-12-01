@@ -10,7 +10,12 @@ import { DiDocker } from 'react-icons/di';
 import { useTranslation } from '@i18next-toolkit/react';
 import { DataTable, createColumnHelper } from '../DataTable';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
-import { filesize } from 'filesize';
+import {
+  calcUsageRatio,
+  formatServerFileSize,
+  formatServerPercent,
+  toFiniteNumber,
+} from './utils';
 import { UpDownCounter } from '../UpDownCounter';
 import dayjs from 'dayjs';
 import { Switch } from '../ui/switch';
@@ -60,30 +65,37 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
           header: t('ports'),
           size: 130,
           cell: (props) =>
-            props
-              .getValue()
-              .map((item, i) =>
-                item.IP ? (
-                  <div
-                    key={i}
-                  >{`${item.IP}:${item.PublicPort} -> ${item.PrivatePort} / ${item.Type}`}</div>
-                ) : (
-                  <div key={i}>{`${item.PrivatePort} / ${item.Type}`}</div>
-                )
-              ),
+            (props.getValue() ?? []).map((item, i) =>
+              item.IP ? (
+                <div
+                  key={i}
+                >{`${item.IP}:${item.PublicPort} -> ${item.PrivatePort} / ${item.Type}`}</div>
+              ) : (
+                <div key={i}>{`${item.PrivatePort} / ${item.Type}`}</div>
+              )
+            ),
         }),
         columnHelper.accessor('cpuPercent', {
           header: 'CPU(%)',
           size: 90,
-          cell: (props) => `${Number(props.getValue().toFixed(2))}%`,
+          cell: (props) =>
+            formatServerPercent(props.getValue(), {
+              fractionDigits: 2,
+              trimTrailingZeros: true,
+            }),
         }),
         columnHelper.display({
           header: t('Memory'),
           size: 120,
           cell: (props) => (
             <div className="text-xs">
-              <div>{filesize(props.row.original.memory, { base: 2 })} / </div>
-              <div>{filesize(props.row.original.memLimit, { base: 2 })}</div>
+              <div>
+                {formatServerFileSize(props.row.original.memory, { base: 2 })}{' '}
+                /{' '}
+              </div>
+              <div>
+                {formatServerFileSize(props.row.original.memLimit, { base: 2 })}
+              </div>
             </div>
           ),
         }),
@@ -92,8 +104,14 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
           size: 130,
           cell: (props) => (
             <UpDownCounter
-              up={filesize(props.row.original.networkTx, { base: 2 }) + '/s'}
-              down={filesize(props.row.original.networkRx, { base: 2 }) + '/s'}
+              up={formatServerFileSize(props.row.original.networkTx, {
+                base: 2,
+                suffix: '/s',
+              })}
+              down={formatServerFileSize(props.row.original.networkRx, {
+                base: 2,
+                suffix: '/s',
+              })}
             />
           ),
         }),
@@ -102,8 +120,8 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
           size: 120,
           cell: (props) => (
             <div className="text-xs">
-              <div>{filesize(props.row.original.ioRead)} / </div>
-              <div>{filesize(props.row.original.ioWrite)}</div>
+              <div>{formatServerFileSize(props.row.original.ioRead)} / </div>
+              <div>{formatServerFileSize(props.row.original.ioWrite)}</div>
             </div>
           ),
         }),
@@ -131,7 +149,8 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
         processColumnHelper.accessor('cpu', {
           header: 'CPU(%)',
           size: 90,
-          cell: (props) => `${props.getValue().toFixed(1)}%`,
+          cell: (props) =>
+            formatServerPercent(props.getValue(), { fractionDigits: 1 }),
         }),
       ];
     }, [t]);
@@ -143,14 +162,18 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
         processColumnHelper.accessor('memory', {
           header: t('Memory'),
           size: 120,
-          cell: (props) => filesize(props.getValue() * 1024, { base: 2 }),
+          cell: (props) =>
+            formatServerFileSize(props.getValue(), {
+              multiplier: 1024,
+              base: 2,
+            }),
         }),
       ];
     }, [t]);
 
     const data = showAll
-      ? row.payload.docker
-      : row.payload.docker?.filter((item) => item.state === 'running');
+      ? row.payload?.docker
+      : row.payload?.docker?.filter((item) => item.state === 'running');
 
     const workspaceId = useCurrentWorkspaceId();
     const { data: history = [] } = trpc.serverStatus.history.useQuery({
@@ -161,8 +184,9 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
     const chartData = useMemo(() => {
       return history.map((h) => ({
         date: dayjs(h.updatedAt).format('YYYY-MM-DD HH:mm:ss'),
-        cpu: h.payload.cpu,
-        memory: (h.payload.memory_used / h.payload.memory_total) * 100,
+        cpu: toFiniteNumber(h.payload?.cpu) ?? 0,
+        memory:
+          calcUsageRatio(h.payload?.memory_used, h.payload?.memory_total) * 100,
       }));
     }, [history]);
 
@@ -177,7 +201,7 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
             <TabsTrigger value="history">{t('History')}</TabsTrigger>
           </TabsList>
           <TabsContent value="docker">
-            {!row.payload.docker ? (
+            {!row.payload?.docker ? (
               <Empty
                 image={<DiDocker size={100} />}
                 description={t(
@@ -202,7 +226,7 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
                 </div>
                 <DataTable
                   columns={cpuColumns}
-                  data={row.payload.top_cpu_processes ?? []}
+                  data={row.payload?.top_cpu_processes ?? []}
                 />
               </div>
               <div>
@@ -211,7 +235,7 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
                 </div>
                 <DataTable
                   columns={memColumns}
-                  data={row.payload.top_memory_processes ?? []}
+                  data={row.payload?.top_memory_processes ?? []}
                 />
               </div>
             </div>
@@ -230,7 +254,9 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
                 chartConfig={chartConfig}
                 chartType="line"
                 yAxisDomain={[0, 100]}
-                valueFormatter={(v) => `${v.toFixed(2)}%`}
+                valueFormatter={(v) =>
+                  formatServerPercent(v, { fractionDigits: 2 })
+                }
               />
             )}
           </TabsContent>
