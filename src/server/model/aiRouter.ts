@@ -32,7 +32,9 @@ import { trackAIGatewayHandler } from './aiGateway/shutdown.js';
 import {
   AIRouterAttemptTimeoutError,
   AIRouterFailoverSink,
+  captureChatStreamMetaFromText,
   type AIRouterBufferedResponseSnapshot,
+  type AIRouterChatStreamMeta,
 } from './aiRouter/failoverSink.js';
 import { prisma } from './_client.js';
 import { logger } from '../utils/logger.js';
@@ -78,6 +80,34 @@ export const AI_ROUTER_PROTOCOLS = {
   OPENAI_RESPONSES: 'openai-responses',
   ANTHROPIC_MESSAGES: 'anthropic-messages',
 } as const;
+
+export const AI_ROUTER_METADATA_REQUEST_HEADER = 'x-tianji-metadata';
+export const AI_ROUTER_GATEWAY_ID_HEADER = 'X-Tianji-Gateway-Id';
+export const AI_ROUTER_LOG_ID_HEADER = 'X-Tianji-Router-Log-Id';
+
+export interface AIRouterResponseMetadata {
+  gatewayId?: string;
+  routerLogId?: string;
+}
+
+export function isAIRouterMetadataEnabled(
+  req: Partial<Pick<Request, 'headers' | 'get'>> | undefined
+): boolean {
+  const rawHeader =
+    req?.get?.(AI_ROUTER_METADATA_REQUEST_HEADER) ??
+    req?.headers?.[AI_ROUTER_METADATA_REQUEST_HEADER];
+
+  if (Array.isArray(rawHeader)) {
+    return rawHeader.some(
+      (value) => value.trim().toLowerCase() === 'enabled'
+    );
+  }
+
+  return (
+    typeof rawHeader === 'string' &&
+    rawHeader.trim().toLowerCase() === 'enabled'
+  );
+}
 
 export type AIRouterProtocol =
   (typeof AI_ROUTER_PROTOCOLS)[keyof typeof AI_ROUTER_PROTOCOLS];
@@ -552,6 +582,8 @@ export interface AIRouterAttemptResult {
   logId?: string;
   statusCode?: number;
   response?: BufferedResponseSnapshot;
+  deferredStreamTrailingChunk?: Buffer;
+  chatStreamMeta?: AIRouterChatStreamMeta;
   failure?: {
     message: string;
     errorType?: 'network' | 'timeout' | 'upstream' | 'unknown' | string;
@@ -1531,6 +1563,7 @@ function buildAIRouterRuntimeHandler(args: {
 }): RequestHandler {
   return trackAIGatewayHandler(async (req, res) => {
     const start = Date.now();
+    const includeBodyMetadata = isAIRouterMetadataEnabled(req);
     const { workspaceId, routerId } = z
       .object({
         workspaceId: z.string(),
@@ -1543,6 +1576,7 @@ function buildAIRouterRuntimeHandler(args: {
       const stream = requestPayload.stream === true;
       let stopKeepAlive: (() => void) | undefined;
       let activeCanWriteHeartbeat = () => true;
+      let deferredStreamCompletion: { trailingChunk?: Buffer } | undefined;
 
       if (stream) {
         setAIGatewayStreamHeaders(res);
@@ -1599,6 +1633,10 @@ function buildAIRouterRuntimeHandler(args: {
               res,
               protocol: args.protocol,
               stream,
+              deferStreamEnd: stream && includeBodyMetadata,
+              onDeferredStreamEnd: (trailingChunk) => {
+                deferredStreamCompletion = { trailingChunk };
+              },
               node,
               payload,
               gatewayConfig,
@@ -1609,6 +1647,12 @@ function buildAIRouterRuntimeHandler(args: {
           },
         });
         const result = outcome.result ?? outcome.finalResult;
+        const lastAttempt = outcome.attempts[outcome.attempts.length - 1];
+        const responseMetadata = buildAIRouterResponseMetadata({
+          gatewayId: result?.gatewayId ?? lastAttempt?.gatewayId,
+          log: outcome.log,
+        });
+        const bodyMetadata = includeBodyMetadata ? responseMetadata : undefined;
         const canReplayAttemptResponse = result
           ? shouldReplayAIRouterAttemptResponse(result)
           : false;
@@ -1618,8 +1662,23 @@ function buildAIRouterRuntimeHandler(args: {
         }
 
         if (result?.streamedToClient) {
+          stopKeepAlive?.();
+          deferredStreamCompletion = undefined;
           if (!res.writableEnded && !res.destroyed) {
             if (result.ok) {
+              if (bodyMetadata) {
+                res.write(
+                  formatAIRouterStreamMetadataChunk(
+                    args.protocol,
+                    bodyMetadata,
+                    result.chatStreamMeta
+                  )
+                );
+              }
+              if (result.deferredStreamTrailingChunk) {
+                res.write(result.deferredStreamTrailingChunk);
+              }
+              res.flush?.();
               res.end();
             } else if (typeof res.destroy === 'function') {
               res.destroy();
@@ -1631,7 +1690,12 @@ function buildAIRouterRuntimeHandler(args: {
         }
 
         if (result?.response && result.ok && canReplayAttemptResponse) {
-          replayBufferedResponse(result.response, res);
+          replayBufferedResponse(result.response, res, {
+            protocol: args.protocol,
+            headersMetadata: responseMetadata,
+            bodyMetadata,
+            chatStreamMeta: result.chatStreamMeta,
+          });
           return;
         }
 
@@ -1641,7 +1705,11 @@ function buildAIRouterRuntimeHandler(args: {
           !stream &&
           canReplayAttemptResponse
         ) {
-          replayBufferedResponse(result.response, res);
+          replayBufferedResponse(result.response, res, {
+            protocol: args.protocol,
+            headersMetadata: responseMetadata,
+            bodyMetadata,
+          });
           return;
         }
 
@@ -1655,7 +1723,8 @@ function buildAIRouterRuntimeHandler(args: {
             res,
             args.protocol,
             result.failure?.message ?? getBufferedFailureMessage(result.response),
-            'router_failed'
+            'router_failed',
+            bodyMetadata
           );
           return;
         }
@@ -1668,11 +1737,12 @@ function buildAIRouterRuntimeHandler(args: {
             statusCode: 503,
             message: 'No eligible AI Router nodes are available',
             type: 'router_unavailable',
+            headersMetadata: responseMetadata,
+            bodyMetadata,
           });
           return;
         }
 
-        const lastAttempt = outcome.attempts[outcome.attempts.length - 1];
         writeAIRouterRuntimeErrorResponse({
           res,
           protocol: args.protocol,
@@ -1683,7 +1753,26 @@ function buildAIRouterRuntimeHandler(args: {
             lastAttempt?.message ??
             'AI Router exhausted all gateway attempts',
           type: 'router_failed',
+          headersMetadata: responseMetadata,
+          bodyMetadata,
         });
+      } catch (error) {
+        if (deferredStreamCompletion) {
+          stopKeepAlive?.();
+          logger.warn(
+            '[ai-router] failed to finalize deferred stream metadata after upstream completion',
+            error
+          );
+          if (!res.writableEnded && !res.destroyed) {
+            if (deferredStreamCompletion.trailingChunk) {
+              res.write(deferredStreamCompletion.trailingChunk);
+            }
+            res.flush?.();
+            res.end();
+          }
+          return;
+        }
+        throw error;
       } finally {
         stopKeepAlive?.();
       }
@@ -1691,7 +1780,7 @@ function buildAIRouterRuntimeHandler(args: {
       if (error instanceof z.ZodError) {
         const message = formatAIRouterValidationError(error);
 
-        await createAIRouterRuntimeFailureLog({
+        const routerLogId = await createAIRouterRuntimeFailureLog({
           workspaceId,
           routerId,
           protocol: args.protocol,
@@ -1700,12 +1789,19 @@ function buildAIRouterRuntimeHandler(args: {
           message,
           duration: Date.now() - start,
         });
+        const errorMetadata = buildAIRouterResponseMetadata({
+          log: routerLogId ? { id: routerLogId } : undefined,
+        });
 
+        applyAIRouterResponseHeaders(res, errorMetadata);
         res.status(400).json({
           error: {
             message,
             type: 'invalid_request',
           },
+          ...(includeBodyMetadata && errorMetadata
+            ? { tianji_metadata: errorMetadata }
+            : {}),
         });
         return;
       }
@@ -1748,22 +1844,27 @@ function writeAIRouterRuntimeErrorResponse(args: {
   statusCode: number;
   message: string;
   type: string;
+  headersMetadata?: AIRouterResponseMetadata;
+  bodyMetadata?: AIRouterResponseMetadata;
 }) {
   if (args.stream || args.res.headersSent) {
     writeAIRouterStreamError(
       args.res,
       args.protocol,
       args.message,
-      args.type
+      args.type,
+      args.bodyMetadata
     );
     return;
   }
 
+  applyAIRouterResponseHeaders(args.res, args.headersMetadata);
   args.res.status(args.statusCode).json({
     error: {
       message: args.message,
       type: args.type,
     },
+    ...(args.bodyMetadata ? { tianji_metadata: args.bodyMetadata } : {}),
   });
 }
 
@@ -1771,10 +1872,31 @@ function writeAIRouterStreamError(
   res: Response,
   protocol: AIRouterProtocol,
   message: string,
-  type: string
+  type: string,
+  bodyMetadata?: AIRouterResponseMetadata
 ) {
   if (protocol === AI_ROUTER_PROTOCOLS.ANTHROPIC_MESSAGES) {
-    writeAIGatewayAnthropicStreamError(res, new Error(message));
+    if (!bodyMetadata) {
+      writeAIGatewayAnthropicStreamError(res, new Error(message));
+      return;
+    }
+
+    if (res.writableEnded || res.destroyed) {
+      return;
+    }
+
+    res.write('event: error\n');
+    res.write(
+      `data: ${JSON.stringify({
+        type: 'error',
+        error: {
+          type: 'server_error',
+          message,
+        },
+        tianji_metadata: bodyMetadata,
+      })}\n\n`
+    );
+    res.end();
     return;
   }
 
@@ -1788,6 +1910,7 @@ function writeAIRouterStreamError(
         message,
         type,
       },
+      ...(bodyMetadata ? { tianji_metadata: bodyMetadata } : {}),
     })}\n\n`
   );
   res.write('data: [DONE]\n\n');
@@ -1802,7 +1925,7 @@ async function createAIRouterRuntimeFailureLog(args: {
   errorType: string;
   message: string;
   duration: number;
-}) {
+}): Promise<string | undefined> {
   try {
     const router = await prisma.aIRouter.findFirst({
       where: {
@@ -1816,10 +1939,10 @@ async function createAIRouterRuntimeFailureLog(args: {
     });
 
     if (!router) {
-      return;
+      return undefined;
     }
 
-    await prisma.aIRouterLogs.create({
+    const created = await prisma.aIRouterLogs.create({
       data: buildAIRouterLogData({
         workspaceId: args.workspaceId,
         routerId: args.routerId,
@@ -1837,8 +1960,11 @@ async function createAIRouterRuntimeFailureLog(args: {
         duration: args.duration,
       }),
     });
+
+    return created?.id;
   } catch (error) {
     logger.warn('[ai-router] failed to write runtime failure log', error);
+    return undefined;
   }
 }
 
@@ -2127,6 +2253,8 @@ async function executeAIRouterGatewayAttempt(args: {
   res: Response;
   protocol: AIRouterProtocol;
   stream: boolean;
+  deferStreamEnd?: boolean;
+  onDeferredStreamEnd?: (trailingChunk?: Buffer) => void;
   node: AIRouterAttemptNode;
   payload: Record<string, unknown>;
   gatewayConfig: AIRouterGatewayHandlerConfig;
@@ -2145,6 +2273,8 @@ async function executeAIRouterGatewayAttempt(args: {
     protocol: args.protocol,
     stream: args.stream,
     failOnEmptyContent: args.node.failOnEmptyContent === true,
+    deferStreamEnd: args.deferStreamEnd,
+    onDeferredStreamEnd: args.onDeferredStreamEnd,
     getErrorStatusCode: getAIGatewayErrorStatusCode,
     onCommit: ({ canWriteHeartbeat }) => {
       committedBeforeTimeoutSetup = true;
@@ -2253,6 +2383,209 @@ async function runGatewayAttemptWithTimeout(args: {
   }
 }
 
+function buildAIRouterResponseMetadata(args: {
+  gatewayId?: string | null;
+  log?: unknown;
+}): AIRouterResponseMetadata | undefined {
+  const gatewayId =
+    typeof args.gatewayId === 'string' && args.gatewayId
+      ? args.gatewayId
+      : undefined;
+  const routerLogId =
+    args.log &&
+    typeof args.log === 'object' &&
+    typeof (args.log as Record<string, unknown>).id === 'string' &&
+    (args.log as Record<string, unknown>).id
+      ? ((args.log as Record<string, unknown>).id as string)
+      : undefined;
+
+  if (!gatewayId && !routerLogId) {
+    return undefined;
+  }
+
+  return {
+    ...(gatewayId ? { gatewayId } : {}),
+    ...(routerLogId ? { routerLogId } : {}),
+  };
+}
+
+function applyAIRouterResponseHeaders(
+  res: Response,
+  metadata: AIRouterResponseMetadata | undefined
+) {
+  if (!metadata || res.headersSent || res.destroyed || res.writableEnded) {
+    return;
+  }
+
+  try {
+    if (metadata.gatewayId && isSafeHeaderValue(metadata.gatewayId)) {
+      res.setHeader?.(AI_ROUTER_GATEWAY_ID_HEADER, metadata.gatewayId);
+    }
+
+    if (metadata.routerLogId && isSafeHeaderValue(metadata.routerLogId)) {
+      res.setHeader?.(AI_ROUTER_LOG_ID_HEADER, metadata.routerLogId);
+    }
+  } catch (error) {
+    logger.warn('[ai-router] failed to set response metadata headers', error);
+  }
+}
+
+function isSafeHeaderValue(value: string): boolean {
+  return /^[\x21-\x7e]+$/.test(value);
+}
+
+function formatAIRouterStreamMetadataChunk(
+  protocol: AIRouterProtocol,
+  metadata: AIRouterResponseMetadata,
+  chatStreamMeta?: AIRouterChatStreamMeta
+): string {
+  if (protocol === AI_ROUTER_PROTOCOLS.OPENAI_CHAT) {
+    return `data: ${JSON.stringify({
+      id: chatStreamMeta?.id ?? metadata.routerLogId ?? '',
+      object: 'chat.completion.chunk',
+      created: chatStreamMeta?.created ?? Math.floor(Date.now() / 1000),
+      model: chatStreamMeta?.model ?? '',
+      choices: [],
+      tianji_metadata: metadata,
+    })}\n\n`;
+  }
+
+  if (protocol === AI_ROUTER_PROTOCOLS.ANTHROPIC_MESSAGES) {
+    return `event: tianji_metadata\ndata: ${JSON.stringify({
+      type: 'tianji_metadata',
+      tianji_metadata: metadata,
+    })}\n\n`;
+  }
+
+  return `data: ${JSON.stringify({
+    type: 'tianji.metadata',
+    tianji_metadata: metadata,
+  })}\n\n`;
+}
+
+function ensureSSEEventBoundary(text: string): string {
+  if (!text) {
+    return '';
+  }
+
+  if (text.endsWith('\n\n') || text.endsWith('\r\n\r\n')) {
+    return text;
+  }
+
+  if (text.endsWith('\r\n')) {
+    return `${text}\r\n`;
+  }
+
+  if (text.endsWith('\n')) {
+    return `${text}\n`;
+  }
+
+  return `${text}\n\n`;
+}
+
+function insertSSEMetadataChunk(
+  text: string,
+  protocol: AIRouterProtocol,
+  metadataChunk: string
+): string {
+  if (protocol === AI_ROUTER_PROTOCOLS.ANTHROPIC_MESSAGES) {
+    return `${ensureSSEEventBoundary(text)}${metadataChunk}`;
+  }
+
+  const doneMatch = text.match(/((?:^|\r?\n)data:\s*\[DONE\](?:\r?\n)*)$/);
+  if (doneMatch && doneMatch.index !== undefined) {
+    const prefix = text.slice(0, doneMatch.index);
+    const doneSuffix = doneMatch[1].replace(/^\r?\n/, '');
+    return `${ensureSSEEventBoundary(prefix)}${metadataChunk}${doneSuffix}`;
+  }
+
+  return `${ensureSSEEventBoundary(text)}${metadataChunk}`;
+}
+
+function readBufferedJsonObject(
+  snapshot: BufferedResponseSnapshot
+): Record<string, unknown> | null {
+  if (isPlainRecord(snapshot.jsonBody)) {
+    return snapshot.jsonBody;
+  }
+
+  const contentType = String(snapshot.headers['content-type'] ?? '').toLowerCase();
+  if (contentType && !contentType.includes('json')) {
+    return null;
+  }
+  if (snapshot.chunks.length === 0) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.concat(snapshot.chunks).toString('utf8'));
+    return isPlainRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function prepareBufferedResponseChunks(
+  snapshot: BufferedResponseSnapshot,
+  options?: {
+    protocol?: AIRouterProtocol;
+    bodyMetadata?: AIRouterResponseMetadata;
+    chatStreamMeta?: AIRouterChatStreamMeta;
+  }
+): {
+  chunks: Buffer[];
+  rewritten: boolean;
+} {
+  if (!options?.bodyMetadata) {
+    return { chunks: snapshot.chunks, rewritten: false };
+  }
+
+  const contentType = String(snapshot.headers['content-type'] ?? '').toLowerCase();
+  if (contentType.includes('text/event-stream') && options.protocol) {
+    const text = Buffer.concat(snapshot.chunks).toString('utf8');
+    const chatStreamMeta =
+      options.protocol === AI_ROUTER_PROTOCOLS.OPENAI_CHAT
+        ? captureChatStreamMetaFromText(text, options.chatStreamMeta)
+        : undefined;
+    const metadataChunk = formatAIRouterStreamMetadataChunk(
+      options.protocol,
+      options.bodyMetadata,
+      chatStreamMeta
+    );
+    const rewrittenText = insertSSEMetadataChunk(
+      text,
+      options.protocol,
+      metadataChunk
+    );
+
+    return {
+      chunks: [Buffer.from(rewrittenText)],
+      rewritten: true,
+    };
+  }
+
+  const jsonObject = readBufferedJsonObject(snapshot);
+  if (jsonObject) {
+    return {
+      chunks: [
+        Buffer.from(
+          JSON.stringify({
+            ...jsonObject,
+            tianji_metadata: options.bodyMetadata,
+          })
+        ),
+      ],
+      rewritten: true,
+    };
+  }
+
+  return { chunks: snapshot.chunks, rewritten: false };
+}
+
 // Non-streaming attempts and pre-commit SSE prefixes stay buffered so the
 // router can fail over to the next gateway before anything is committed to the
 // client. Streaming attempts switch to live passthrough on the first valid
@@ -2260,17 +2593,30 @@ async function runGatewayAttemptWithTimeout(args: {
 // stream that completes before triggering early commit.
 function replayBufferedResponse(
   snapshot: BufferedResponseSnapshot,
-  res: Response
+  res: Response,
+  options?: {
+    protocol?: AIRouterProtocol;
+    headersMetadata?: AIRouterResponseMetadata;
+    bodyMetadata?: AIRouterResponseMetadata;
+    chatStreamMeta?: AIRouterChatStreamMeta;
+  }
 ) {
+  const prepared = prepareBufferedResponseChunks(snapshot, options);
+
   if (!res.headersSent) {
     res.status(snapshot.statusCode);
 
     for (const [name, value] of Object.entries(snapshot.headers)) {
-      res.setHeader(name, value);
+      if (prepared.rewritten && name.toLowerCase() === 'content-length') {
+        continue;
+      }
+      res.setHeader?.(name, value);
     }
+
+    applyAIRouterResponseHeaders(res, options?.headersMetadata);
   }
 
-  for (const chunk of snapshot.chunks) {
+  for (const chunk of prepared.chunks) {
     res.write(chunk);
   }
 
