@@ -1,5 +1,25 @@
 
 
+## [2.1.0](https://github.com/msgbyte/tianji/compare/v2.0.0...v2.1.0) (2026-12-01)
+
+### Features
+
+* **ai-gateway:** add allowedUserIds field to AIGateway schema ([ac73fbe](https://github.com/msgbyte/tianji/commit/ac73fbe75794719219c8d41ad4ad9c712df23b2b))
+* **ai-gateway:** enforce allowed users across gateway, router, websocket, and tRPC APIs ([15b9bb5](https://github.com/msgbyte/tianji/commit/15b9bb5f6bad7f457f64d05a3b95ed2042c6a10b))
+* **ai-router:** expose gateway id headers and opt-in tianji_metadata ([17d90a9](https://github.com/msgbyte/tianji/commit/17d90a915ee627ff79e194237b762d3615d6ccfd))
+* **ai-router:** support deferred stream end and chat metadata capture in failover sink ([75402cb](https://github.com/msgbyte/tianji/commit/75402cb48c2108e98609b7d9b5fb5865e22e719f))
+* **client:** add allowed users selector to AI Gateway forms and usage modal ([b17f47e](https://github.com/msgbyte/tianji/commit/b17f47ef33b02d6e64213a9d55b397a1e4d468c0))
+* **client:** add underline variant to Tabs and adopt in detail pages ([a6b74ca](https://github.com/msgbyte/tianji/commit/a6b74ca3f6eba64b19143ea0755b51d623536917))
+* **client:** collapse duplicate resource title in compact CommonHeader ([17d64e1](https://github.com/msgbyte/tianji/commit/17d64e1dba2e65ced268e802a084775e41071871))
+* **visitor-map:** add MapLibre visitor map HUD and poster export ([75b2ee5](https://github.com/msgbyte/tianji/commit/75b2ee527c9f1be14af54af05e170b0905c8ef80))
+* **visitor-map:** add website and application visitor map HUD APIs ([1c58818](https://github.com/msgbyte/tianji/commit/1c588181c2f11c9ebd0563670cbabe1041d9e606))
+* **visitor-map:** wire standalone HUD routes and Alpha-mode entry buttons ([36c43a7](https://github.com/msgbyte/tianji/commit/36c43a731790da0a918f9c55ecdc2b5940895c4d))
+
+### Bug Fixes
+
+* **client:** guard server status views against invalid payload metrics ([253b161](https://github.com/msgbyte/tianji/commit/253b161a4ed78109ec282688342551e879b5bc41))
+* **server:** validate and sanitize server status report payloads ([5608e0e](https://github.com/msgbyte/tianji/commit/5608e0e21f0a57a4d13447cb82a070791658a842))
+
 ## [2.0.0](https://github.com/msgbyte/tianji/compare/v1.34.13...v2.0.0) (2026-11-30)
 
 ### Features
