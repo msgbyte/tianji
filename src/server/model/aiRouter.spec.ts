@@ -6,6 +6,9 @@ import { AI_GATEWAY_STREAM_HEARTBEAT } from './aiGateway.js';
 import * as quotaAlert from './aiGateway/quotaAlert.js';
 import { AIRouterLogsModelSchema } from '../prisma/zod/index.js';
 import {
+  AI_ROUTER_GATEWAY_ID_HEADER,
+  AI_ROUTER_LOG_ID_HEADER,
+  AI_ROUTER_METADATA_REQUEST_HEADER,
   AI_ROUTER_PROTOCOLS,
   AIRouterCircuitBreaker,
   applyAIRouterModelOverride,
@@ -19,6 +22,7 @@ import {
   getAIRouterProtocolForPath,
   inspectAIRouterBufferedResponseContent,
   isAIGatewayEligibleForAIRouter,
+  isAIRouterMetadataEnabled,
   isAIRouterNodeEligibleForProtocol,
   isAIRouterRetryableFailure,
   resetAIRouterCircuitBreaker,
@@ -5176,5 +5180,932 @@ describe('AI Router live streaming', () => {
     ]);
     expect(status.state).toBe('closed');
     expect(status.consecutiveFailures).toBe(0);
+  });
+});
+
+describe('AI Router response headers and metadata', () => {
+  function createControllableSSEStream() {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        controller = ctrl;
+      },
+    });
+    const response = new Response(body, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream',
+      },
+    });
+
+    return {
+      response,
+      push(text: string) {
+        controller.enqueue(encoder.encode(text));
+      },
+      close() {
+        controller.close();
+      },
+    };
+  }
+
+  function createMockResponse() {
+    const emitter = new EventEmitter();
+    const writes: string[] = [];
+    const headers = new Map<string, number | string | string[]>();
+    const res: EventEmitter & {
+      headersSent: boolean;
+      writableEnded: boolean;
+      destroyed: boolean;
+      statusCode: number;
+      jsonBody: unknown;
+      setHeader: ReturnType<typeof vi.fn>;
+      flushHeaders: ReturnType<typeof vi.fn>;
+      flush: ReturnType<typeof vi.fn>;
+      status: ReturnType<typeof vi.fn>;
+      json: ReturnType<typeof vi.fn>;
+      write: ReturnType<typeof vi.fn>;
+      end: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+    } = Object.assign(emitter, {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      statusCode: 200,
+      jsonBody: undefined as unknown,
+      setHeader: vi.fn((name: string, value: number | string | string[]) => {
+        headers.set(name.toLowerCase(), value);
+      }),
+      flushHeaders: vi.fn(() => {
+        res.headersSent = true;
+      }),
+      flush: vi.fn(),
+      status: vi.fn((code: number) => {
+        res.statusCode = code;
+        return res;
+      }),
+      json: vi.fn((body: unknown) => {
+        res.jsonBody = body;
+        res.headersSent = true;
+        res.writableEnded = true;
+        return res;
+      }),
+      write: vi.fn((chunk: string | Buffer) => {
+        writes.push(
+          Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)
+        );
+        res.headersSent = true;
+        return true;
+      }),
+      end: vi.fn((chunk?: string | Buffer) => {
+        if (chunk !== undefined) {
+          res.write(chunk);
+        }
+        res.headersSent = true;
+        res.writableEnded = true;
+        res.emit('finish');
+        return res;
+      }),
+      destroy: vi.fn(() => {
+        if (!res.destroyed) {
+          res.destroyed = true;
+          res.emit('close');
+        }
+        return res;
+      }),
+    });
+
+    return { res, writes, headers };
+  }
+
+  function setupMetadataMocks(args: {
+    workspaceId: string;
+    routerId: string;
+    tiers: Array<{
+      id: string;
+      order: number;
+      nodes: Array<{
+        id: string;
+        gatewayId: string;
+        provider: string;
+        failOnEmptyContent?: boolean;
+      }>;
+    }>;
+  }) {
+    vi.spyOn(quotaAlert, 'checkQuotaAlert').mockResolvedValue();
+    vi.spyOn(prisma.aIRouter, 'findFirst').mockResolvedValue({
+      id: args.routerId,
+      tiers: args.tiers.map((tier) => ({
+        ...tier,
+        nodes: tier.nodes.map((node, index) => ({
+          enabled: true,
+          order: index,
+          weight: 100,
+          modelOverride: null,
+          timeoutMs: 30_000,
+          retryableStatusCodes: [],
+          failOnEmptyContent: false,
+          ...node,
+          gateway: {
+            id: node.gatewayId,
+            modelApiKey: `sk-${node.gatewayId}`,
+          },
+        })),
+      })),
+    } as any);
+    vi.spyOn(prisma.aIGateway, 'findUnique').mockImplementation((async ({
+      where,
+    }: any) => ({
+      id: where.id,
+      workspaceId: args.workspaceId,
+      modelApiKey: `sk-${where.id}`,
+    })) as any);
+    vi.spyOn(prisma.userApiKey, 'findUnique').mockResolvedValue({
+      user: { id: `user-${args.workspaceId}` },
+    } as any);
+    vi.spyOn(prisma.userApiKey, 'update').mockResolvedValue({} as any);
+    vi.spyOn(prisma.workspacesOnUsers, 'findFirst').mockResolvedValue({
+      userId: `user-${args.workspaceId}`,
+    } as any);
+
+    let gatewayLogSeq = 0;
+    vi.spyOn(prisma.aIGatewayLogs, 'create').mockImplementation((async ({
+      data,
+    }: any) => ({
+      id: `gw-log-${++gatewayLogSeq}`,
+      ...data,
+    })) as any);
+    const updateGatewayLog = vi
+      .spyOn(prisma.aIGatewayLogs, 'update')
+      .mockResolvedValue({} as any);
+    vi.spyOn(prisma.aIRouterLogs, 'create').mockImplementation((async ({
+      data,
+    }: any) => ({
+      id: `router-log-${args.routerId}`,
+      ...data,
+    })) as any);
+
+    return { updateGatewayLog };
+  }
+
+  test('detects X-Tianji-Metadata opt-in header case-insensitively', () => {
+    expect(
+      isAIRouterMetadataEnabled({
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled' },
+      })
+    ).toBe(true);
+    expect(
+      isAIRouterMetadataEnabled({
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: ' ENABLED ' },
+      })
+    ).toBe(true);
+    expect(
+      isAIRouterMetadataEnabled({
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: ['disabled', 'enabled'] },
+      })
+    ).toBe(true);
+    expect(
+      isAIRouterMetadataEnabled({
+        get: (name: string) =>
+          name === AI_ROUTER_METADATA_REQUEST_HEADER ? 'enabled' : undefined,
+      } as any)
+    ).toBe(true);
+    expect(
+      isAIRouterMetadataEnabled({
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: 'disabled' },
+      })
+    ).toBe(false);
+    expect(isAIRouterMetadataEnabled({ headers: {} })).toBe(false);
+    expect(isAIRouterMetadataEnabled(undefined)).toBe(false);
+  });
+
+  test('sets X-Tianji-Gateway-Id and X-Tianji-Router-Log-Id headers on non-streaming responses without mutating the body by default', async () => {
+    const { res, writes, headers } = createMockResponse();
+    const runAttempts = vi.fn(async () => ({
+      result: {
+        ok: true,
+        committed: true,
+        gatewayId: 'gw-tier-2',
+        statusCode: 200,
+        response: {
+          statusCode: 200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'content-length': '64',
+          },
+          chunks: [
+            Buffer.from(
+              JSON.stringify({
+                id: 'chatcmpl-1',
+                provider: 'DeepInfra',
+                choices: [{ message: { role: 'assistant', content: 'Hola' } }],
+              })
+            ),
+          ],
+          jsonBody: {
+            id: 'chatcmpl-1',
+            provider: 'DeepInfra',
+            choices: [{ message: { role: 'assistant', content: 'Hola' } }],
+          },
+          wroteBody: true,
+          bodyStartedBeforeFailure: false,
+          ended: true,
+        },
+      },
+      finalResult: null,
+      log: { id: 'router-log-1' },
+      attempts: [
+        { gatewayId: 'gw-tier-1', statusCode: 503, retryable: true },
+        { gatewayId: 'gw-tier-2', statusCode: 200, retryable: false },
+      ],
+    }));
+
+    await buildAIRouterOpenAIChatHandler({ runAttempts } as any)(
+      {
+        params: { workspaceId: 'ws-meta', routerId: 'router-meta' },
+        headers: {},
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    expect(headers.get(AI_ROUTER_GATEWAY_ID_HEADER.toLowerCase())).toBe(
+      'gw-tier-2'
+    );
+    expect(headers.get(AI_ROUTER_LOG_ID_HEADER.toLowerCase())).toBe(
+      'router-log-1'
+    );
+    expect(headers.get('content-length')).toBe('64');
+
+    const body = JSON.parse(writes.join(''));
+    expect(body.provider).toBe('DeepInfra');
+    expect('tianji_metadata' in body).toBe(false);
+  });
+
+  test('injects tianji_metadata into non-streaming OpenAI Chat body when X-Tianji-Metadata is enabled without overwriting upstream provider', async () => {
+    const { res, writes, headers } = createMockResponse();
+    const runAttempts = vi.fn(async () => ({
+      result: {
+        ok: true,
+        committed: true,
+        gatewayId: 'gw-openrouter-2',
+        statusCode: 200,
+        response: {
+          statusCode: 200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'content-length': '80',
+          },
+          chunks: [
+            Buffer.from(
+              JSON.stringify({
+                id: 'gen-1',
+                provider: 'DeepInfra',
+                choices: [{ message: { role: 'assistant', content: 'Hola' } }],
+              })
+            ),
+          ],
+          jsonBody: {
+            id: 'gen-1',
+            provider: 'DeepInfra',
+            choices: [{ message: { role: 'assistant', content: 'Hola' } }],
+          },
+          wroteBody: true,
+          bodyStartedBeforeFailure: false,
+          ended: true,
+        },
+      },
+      finalResult: null,
+      log: { id: 'router-log-2' },
+      attempts: [{ gatewayId: 'gw-openrouter-2', statusCode: 200, retryable: false }],
+    }));
+
+    await buildAIRouterOpenAIChatHandler({ runAttempts } as any)(
+      {
+        params: { workspaceId: 'ws-meta', routerId: 'router-meta' },
+        headers: {
+          [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    expect(headers.get(AI_ROUTER_GATEWAY_ID_HEADER.toLowerCase())).toBe(
+      'gw-openrouter-2'
+    );
+    expect(headers.get(AI_ROUTER_LOG_ID_HEADER.toLowerCase())).toBe(
+      'router-log-2'
+    );
+    expect(headers.has('content-length')).toBe(false);
+
+    const body = JSON.parse(writes.join(''));
+    expect(body.provider).toBe('DeepInfra');
+    expect(body.tianji_metadata).toEqual({
+      gatewayId: 'gw-openrouter-2',
+      routerLogId: 'router-log-2',
+    });
+  });
+
+  test('injects tianji_metadata and response headers for non-streaming OpenAI Responses and Anthropic Messages', async () => {
+    const responsesRes = createMockResponse();
+    await buildAIRouterOpenAIResponsesHandler({
+      runAttempts: vi.fn(async () => ({
+        result: {
+          ok: true,
+          committed: true,
+          gatewayId: 'gw-resp-1',
+          statusCode: 200,
+          response: {
+            statusCode: 200,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            chunks: [
+              Buffer.from(
+                JSON.stringify({
+                  id: 'resp_1',
+                  object: 'response',
+                  output_text: 'Hola',
+                })
+              ),
+            ],
+            jsonBody: {
+              id: 'resp_1',
+              object: 'response',
+              output_text: 'Hola',
+            },
+            wroteBody: true,
+            bodyStartedBeforeFailure: false,
+            ended: true,
+          },
+        },
+        finalResult: null,
+        log: { id: 'router-log-resp' },
+        attempts: [{ gatewayId: 'gw-resp-1', statusCode: 200, retryable: false }],
+      })),
+    } as any)(
+      {
+        params: { workspaceId: 'ws-meta', routerId: 'router-meta' },
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled' },
+        body: { model: 'gpt-4.1-mini', input: 'Hola' },
+      } as any,
+      responsesRes.res as any,
+      vi.fn()
+    );
+
+    expect(
+      responsesRes.headers.get(AI_ROUTER_GATEWAY_ID_HEADER.toLowerCase())
+    ).toBe('gw-resp-1');
+    expect(
+      responsesRes.headers.get(AI_ROUTER_LOG_ID_HEADER.toLowerCase())
+    ).toBe('router-log-resp');
+    expect(JSON.parse(responsesRes.writes.join('')).tianji_metadata).toEqual({
+      gatewayId: 'gw-resp-1',
+      routerLogId: 'router-log-resp',
+    });
+
+    const anthropicRes = createMockResponse();
+    await buildAIRouterAnthropicMessagesHandler({
+      runAttempts: vi.fn(async () => ({
+        result: {
+          ok: true,
+          committed: true,
+          gatewayId: 'gw-anth-1',
+          statusCode: 200,
+          response: {
+            statusCode: 200,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            chunks: [
+              Buffer.from(
+                JSON.stringify({
+                  id: 'msg_1',
+                  type: 'message',
+                  content: [{ type: 'text', text: 'Hola' }],
+                })
+              ),
+            ],
+            jsonBody: {
+              id: 'msg_1',
+              type: 'message',
+              content: [{ type: 'text', text: 'Hola' }],
+            },
+            wroteBody: true,
+            bodyStartedBeforeFailure: false,
+            ended: true,
+          },
+        },
+        finalResult: null,
+        log: { id: 'router-log-anth' },
+        attempts: [{ gatewayId: 'gw-anth-1', statusCode: 200, retryable: false }],
+      })),
+    } as any)(
+      {
+        params: { workspaceId: 'ws-meta', routerId: 'router-meta' },
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled' },
+        body: {
+          model: 'claude-sonnet-4-20250514',
+          max_tokens: 128,
+          messages: [{ role: 'user', content: 'Hola' }],
+        },
+      } as any,
+      anthropicRes.res as any,
+      vi.fn()
+    );
+
+    expect(
+      anthropicRes.headers.get(AI_ROUTER_GATEWAY_ID_HEADER.toLowerCase())
+    ).toBe('gw-anth-1');
+    expect(
+      anthropicRes.headers.get(AI_ROUTER_LOG_ID_HEADER.toLowerCase())
+    ).toBe('router-log-anth');
+    expect(JSON.parse(anthropicRes.writes.join('')).tianji_metadata).toEqual({
+      gatewayId: 'gw-anth-1',
+      routerLogId: 'router-log-anth',
+    });
+  });
+
+  test('appends a tianji_metadata chunk before [DONE] on live OpenAI Chat streams when enabled', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { updateGatewayLog } = setupMetadataMocks({
+      workspaceId: 'ws-meta-chat-stream',
+      routerId: 'router-meta-chat-stream',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            { id: 'node-1', gatewayId: 'gw-fail-1', provider: 'openai' },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            { id: 'node-2', gatewayId: 'gw-ok-2', provider: 'openai' },
+          ],
+        },
+      ],
+    });
+
+    const failingStream = createControllableSSEStream();
+    const succeedingStream = createControllableSSEStream();
+    vi.spyOn(OpenAI.prototype as any, 'fetchWithTimeout')
+      .mockResolvedValueOnce(failingStream.response)
+      .mockResolvedValueOnce(succeedingStream.response);
+
+    const { res, writes, headers } = createMockResponse();
+    const handlerPromise = buildAIRouterOpenAIChatHandler()(
+      {
+        params: {
+          workspaceId: 'ws-meta-chat-stream',
+          routerId: 'router-meta-chat-stream',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+          [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    failingStream.push('data: {"error":{"message":"Upstream unavailable"}}\n\n');
+    failingStream.close();
+
+    await vi.waitFor(() =>
+      expect(OpenAI.prototype['fetchWithTimeout' as keyof OpenAI]).toHaveBeenCalledTimes(2)
+    );
+
+    succeedingStream.push(
+      'data: {"id":"chatcmpl-99","object":"chat.completion.chunk","created":1700000000,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"Hola"},"finish_reason":null}]}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"content":"Hola"');
+    });
+    expect(res.end).not.toHaveBeenCalled();
+
+    succeedingStream.push('data: [DONE]\n\n');
+    succeedingStream.close();
+    await handlerPromise;
+
+    expect(headers.has(AI_ROUTER_GATEWAY_ID_HEADER.toLowerCase())).toBe(false);
+    expect(res.end).toHaveBeenCalledTimes(1);
+
+    const output = writes.join('');
+    const dataLines = output
+      .split('\n')
+      .filter((line) => line.startsWith('data: '));
+    expect(dataLines[dataLines.length - 1]).toBe('data: [DONE]');
+
+    const metadataChunk = JSON.parse(
+      dataLines[dataLines.length - 2].slice('data: '.length)
+    );
+    expect(metadataChunk).toEqual({
+      id: 'chatcmpl-99',
+      object: 'chat.completion.chunk',
+      created: 1700000000,
+      model: 'gpt-4o-mini',
+      choices: [],
+      tianji_metadata: {
+        gatewayId: 'gw-ok-2',
+        routerLogId: 'router-log-router-meta-chat-stream',
+      },
+    });
+    await vi.waitFor(() => expect(updateGatewayLog).toHaveBeenCalledTimes(2));
+  });
+
+  test('appends a tianji.metadata event before [DONE] on live OpenAI Responses streams when enabled', async () => {
+    const { updateGatewayLog } = setupMetadataMocks({
+      workspaceId: 'ws-meta-resp-stream',
+      routerId: 'router-meta-resp-stream',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            { id: 'node-1', gatewayId: 'gw-resp-stream-1', provider: 'openai' },
+          ],
+        },
+      ],
+    });
+
+    const upstreamStream = createControllableSSEStream();
+    vi.spyOn(OpenAI.prototype as any, 'fetchWithTimeout').mockResolvedValue(
+      upstreamStream.response
+    );
+
+    const { res, writes } = createMockResponse();
+    const handlerPromise = buildAIRouterOpenAIResponsesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-meta-resp-stream',
+          routerId: 'router-meta-resp-stream',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+          [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled',
+        },
+        body: {
+          model: 'gpt-4.1-mini',
+          input: 'Hola',
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    upstreamStream.push(
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Hola"}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"delta":"Hola"');
+    });
+
+    upstreamStream.push(
+      'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"gpt-4.1-mini","output_text":"Hola"}}\n\n'
+    );
+    upstreamStream.close();
+    await handlerPromise;
+
+    const dataLines = writes
+      .join('')
+      .split('\n')
+      .filter((line) => line.startsWith('data: '));
+    expect(dataLines[dataLines.length - 1]).toBe('data: [DONE]');
+
+    const metadataEvent = JSON.parse(
+      dataLines[dataLines.length - 2].slice('data: '.length)
+    );
+    expect(metadataEvent).toEqual({
+      type: 'tianji.metadata',
+      tianji_metadata: {
+        gatewayId: 'gw-resp-stream-1',
+        routerLogId: 'router-log-router-meta-resp-stream',
+      },
+    });
+    expect(res.end).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(updateGatewayLog).toHaveBeenCalledTimes(1));
+  });
+
+  test('appends an Anthropic tianji_metadata event on live Anthropic Messages streams when enabled', async () => {
+    const { updateGatewayLog } = setupMetadataMocks({
+      workspaceId: 'ws-meta-anth-stream',
+      routerId: 'router-meta-anth-stream',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-1',
+              gatewayId: 'gw-anth-stream-1',
+              provider: 'anthropic',
+            },
+          ],
+        },
+      ],
+    });
+
+    const upstreamStream = createControllableSSEStream();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstreamStream.response));
+
+    const { res, writes } = createMockResponse();
+    const handlerPromise = buildAIRouterAnthropicMessagesHandler()(
+      {
+        params: {
+          workspaceId: 'ws-meta-anth-stream',
+          routerId: 'router-meta-anth-stream',
+        },
+        headers: {
+          'x-api-key': 'tianji-key',
+          [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled',
+        },
+        body: {
+          model: 'claude-sonnet-4-20250514',
+          max_tokens: 128,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    upstreamStream.push(
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-20250514","usage":{"input_tokens":5,"output_tokens":0}}}\n\n'
+    );
+    upstreamStream.push(
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hola"}}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"text":"Hola"');
+    });
+
+    upstreamStream.push(
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    );
+    upstreamStream.close();
+    await handlerPromise;
+
+    const output = writes.join('');
+    expect(output).toContain(
+      `event: tianji_metadata\ndata: ${JSON.stringify({
+        type: 'tianji_metadata',
+        tianji_metadata: {
+          gatewayId: 'gw-anth-stream-1',
+          routerLogId: 'router-log-router-meta-anth-stream',
+        },
+      })}\n\n`
+    );
+    expect(res.end).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(updateGatewayLog).toHaveBeenCalledTimes(1));
+  });
+
+  test('injects tianji_metadata before [DONE] when replaying a buffered stream that never triggered early commit', async () => {
+    const { res, writes } = createMockResponse();
+    const runAttempts = vi.fn(async () => ({
+      result: {
+        ok: true,
+        committed: true,
+        streamedToClient: false,
+        gatewayId: 'gw-buffered-stream',
+        statusCode: 200,
+        response: {
+          statusCode: 200,
+          headers: { 'content-type': 'text/event-stream' },
+          chunks: [
+            Buffer.from(
+              'data: {"id":"chatcmpl-buf","object":"chat.completion.chunk","created":1700000100,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop"}]}\n\n'
+            ),
+            Buffer.from('data: [DONE]\n\n'),
+          ],
+          wroteBody: true,
+          bodyStartedBeforeFailure: false,
+          ended: true,
+        },
+      },
+      finalResult: null,
+      log: { id: 'router-log-buf' },
+      attempts: [
+        { gatewayId: 'gw-buffered-stream', statusCode: 200, retryable: false },
+      ],
+    }));
+
+    await buildAIRouterOpenAIChatHandler({ runAttempts } as any)(
+      {
+        params: { workspaceId: 'ws-meta', routerId: 'router-meta' },
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled' },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    const dataLines = writes
+      .join('')
+      .split('\n')
+      .filter((line) => line.startsWith('data: '));
+    expect(dataLines[dataLines.length - 1]).toBe('data: [DONE]');
+
+    const metadataChunk = JSON.parse(
+      dataLines[dataLines.length - 2].slice('data: '.length)
+    );
+    expect(metadataChunk).toEqual({
+      id: 'chatcmpl-buf',
+      object: 'chat.completion.chunk',
+      created: 1700000100,
+      model: 'gpt-4o-mini',
+      choices: [],
+      tianji_metadata: {
+        gatewayId: 'gw-buffered-stream',
+        routerLogId: 'router-log-buf',
+      },
+    });
+  });
+
+  test('includes gateway headers and opt-in tianji_metadata on non-streaming and streaming router errors', async () => {
+    const nonStreamRes = createMockResponse();
+    await buildAIRouterOpenAIChatHandler({
+      runAttempts: vi.fn(async () => ({
+        result: null,
+        finalResult: {
+          ok: false,
+          committed: false,
+          gatewayId: 'gw-last-failed',
+          statusCode: 503,
+          failure: { message: 'All upstreams unavailable', errorType: 'upstream' },
+        },
+        log: { id: 'router-log-err-1' },
+        attempts: [
+          {
+            gatewayId: 'gw-last-failed',
+            statusCode: 503,
+            retryable: true,
+            message: 'All upstreams unavailable',
+          },
+        ],
+      })),
+    } as any)(
+      {
+        params: { workspaceId: 'ws-meta', routerId: 'router-meta' },
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled' },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+        },
+      } as any,
+      nonStreamRes.res as any,
+      vi.fn()
+    );
+
+    expect(nonStreamRes.res.statusCode).toBe(503);
+    expect(
+      nonStreamRes.headers.get(AI_ROUTER_GATEWAY_ID_HEADER.toLowerCase())
+    ).toBe('gw-last-failed');
+    expect(
+      nonStreamRes.headers.get(AI_ROUTER_LOG_ID_HEADER.toLowerCase())
+    ).toBe('router-log-err-1');
+    expect(nonStreamRes.res.jsonBody).toEqual({
+      error: {
+        message: 'All upstreams unavailable',
+        type: 'router_failed',
+      },
+      tianji_metadata: {
+        gatewayId: 'gw-last-failed',
+        routerLogId: 'router-log-err-1',
+      },
+    });
+
+    const streamErrRes = createMockResponse();
+    await buildAIRouterAnthropicMessagesHandler({
+      runAttempts: vi.fn(async () => ({
+        result: null,
+        finalResult: {
+          ok: false,
+          committed: false,
+          gatewayId: 'gw-anth-failed',
+          statusCode: 502,
+          failure: { message: 'Upstream gateway failed', errorType: 'upstream' },
+        },
+        log: { id: 'router-log-err-2' },
+        attempts: [
+          {
+            gatewayId: 'gw-anth-failed',
+            statusCode: 502,
+            retryable: true,
+            message: 'Upstream gateway failed',
+          },
+        ],
+      })),
+    } as any)(
+      {
+        params: { workspaceId: 'ws-meta', routerId: 'router-meta' },
+        headers: { [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled' },
+        body: {
+          model: 'claude-sonnet-4-20250514',
+          max_tokens: 128,
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      streamErrRes.res as any,
+      vi.fn()
+    );
+
+    expect(streamErrRes.writes.join('')).toContain(
+      `event: error\ndata: ${JSON.stringify({
+        type: 'error',
+        error: {
+          type: 'server_error',
+          message: 'Upstream gateway failed',
+        },
+        tianji_metadata: {
+          gatewayId: 'gw-anth-failed',
+          routerLogId: 'router-log-err-2',
+        },
+      })}\n\n`
+    );
+  });
+
+  test('still finishes a live stream cleanly with [DONE] if router log persistence fails after upstream completion', async () => {
+    const { updateGatewayLog } = setupMetadataMocks({
+      workspaceId: 'ws-meta-log-fail',
+      routerId: 'router-meta-log-fail',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            { id: 'node-1', gatewayId: 'gw-ok-log-fail', provider: 'openai' },
+          ],
+        },
+      ],
+    });
+    vi.spyOn(prisma.aIRouterLogs, 'create').mockRejectedValue(
+      new Error('Database temporarily unavailable')
+    );
+
+    const upstreamStream = createControllableSSEStream();
+    vi.spyOn(OpenAI.prototype as any, 'fetchWithTimeout').mockResolvedValue(
+      upstreamStream.response
+    );
+
+    const { res, writes } = createMockResponse();
+    const handlerPromise = buildAIRouterOpenAIChatHandler()(
+      {
+        params: {
+          workspaceId: 'ws-meta-log-fail',
+          routerId: 'router-meta-log-fail',
+        },
+        headers: {
+          authorization: 'Bearer tianji-key',
+          [AI_ROUTER_METADATA_REQUEST_HEADER]: 'enabled',
+        },
+        body: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+          stream: true,
+        },
+      } as any,
+      res as any,
+      vi.fn()
+    );
+
+    upstreamStream.push(
+      'data: {"id":"chatcmpl-logfail","object":"chat.completion.chunk","created":1700000200,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"Hola"},"finish_reason":null}]}\n\n'
+    );
+    await vi.waitFor(() => {
+      expect(writes.join('')).toContain('"content":"Hola"');
+    });
+
+    upstreamStream.push('data: [DONE]\n\n');
+    upstreamStream.close();
+    await handlerPromise;
+
+    const output = writes.join('');
+    expect(output).toContain('"content":"Hola"');
+    expect(output).toContain('data: [DONE]\n\n');
+    expect(output).not.toContain('server_error');
+    expect(output).not.toContain('Database temporarily unavailable');
+    expect(res.end).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(updateGatewayLog).toHaveBeenCalledTimes(1));
   });
 });
