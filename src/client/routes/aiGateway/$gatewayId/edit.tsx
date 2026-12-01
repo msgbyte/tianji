@@ -4,7 +4,7 @@ import { routeAuthBeforeLoad } from '@/utils/route';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
-import { useCurrentWorkspaceId } from '@/store/user';
+import { useCurrentWorkspaceId, useHasAdminPermission } from '@/store/user';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import { CommonWrapper } from '@/components/CommonWrapper';
 import { ErrorTip } from '@/components/ErrorTip';
@@ -19,6 +19,7 @@ import {
   stringifyAIGatewayCustomModelStrategy,
 } from '@/components/aiGateway/AIGatewayStrategyEditor.utils';
 import { toast } from 'sonner';
+import { useMemo } from 'react';
 
 export const Route = createFileRoute('/aiGateway/$gatewayId/edit')({
   beforeLoad: routeAuthBeforeLoad,
@@ -29,6 +30,7 @@ function AIGatewayEditComponent() {
   const { t } = useTranslation();
   const { gatewayId } = Route.useParams<{ gatewayId: string }>();
   const workspaceId = useCurrentWorkspaceId();
+  const hasAdminPermission = useHasAdminPermission();
   const navigate = useNavigate();
   const trpcUtils = trpc.useUtils();
 
@@ -38,6 +40,22 @@ function AIGatewayEditComponent() {
   });
   useRememberedResource(`/aiGateway/${gatewayId}`, resourceQuery);
   const { data: gatewayInfo, isLoading } = resourceQuery;
+
+  const { data: workspaceMembers = [], isLoading: isLoadingWorkspaceMembers } =
+    trpc.workspace.members.useQuery({
+      workspaceId,
+    });
+  const memberOptions = useMemo(
+    () =>
+      workspaceMembers.map((member) => ({
+        id: member.userId,
+        username: member.user.username,
+        nickname: member.user.nickname,
+        email: member.user.email,
+        avatar: member.user.avatar,
+      })),
+    [workspaceMembers]
+  );
 
   const updateGatewayMutation = trpc.aiGateway.update.useMutation({
     onError: defaultErrorHandler,
@@ -59,6 +77,9 @@ function AIGatewayEditComponent() {
       name: values.name,
       zeroDataRetention: values.zeroDataRetention,
       modelApiKey: values.modelApiKey,
+      ...(hasAdminPermission && {
+        allowedUserIds: values.allowedUserIds ?? [],
+      }),
       customModelBaseUrl: values.customModelBaseUrl ?? null,
       customModelName: values.customModelName ?? null,
       customModelStrategy: parseAIGatewayCustomModelStrategy(
@@ -112,11 +133,15 @@ function AIGatewayEditComponent() {
       <ScrollArea className="h-full overflow-hidden p-4">
         <AIGatewayEditForm
           hasModelApiKey={gatewayInfo?.hasModelApiKey}
+          workspaceMembers={memberOptions}
+          isLoadingWorkspaceMembers={isLoadingWorkspaceMembers}
+          canEditAllowedUsers={hasAdminPermission}
           defaultValues={
             gatewayInfo
               ? {
                   name: gatewayInfo.name,
                   zeroDataRetention: gatewayInfo.zeroDataRetention,
+                  allowedUserIds: gatewayInfo.allowedUserIds ?? [],
                   customModelBaseUrl: gatewayInfo.customModelBaseUrl,
                   customModelName: gatewayInfo.customModelName,
                   customModelStrategy: stringifyAIGatewayCustomModelStrategy(

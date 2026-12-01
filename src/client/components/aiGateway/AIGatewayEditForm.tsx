@@ -24,15 +24,20 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
-import { LuChevronsUpDown, LuCode } from 'react-icons/lu';
+import { LuChevronsUpDown, LuCode, LuTriangleAlert } from 'react-icons/lu';
 import { AIGatewayStrategyEditor } from './AIGatewayStrategyEditor';
 import { isValidAIGatewayStrategyText } from './AIGatewayStrategyEditor.utils';
 import { OPENAI_EXAMPLE_MODEL } from '@/components/aiModelExamples';
+import {
+  UserMultiSelect,
+  type UserSelectOption,
+} from '@/components/UserSelect';
 
 const addFormSchema = z.object({
   name: z.string().min(1, { message: 'Name is required' }).max(100),
   zeroDataRetention: z.boolean(),
   modelApiKey: z.string().nullish(),
+  allowedUserIds: z.array(z.string()).optional(),
   customModelBaseUrl: z.string().url().or(z.literal('')).nullish(),
   customModelName: z.string().nullish(),
   customModelStrategy: z
@@ -50,6 +55,9 @@ export type AIGatewayEditFormValues = z.infer<typeof addFormSchema>;
 interface AIGatewayEditFormProps {
   defaultValues?: AIGatewayEditFormValues;
   hasModelApiKey?: boolean;
+  workspaceMembers?: UserSelectOption[];
+  isLoadingWorkspaceMembers?: boolean;
+  canEditAllowedUsers?: boolean;
   onSubmit: (values: AIGatewayEditFormValues) => Promise<void>;
   onTestConnection?: (values: AIGatewayEditFormValues) => void;
   isTestingConnection?: boolean;
@@ -64,6 +72,7 @@ export const AIGatewayEditForm: React.FC<AIGatewayEditFormProps> = React.memo(
         name: 'New Gateway',
         zeroDataRetention: false,
         modelApiKey: '',
+        allowedUserIds: [],
         customModelBaseUrl: '',
         customModelName: '',
         customModelStrategy: '',
@@ -71,6 +80,26 @@ export const AIGatewayEditForm: React.FC<AIGatewayEditFormProps> = React.memo(
         customModelOutputPrice: null,
       },
     });
+
+    const allowedUserIds = form.watch('allowedUserIds') ?? [];
+    const currentModelApiKey = form.watch('modelApiKey');
+    const canEditAllowedUsers = props.canEditAllowedUsers ?? false;
+    const workspaceMembers = props.workspaceMembers ?? [];
+    const showAllowedUsersField =
+      props.workspaceMembers !== undefined ||
+      props.canEditAllowedUsers !== undefined ||
+      allowedUserIds.length > 0;
+    const hasEffectiveModelApiKey =
+      Boolean(currentModelApiKey?.trim()) ||
+      (Boolean(props.hasModelApiKey) && currentModelApiKey === undefined);
+    const memberIdSet = React.useMemo(
+      () => new Set(workspaceMembers.map((member) => member.id)),
+      [workspaceMembers]
+    );
+    const hasFormerMembers =
+      !props.isLoadingWorkspaceMembers &&
+      workspaceMembers.length > 0 &&
+      allowedUserIds.some((userId) => !memberIdSet.has(userId));
 
     const [handleSubmit, isLoading] = useEventWithLoading(
       async (values: AIGatewayEditFormValues) => {
@@ -155,6 +184,63 @@ export const AIGatewayEditForm: React.FC<AIGatewayEditFormProps> = React.memo(
                   </FormItem>
                 )}
               />
+
+              {showAllowedUsersField && (
+                <FormField
+                  control={form.control}
+                  name="allowedUserIds"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel optional={true}>
+                        {t('Allowed Users')}
+                      </FormLabel>
+                      <FormControl>
+                        <UserMultiSelect
+                          users={workspaceMembers}
+                          value={field.value ?? []}
+                          onValueChange={field.onChange}
+                          disabled={!canEditAllowedUsers}
+                          loading={props.isLoadingWorkspaceMembers}
+                          placeholder={t('All workspace members')}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {canEditAllowedUsers
+                          ? t(
+                              'Restrict gateway calls (including via AI Router) to selected workspace members using their Tianji API keys. Leave empty to allow all workspace members.'
+                            )
+                          : t(
+                              'Only workspace admins can configure allowed users for this gateway.'
+                            )}
+                      </FormDescription>
+                      {allowedUserIds.length > 0 && !hasEffectiveModelApiKey && (
+                        <Alert variant="destructive">
+                          <LuTriangleAlert className="h-4 w-4" />
+                          <AlertTitle>
+                            {t('Model API Key Required')}
+                          </AlertTitle>
+                          <AlertDescription>
+                            {t(
+                              'A Model API Key is required when access is restricted to specific users. Without one, all calls will be denied.'
+                            )}
+                          </AlertDescription>
+                        </Alert>
+                      )}
+                      {canEditAllowedUsers && hasFormerMembers && (
+                        <Alert variant="destructive">
+                          <LuTriangleAlert className="h-4 w-4" />
+                          <AlertDescription>
+                            {t(
+                              'Some selected users are no longer workspace members. Remove them before saving.'
+                            )}
+                          </AlertDescription>
+                        </Alert>
+                      )}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
 
               <FormField
                 control={form.control}

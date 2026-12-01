@@ -459,6 +459,14 @@ gemini`;
                       )}
                     </>
                   )}
+                  {(gateway?.allowedUserIds?.length ?? 0) > 0 && (
+                    <li>
+                      {t(
+                        'Access to this gateway is restricted to {{num}} selected workspace members. Use a Tianji API key belonging to an allowed member.',
+                        { num: gateway!.allowedUserIds.length }
+                      )}
+                    </li>
+                  )}
                   <li>
                     {t('Replace "YOUR_API_KEY" with your actual API key')}
                   </li>

@@ -3,7 +3,7 @@ import { routeAuthBeforeLoad } from '@/utils/route';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useEvent } from '@/hooks/useEvent';
-import { useCurrentWorkspaceId } from '@/store/user';
+import { useCurrentWorkspaceId, useHasAdminPermission } from '@/store/user';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import { CommonWrapper } from '@/components/CommonWrapper';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -12,6 +12,7 @@ import {
   AIGatewayEditFormValues,
 } from '@/components/aiGateway/AIGatewayEditForm';
 import { parseAIGatewayCustomModelStrategy } from '@/components/aiGateway/AIGatewayStrategyEditor.utils';
+import { useMemo } from 'react';
 
 export const Route = createFileRoute('/aiGateway/add')({
   beforeLoad: routeAuthBeforeLoad,
@@ -21,6 +22,22 @@ export const Route = createFileRoute('/aiGateway/add')({
 function AIGatewayAddComponent() {
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
+  const hasAdminPermission = useHasAdminPermission();
+  const { data: workspaceMembers = [], isLoading: isLoadingWorkspaceMembers } =
+    trpc.workspace.members.useQuery({
+      workspaceId,
+    });
+  const memberOptions = useMemo(
+    () =>
+      workspaceMembers.map((member) => ({
+        id: member.userId,
+        username: member.user.username,
+        nickname: member.user.nickname,
+        email: member.user.email,
+        avatar: member.user.avatar,
+      })),
+    [workspaceMembers]
+  );
   const addGatewayMutation = trpc.aiGateway.create.useMutation({
     onError: defaultErrorHandler,
   });
@@ -33,6 +50,9 @@ function AIGatewayAddComponent() {
       name: values.name,
       zeroDataRetention: values.zeroDataRetention,
       modelApiKey: values.modelApiKey ?? null,
+      ...(hasAdminPermission && {
+        allowedUserIds: values.allowedUserIds ?? [],
+      }),
       customModelBaseUrl: values.customModelBaseUrl ?? null,
       customModelName: values.customModelName ?? null,
       customModelStrategy: parseAIGatewayCustomModelStrategy(
@@ -57,7 +77,12 @@ function AIGatewayAddComponent() {
       header={<CommonHeader backTo="/aiGateway" title={t('Add AI Gateway')} />}
     >
       <ScrollArea className="h-full overflow-hidden p-4">
-        <AIGatewayEditForm onSubmit={handleSubmit} />
+        <AIGatewayEditForm
+          workspaceMembers={memberOptions}
+          isLoadingWorkspaceMembers={isLoadingWorkspaceMembers}
+          canEditAllowedUsers={hasAdminPermission}
+          onSubmit={handleSubmit}
+        />
       </ScrollArea>
     </CommonWrapper>
   );
