@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => {
     findLog: vi.fn(),
     createGateway: vi.fn(),
     testConnection: vi.fn(),
+    findWorkspaceMembers: vi.fn(),
+    clearGatewayInfoCache: vi.fn(),
   };
 });
 
@@ -58,11 +60,14 @@ vi.mock('../../model/_client.js', () => ({
       findMany: mocks.findLogs,
       findFirst: mocks.findLog,
     },
+    workspacesOnUsers: {
+      findMany: mocks.findWorkspaceMembers,
+    },
   },
 }));
 
 vi.mock('../../model/aiGateway.js', () => ({
-  clearGatewayInfoCache: vi.fn(),
+  clearGatewayInfoCache: mocks.clearGatewayInfoCache,
 }));
 
 vi.mock('../../model/aiGateway/quotaAlert.js', () => ({
@@ -349,6 +354,170 @@ describe('AI Gateway secret boundaries', () => {
   });
 });
 
+describe('AI Gateway allowed users access control', () => {
+  const settings = {
+    name: 'Restricted Gateway',
+    modelApiKey: 'sk-private-upstream',
+    customModelBaseUrl: null,
+    customModelName: null,
+    customModelStrategy: null,
+    customModelInputPrice: null,
+    customModelOutputPrice: null,
+  };
+  const gateway = {
+    ...settings,
+    zeroDataRetention: false,
+    allowedUserIds: ['user_a'],
+    id: 'gateway_restricted',
+    workspaceId: createId(),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const target = { workspaceId: gateway.workspaceId, gatewayId: gateway.id };
+
+  test('allows workspace admins to create and update deduplicated workspace member allowlists', async () => {
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'admin' });
+    mocks.findWorkspaceMembers.mockResolvedValue([
+      { userId: 'user_a' },
+      { userId: 'user_b' },
+    ]);
+    mocks.createGateway.mockResolvedValue({
+      ...gateway,
+      allowedUserIds: ['user_a', 'user_b'],
+    });
+    mocks.updateGateway.mockResolvedValue({
+      ...gateway,
+      allowedUserIds: [],
+    });
+
+    const caller = await createCaller();
+    const created = await caller.create({
+      ...settings,
+      workspaceId: gateway.workspaceId,
+      allowedUserIds: ['user_a', ' user_b ', 'user_a'],
+    });
+
+    expect(mocks.findWorkspaceMembers).toHaveBeenCalledWith({
+      where: {
+        workspaceId: gateway.workspaceId,
+        userId: { in: ['user_a', 'user_b'] },
+      },
+      select: { userId: true },
+    });
+    expect(mocks.createGateway).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          allowedUserIds: ['user_a', 'user_b'],
+        }),
+      })
+    );
+    expect(created.allowedUserIds).toEqual(['user_a', 'user_b']);
+
+    const updated = await caller.update({
+      ...settings,
+      ...target,
+      allowedUserIds: [],
+    });
+
+    expect(mocks.updateGateway).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          allowedUserIds: [],
+        }),
+      })
+    );
+    expect(mocks.clearGatewayInfoCache).toHaveBeenCalledWith(
+      gateway.workspaceId,
+      gateway.id
+    );
+    expect(updated.allowedUserIds).toEqual([]);
+  });
+
+  test('preserves allowedUserIds when omitted during update and lets write members edit other fields', async () => {
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'write' });
+    mocks.createGateway.mockResolvedValue({ ...gateway, allowedUserIds: [] });
+    mocks.updateGateway.mockResolvedValue(gateway);
+
+    const caller = await createCaller();
+
+    await caller.create({
+      ...settings,
+      workspaceId: gateway.workspaceId,
+    });
+    expect(mocks.createGateway.mock.calls[0][0].data.allowedUserIds).toBeUndefined();
+
+    await caller.update({
+      ...settings,
+      ...target,
+      name: 'Renamed by writer',
+    });
+    expect(mocks.updateGateway.mock.calls[0][0].data.allowedUserIds).toBeUndefined();
+  });
+
+  test('rejects write members trying to configure or clear allowedUserIds', async () => {
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'write' });
+    const caller = await createCaller();
+
+    await expect(
+      caller.create({
+        ...settings,
+        workspaceId: gateway.workspaceId,
+        allowedUserIds: ['user_a'],
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    await expect(
+      caller.update({
+        ...settings,
+        ...target,
+        allowedUserIds: ['user_a'],
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    await expect(
+      caller.update({
+        ...settings,
+        ...target,
+        allowedUserIds: [],
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    expect(mocks.createGateway).not.toHaveBeenCalled();
+    expect(mocks.updateGateway).not.toHaveBeenCalled();
+  });
+
+  test('rejects allowedUserIds that are not members of the workspace', async () => {
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'owner' });
+    mocks.findWorkspaceMembers.mockResolvedValue([{ userId: 'user_a' }]);
+    const caller = await createCaller();
+
+    await expect(
+      caller.create({
+        ...settings,
+        workspaceId: gateway.workspaceId,
+        allowedUserIds: ['user_a', 'outsider'],
+      })
+    ).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: 'All allowed users must be members of this workspace',
+    });
+
+    await expect(
+      caller.update({
+        ...settings,
+        ...target,
+        allowedUserIds: ['outsider'],
+      })
+    ).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: 'All allowed users must be members of this workspace',
+    });
+
+    expect(mocks.createGateway).not.toHaveBeenCalled();
+    expect(mocks.updateGateway).not.toHaveBeenCalled();
+  });
+});
+
 describe('aiGatewayRouter.modelPricing', () => {
   test('returns all provider options independently of search and limit', async () => {
     const caller = await createCaller();
@@ -524,6 +693,7 @@ describe('aiGatewayRouter.duplicate', () => {
       select: {
         zeroDataRetention: true,
         modelApiKey: true,
+        allowedUserIds: true,
         customModelBaseUrl: true,
         customModelName: true,
         customModelStrategy: true,
@@ -540,6 +710,7 @@ describe('aiGatewayRouter.duplicate', () => {
     mocks.findGateway.mockResolvedValue({
       zeroDataRetention: true,
       modelApiKey: apiKey,
+      allowedUserIds: ['user_allowed'],
       customModelBaseUrl: 'https://1.1.1.1/v1',
       customModelName: 'model-a',
       customModelStrategy: { price: { input: 1 } },
@@ -564,6 +735,7 @@ describe('aiGatewayRouter.duplicate', () => {
         name: 'Gateway Copy',
         zeroDataRetention: true,
         modelApiKey: apiKey,
+        allowedUserIds: ['user_allowed'],
         customModelBaseUrl: 'https://1.1.1.1/v1',
         customModelName: 'model-a',
         customModelStrategy: { price: { input: 1 } },

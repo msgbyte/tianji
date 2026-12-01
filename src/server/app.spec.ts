@@ -81,6 +81,50 @@ test.each([
   }
 );
 
+test.each([
+  ['post', 'custom/v1/chat/completions'],
+  ['post', 'custom/v1/responses'],
+  ['post', 'custom/v1/messages'],
+  ['get', 'custom/v1/models'],
+  ['get', 'anthropic/v1/models'],
+  ['post', 'custom/v1/images/generations'],
+  ['post', 'custom/v1beta/models/gemini-2.5-flash:generateContent'],
+])(
+  'returns 403 when workspace member is excluded by allowedUserIds on %s %s',
+  async (method, path) => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      id: 'gateway',
+      workspaceId: 'workspace',
+      modelApiKey: 'upstream-secret',
+      allowedUserIds: ['allowed-user'],
+    } as any);
+    vi.mocked(prisma.workspacesOnUsers.findFirst).mockResolvedValue({
+      userId: 'user',
+    } as any);
+
+    const result = await request(app)
+      [method as 'post'](`/api/ai/workspace/gateway/${path}`)
+      .set('Authorization', 'Bearer caller-secret')
+      .set('x-api-key', 'caller-secret')
+      .set('x-goog-api-key', 'caller-secret')
+      .send(
+        path.includes(':generateContent')
+          ? { contents: [{ role: 'user', parts: [{ text: 'Hola' }] }] }
+          : {
+              model: 'model',
+              messages: [{ role: 'user', content: 'Hola' }],
+              input: 'Hola',
+              max_tokens: 10,
+              prompt: 'Hola',
+            }
+      );
+
+    expect(result.status).toBe(403);
+    expect(result.text).not.toContain('caller-secret');
+    expect(result.text).not.toContain('upstream-secret');
+  }
+);
+
 test.each(['GET', 'POST', 'PUT', 'OPTIONS'])(
   'unknown API %s returns JSON 404, not the SPA',
   async (method) => {

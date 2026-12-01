@@ -8,13 +8,23 @@ const gateway = vi.hoisted(() => ({
   id: 'gateway_1',
   name: 'Primary Gateway',
   customModelName: '',
+  allowedUserIds: [] as string[],
 }));
 beforeEach(() => {
   gateway.customModelName = '';
+  gateway.allowedUserIds = [];
 });
 
 vi.mock('@i18next-toolkit/react', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      params
+        ? Object.entries(params).reduce(
+            (acc, [k, v]) => acc.replace(`{{${k}}}`, String(v)),
+            key
+          )
+        : key,
+  }),
 }));
 
 vi.mock('@/store/user', () => ({
@@ -255,5 +265,16 @@ describe('AIGatewayCodeExampleBtn', () => {
         screen.queryByText(/overrides all requested models/)
       ).not.toBeInTheDocument();
     }
+  });
+
+  test('shows an access restriction note when allowedUserIds is configured', () => {
+    gateway.allowedUserIds = ['user_alice', 'user_bob'];
+    render(<AIGatewayCodeExampleBtn gatewayId="gateway_1" />);
+
+    expect(
+      screen.getByText(
+        'Access to this gateway is restricted to 2 selected workspace members. Use a Tianji API key belonging to an allowed member.'
+      )
+    ).toBeInTheDocument();
   });
 });

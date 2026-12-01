@@ -194,4 +194,74 @@ describe('AIGatewayEditForm connection test action', () => {
       screen.getByRole('button', { name: 'Test Connection' })
     ).toBeDisabled();
   });
+
+  test('allows admins to configure allowed users and warns if modelApiKey is missing', async () => {
+    const onSubmit = vi.fn(
+      async (_values: AIGatewayEditFormValues) => undefined
+    );
+    const members = [
+      { id: 'user_alice', username: 'alice', nickname: 'Alice', avatar: null },
+      { id: 'user_bob', username: 'bob', nickname: 'Bob', avatar: null },
+    ];
+
+    render(
+      <AIGatewayEditForm
+        defaultValues={{ ...defaultValues, allowedUserIds: ['user_alice'] }}
+        hasModelApiKey={false}
+        workspaceMembers={members}
+        canEditAllowedUsers={true}
+        onSubmit={onSubmit}
+      />
+    );
+
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /A Model API Key is required when access is restricted to specific users/
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Remove/ }));
+    expect(
+      screen.queryByText(
+        /A Model API Key is required when access is restricted to specific users/
+      )
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({ allowedUserIds: [] })
+      )
+    );
+  });
+
+  test('shows allowed users as read-only for non-admin members', () => {
+    render(
+      <AIGatewayEditForm
+        defaultValues={{ ...defaultValues, allowedUserIds: ['user_alice'] }}
+        hasModelApiKey={true}
+        workspaceMembers={[
+          {
+            id: 'user_alice',
+            username: 'alice',
+            nickname: 'Alice',
+            avatar: null,
+          },
+        ]}
+        canEditAllowedUsers={false}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Only workspace admins can configure allowed users for this gateway.'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Remove/ })
+    ).not.toBeInTheDocument();
+  });
 });

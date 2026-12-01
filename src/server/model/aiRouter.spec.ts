@@ -2,7 +2,10 @@ import { AIGatewayLogsStatus, AIRouterLogsStatus } from '@prisma/client';
 import { EventEmitter } from 'node:events';
 import OpenAI from 'openai';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { AI_GATEWAY_STREAM_HEARTBEAT } from './aiGateway.js';
+import {
+  AIGatewayAuthError,
+  AI_GATEWAY_STREAM_HEARTBEAT,
+} from './aiGateway.js';
 import * as quotaAlert from './aiGateway/quotaAlert.js';
 import { AIRouterLogsModelSchema } from '../prisma/zod/index.js';
 import {
@@ -14,6 +17,7 @@ import {
   applyAIRouterModelOverride,
   buildAIRouterAnthropicMessagesHandler,
   buildAIRouterOpenAIChatHandler,
+  buildAIRouterOpenAIModelsHandler,
   buildAIRouterOpenAIResponsesHandler,
   buildBufferedAIGatewayAttemptResult,
   createAIRouterResponsesWebSocketLog,
@@ -5180,6 +5184,450 @@ describe('AI Router live streaming', () => {
     ]);
     expect(status.state).toBe('closed');
     expect(status.consecutiveFailures).toBe(0);
+  });
+});
+
+describe('AI Router gateway allowed users enforcement', () => {
+  test('filters unauthorized restricted gateways during HTTP routing and rejects with 403 when none remain', async () => {
+    const attemptedGatewayIds: string[] = [];
+    const loadRouter = async () => ({
+      id: 'router-allowlist',
+      tiers: [
+        {
+          id: 'tier-1',
+          order: 0,
+          nodes: [
+            {
+              id: 'node-alice',
+              gatewayId: 'gw-alice',
+              provider: 'openai',
+              enabled: true,
+              order: 0,
+              weight: 100,
+              modelOverride: null,
+              timeoutMs: 30000,
+              retryableStatusCodes: [403],
+              gateway: {
+                id: 'gw-alice',
+                modelApiKey: 'sk-alice',
+                allowedUserIds: ['user_alice'],
+              },
+            },
+          ],
+        },
+        {
+          id: 'tier-2',
+          order: 1,
+          nodes: [
+            {
+              id: 'node-open',
+              gatewayId: 'gw-open',
+              provider: 'openai',
+              enabled: true,
+              order: 0,
+              weight: 100,
+              modelOverride: null,
+              timeoutMs: 30000,
+              retryableStatusCodes: [],
+              gateway: {
+                id: 'gw-open',
+                modelApiKey: 'sk-open',
+                allowedUserIds: [],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const outcome = await runAIRouterAttempts({
+      workspaceId: 'ws-allowlist',
+      routerId: 'router-allowlist',
+      protocol: AI_ROUTER_PROTOCOLS.OPENAI_CHAT,
+      requestPayload: {
+        model: 'gpt-4o-mini',
+        messages: [{ role: 'user', content: 'Hola' }],
+      },
+      callerUserId: 'user_bob',
+      loadRouter,
+      createLog: async (data) => data,
+      executeAttempt: async ({ node }) => {
+        attemptedGatewayIds.push(node.gatewayId);
+        return {
+          ok: true,
+          committed: true,
+          gatewayId: node.gatewayId,
+          statusCode: 200,
+        };
+      },
+    });
+
+    expect(outcome.result?.ok).toBe(true);
+    expect(attemptedGatewayIds).toEqual(['gw-open']);
+
+    await expect(
+      runAIRouterAttempts({
+        workspaceId: 'ws-allowlist',
+        routerId: 'router-allowlist-strict',
+        protocol: AI_ROUTER_PROTOCOLS.OPENAI_CHAT,
+        requestPayload: {
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hola' }],
+        },
+        callerUserId: 'user_bob',
+        loadRouter: async () => ({
+          id: 'router-allowlist-strict',
+          tiers: [
+            {
+              id: 'tier-1',
+              order: 0,
+              nodes: [
+                {
+                  id: 'node-only-alice',
+                  gatewayId: 'gw-alice',
+                  provider: 'openai',
+                  enabled: true,
+                  order: 0,
+                  weight: 100,
+                  modelOverride: null,
+                  timeoutMs: 30000,
+                  retryableStatusCodes: [403],
+                  gateway: {
+                    id: 'gw-alice',
+                    modelApiKey: 'sk-alice',
+                    allowedUserIds: ['user_alice'],
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+        createLog: async (data) => data,
+        executeAttempt: async () => {
+          throw new Error('should not execute unauthorized gateway');
+        },
+      })
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      type: 'forbidden',
+      message: 'Gateway access denied.',
+    });
+  });
+
+  test('does not retry or trip circuit breaker on local gateway auth errors even when 403 is retryable', async () => {
+    const breaker = new AIRouterCircuitBreaker();
+    const attemptedGatewayIds: string[] = [];
+
+    const outcome = await runAIRouterAttempts({
+      workspaceId: 'ws-auth-nonretry',
+      routerId: 'router-auth-nonretry',
+      protocol: AI_ROUTER_PROTOCOLS.OPENAI_CHAT,
+      requestPayload: {
+        model: 'gpt-4o-mini',
+        messages: [{ role: 'user', content: 'Hola' }],
+      },
+      random: () => 0,
+      circuitBreaker: breaker,
+      loadRouter: async () => ({
+        id: 'router-auth-nonretry',
+        tiers: [
+          {
+            id: 'tier-1',
+            order: 0,
+            nodes: [
+              {
+                id: 'node-1',
+                gatewayId: 'gw-1',
+                provider: 'openai',
+                enabled: true,
+                order: 0,
+                weight: 100,
+                modelOverride: null,
+                timeoutMs: 30000,
+                retryableStatusCodes: [403],
+                circuitFailureThreshold: 1,
+                circuitCooldownMs: 60_000,
+                gateway: {
+                  id: 'gw-1',
+                  modelApiKey: 'sk-1',
+                  allowedUserIds: [],
+                },
+              },
+              {
+                id: 'node-2',
+                gatewayId: 'gw-2',
+                provider: 'openai',
+                enabled: true,
+                order: 1,
+                weight: 100,
+                modelOverride: null,
+                timeoutMs: 30000,
+                retryableStatusCodes: [],
+                gateway: {
+                  id: 'gw-2',
+                  modelApiKey: 'sk-2',
+                  allowedUserIds: [],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+      createLog: async (data) => data,
+      executeAttempt: async ({ node }) => {
+        attemptedGatewayIds.push(node.gatewayId);
+        return buildBufferedAIGatewayAttemptResult({
+          gatewayId: node.gatewayId,
+          error: new AIGatewayAuthError(403, 'Gateway access denied.'),
+        });
+      },
+    });
+
+    expect(attemptedGatewayIds).toEqual(['gw-1']);
+    expect(outcome.result?.statusCode).toBe(403);
+    expect(outcome.attempts[0]?.retryable).toBe(false);
+    const [status] = await breaker.getStatuses([
+      {
+        id: 'node-1',
+        routerId: 'router-auth-nonretry',
+        circuitFailureThreshold: 1,
+        circuitCooldownMs: 60_000,
+      },
+    ]);
+    expect(status.state).toBe('closed');
+    expect(status.consecutiveFailures).toBe(0);
+  });
+
+  test('enforces gateway allowlists in models discovery and returns 403 when all nodes deny the caller', async () => {
+    vi.spyOn(prisma.userApiKey, 'findUnique').mockResolvedValue({
+      user: { id: 'user_bob' },
+    } as any);
+    vi.spyOn(prisma.userApiKey, 'update').mockResolvedValue({} as any);
+    vi.spyOn(prisma.workspacesOnUsers, 'findFirst').mockResolvedValue({
+      userId: 'user_bob',
+    } as any);
+    vi.spyOn(prisma.aIRouter, 'findFirst')
+      .mockResolvedValueOnce({
+        id: 'router-models',
+        workspaceId: 'ws-models',
+        enabled: true,
+        tiers: [
+          {
+            id: 'tier-1',
+            order: 0,
+            nodes: [
+              {
+                id: 'node-denied',
+                gatewayId: 'gw-denied',
+                provider: 'openai',
+                enabled: true,
+                order: 0,
+                weight: 100,
+                gateway: {
+                  id: 'gw-denied',
+                  modelApiKey: 'sk-denied',
+                  allowedUserIds: ['user_alice'],
+                },
+              },
+              {
+                id: 'node-allowed',
+                gatewayId: 'gw-allowed',
+                provider: 'openai',
+                enabled: true,
+                order: 1,
+                weight: 100,
+                gateway: {
+                  id: 'gw-allowed',
+                  modelApiKey: 'sk-allowed',
+                  allowedUserIds: ['user_bob'],
+                },
+              },
+            ],
+          },
+        ],
+      } as any)
+      .mockResolvedValueOnce({
+        id: 'router-models',
+        workspaceId: 'ws-models',
+        enabled: true,
+        tiers: [
+          {
+            id: 'tier-1',
+            order: 0,
+            nodes: [
+              {
+                id: 'node-denied',
+                gatewayId: 'gw-denied',
+                provider: 'openai',
+                enabled: true,
+                order: 0,
+                weight: 100,
+                gateway: {
+                  id: 'gw-denied',
+                  modelApiKey: 'sk-denied',
+                  allowedUserIds: ['user_alice'],
+                },
+              },
+            ],
+          },
+        ],
+      } as any);
+
+    const listSpy = vi
+      .spyOn(OpenAI.Models.prototype, 'list')
+      .mockResolvedValue({
+        data: [{ id: 'gpt-4o-mini', object: 'model' }],
+      } as any);
+
+    const handler = buildAIRouterOpenAIModelsHandler();
+    const res1 = {
+      statusCode: 200,
+      body: undefined as unknown,
+      status(code: number) {
+        this.statusCode = code;
+        return this;
+      },
+      json(payload: unknown) {
+        this.body = payload;
+        return this;
+      },
+    };
+
+    await handler(
+      {
+        params: { workspaceId: 'ws-models', routerId: 'router-models' },
+        headers: { authorization: 'Bearer bob-key' },
+        query: {},
+      } as any,
+      res1 as any,
+      vi.fn()
+    );
+
+    expect(res1.statusCode).toBe(200);
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(res1.body).toEqual({
+      object: 'list',
+      data: [{ id: 'gpt-4o-mini', object: 'model' }],
+    });
+
+    const res2 = {
+      statusCode: 200,
+      body: undefined as unknown,
+      status(code: number) {
+        this.statusCode = code;
+        return this;
+      },
+      json(payload: unknown) {
+        this.body = payload;
+        return this;
+      },
+    };
+
+    await handler(
+      {
+        params: { workspaceId: 'ws-models', routerId: 'router-models' },
+        headers: { authorization: 'Bearer bob-key' },
+        query: {},
+      } as any,
+      res2 as any,
+      vi.fn()
+    );
+
+    expect(res2.statusCode).toBe(403);
+    expect(res2.body).toEqual({
+      error: {
+        message: 'Gateway access denied.',
+        type: 'forbidden',
+      },
+    });
+  });
+
+  test('filters WebSocket candidates by userId and throws 403 when all candidates deny the user', async () => {
+    vi.spyOn(prisma.aIRouter, 'findFirst')
+      .mockResolvedValueOnce({
+        id: 'router-ws',
+        workspaceId: 'ws-ws',
+        enabled: true,
+        tiers: [
+          {
+            id: 'tier-1',
+            order: 0,
+            nodes: [
+              {
+                id: 'node-alice',
+                gatewayId: 'gw-alice',
+                provider: 'openai',
+                enabled: true,
+                order: 0,
+                weight: 100,
+                gateway: {
+                  id: 'gw-alice',
+                  modelApiKey: 'sk-alice',
+                  allowedUserIds: ['user_alice'],
+                },
+              },
+              {
+                id: 'node-open',
+                gatewayId: 'gw-open',
+                provider: 'openai',
+                enabled: true,
+                order: 1,
+                weight: 100,
+                gateway: {
+                  id: 'gw-open',
+                  modelApiKey: 'sk-open',
+                  allowedUserIds: [],
+                },
+              },
+            ],
+          },
+        ],
+      } as any)
+      .mockResolvedValueOnce({
+        id: 'router-ws',
+        workspaceId: 'ws-ws',
+        enabled: true,
+        tiers: [
+          {
+            id: 'tier-1',
+            order: 0,
+            nodes: [
+              {
+                id: 'node-alice',
+                gatewayId: 'gw-alice',
+                provider: 'openai',
+                enabled: true,
+                order: 0,
+                weight: 100,
+                gateway: {
+                  id: 'gw-alice',
+                  modelApiKey: 'sk-alice',
+                  allowedUserIds: ['user_alice'],
+                },
+              },
+            ],
+          },
+        ],
+      } as any);
+
+    const candidates = await resolveAIRouterResponsesWebSocketCandidates({
+      workspaceId: 'ws-ws',
+      routerId: 'router-ws',
+      userId: 'user_bob',
+    });
+    expect(candidates.map((c) => c.node.gatewayId)).toEqual(['gw-open']);
+
+    await expect(
+      resolveAIRouterResponsesWebSocketCandidates({
+        workspaceId: 'ws-ws',
+        routerId: 'router-ws',
+        userId: 'user_bob',
+      })
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      type: 'forbidden',
+      message: 'Gateway access denied.',
+    });
   });
 });
 

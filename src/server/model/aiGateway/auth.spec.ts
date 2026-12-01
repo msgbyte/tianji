@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { prisma } from '../_client.js';
-import { resolveAIGatewayModelApiKey } from '../aiGateway.js';
+import {
+  isAIGatewayAuthError,
+  isAIGatewayUserAllowed,
+  resolveAIGatewayModelApiKey,
+} from '../aiGateway.js';
 import { verifyUserApiKey } from '../user.js';
 
 vi.mock('../_client.js', () => ({
@@ -90,8 +94,88 @@ describe('gateway credentials', () => {
       expiredAt: new Date(0),
       user: { id: 'user' },
     } as any);
-    await expect(resolveAIGatewayModelApiKey(args)).rejects.toMatchObject({
+    const error = await resolveAIGatewayModelApiKey(args).catch((e) => e);
+    expect(error).toMatchObject({
       status: 401,
     });
+    expect(isAIGatewayAuthError(error)).toBe(true);
+  });
+  test('allows a workspace member listed in allowedUserIds', async () => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      id: args.gatewayId,
+      workspaceId: args.workspaceId,
+      modelApiKey: 'upstream-key',
+      allowedUserIds: ['user', 'other-user'],
+    } as any);
+
+    await expect(resolveAIGatewayModelApiKey(args)).resolves.toMatchObject({
+      modelApiKey: 'upstream-key',
+      userId: 'user',
+    });
+  });
+  test('rejects a workspace member excluded from allowedUserIds with 403', async () => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      id: args.gatewayId,
+      workspaceId: args.workspaceId,
+      modelApiKey: 'upstream-key',
+      allowedUserIds: ['other-user'],
+    } as any);
+
+    const error = await resolveAIGatewayModelApiKey(args).catch((e) => e);
+    expect(error).toMatchObject({
+      status: 403,
+      message: 'Gateway access denied.',
+    });
+    expect(isAIGatewayAuthError(error)).toBe(true);
+  });
+  test('rejects a user in allowedUserIds who is no longer a workspace member', async () => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      id: args.gatewayId,
+      workspaceId: args.workspaceId,
+      modelApiKey: 'upstream-key',
+      allowedUserIds: ['user'],
+    } as any);
+    vi.mocked(prisma.workspacesOnUsers.findFirst).mockResolvedValue(null);
+
+    await expect(resolveAIGatewayModelApiKey(args)).rejects.toMatchObject({
+      status: 403,
+      message: 'Workspace access denied.',
+    });
+  });
+  test('fails closed with 403 when allowedUserIds is configured without modelApiKey', async () => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      id: args.gatewayId,
+      workspaceId: args.workspaceId,
+      modelApiKey: null,
+      allowedUserIds: ['user'],
+    } as any);
+
+    const error = await resolveAIGatewayModelApiKey(args).catch((e) => e);
+    expect(error).toMatchObject({
+      status: 403,
+      message: 'Gateway access denied.',
+    });
+    expect(isAIGatewayAuthError(error)).toBe(true);
+    expect(prisma.userApiKey.findUnique).not.toHaveBeenCalled();
+  });
+  test('rethrows unexpected database errors instead of masking them as 401', async () => {
+    const dbError = new Error('database connection lost');
+    vi.mocked(prisma.userApiKey.findUnique).mockRejectedValue(dbError);
+
+    const error = await resolveAIGatewayModelApiKey(args).catch((e) => e);
+    expect(error).toBe(dbError);
+    expect(isAIGatewayAuthError(error)).toBe(false);
+  });
+  test('isAIGatewayUserAllowed treats empty or absent allowlists as unrestricted', () => {
+    expect(isAIGatewayUserAllowed({ allowedUserIds: [] }, 'user')).toBe(true);
+    expect(isAIGatewayUserAllowed({ allowedUserIds: undefined }, 'user')).toBe(
+      true
+    );
+    expect(isAIGatewayUserAllowed({ allowedUserIds: ['user'] }, 'user')).toBe(
+      true
+    );
+    expect(isAIGatewayUserAllowed({ allowedUserIds: ['other'] }, 'user')).toBe(
+      false
+    );
   });
 });

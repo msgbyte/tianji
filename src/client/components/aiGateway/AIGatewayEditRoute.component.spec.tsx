@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   defaultErrorHandler: vi.fn(),
   updateGateway: vi.fn(async (_input: any) => ({ id: 'gateway_1' })),
+  hasAdminPermission: true,
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -31,12 +32,34 @@ vi.mock('@/utils/route', () => ({ routeAuthBeforeLoad: vi.fn() }));
 vi.mock('@/hooks/useRememberedResource', () => ({
   useRememberedResource: vi.fn(),
 }));
-vi.mock('@/store/user', () => ({ useCurrentWorkspaceId: () => 'workspace_1' }));
+vi.mock('@/store/user', () => ({
+  useCurrentWorkspaceId: () => 'workspace_1',
+  useHasAdminPermission: () => mocks.hasAdminPermission,
+}));
 
 vi.mock('@/api/trpc', () => ({
   defaultErrorHandler: mocks.defaultErrorHandler,
   trpc: {
-    useUtils: () => ({ aiGateway: { all: { refetch: vi.fn() }, info: { setData: vi.fn() } } }),
+    useUtils: () => ({
+      aiGateway: { all: { refetch: vi.fn() }, info: { setData: vi.fn() } },
+    }),
+    workspace: {
+      members: {
+        useQuery: () => ({
+          data: [
+            {
+              userId: 'user_alice',
+              user: {
+                username: 'alice',
+                nickname: 'Alice',
+                email: 'alice@example.com',
+                avatar: null,
+              },
+            },
+          ],
+        }),
+      },
+    },
     aiGateway: {
       info: {
         useQuery: () => ({
@@ -46,6 +69,7 @@ vi.mock('@/api/trpc', () => ({
             name: 'Gateway',
             hasModelApiKey: true,
             zeroDataRetention: true,
+            allowedUserIds: ['user_alice'],
             customModelBaseUrl: 'https://models.example.com/v1',
             customModelName: 'old-model',
             customModelStrategy: null,
@@ -120,6 +144,7 @@ vi.mock('@/components/aiGateway/AIGatewayEditForm', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.testConnectionOptions.current = null;
+  mocks.hasAdminPermission = true;
 });
 
 describe('AI Gateway edit route connection test', () => {
@@ -133,10 +158,23 @@ describe('AI Gateway edit route connection test', () => {
     expect(mocks.updateGateway.mock.calls[0][0]).toMatchObject({
       modelApiKey: undefined,
       zeroDataRetention: true,
+      allowedUserIds: ['user_alice'],
     });
     fireEvent.click(screen.getByRole('button', { name: 'Test Stored Key' }));
     expect(mocks.testConnectionMutate).toHaveBeenCalledWith(
       expect.objectContaining({ modelApiKey: undefined })
+    );
+  });
+
+  test('omits allowedUserIds from update payload for non-admin write members', async () => {
+    mocks.hasAdminPermission = false;
+    const { Route } = await import('../../routes/aiGateway/$gatewayId/edit');
+    const Component = (Route as any).component;
+    render(<Component />);
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    await waitFor(() => expect(mocks.updateGateway).toHaveBeenCalled());
+    expect(mocks.updateGateway.mock.calls[0][0]).not.toHaveProperty(
+      'allowedUserIds'
     );
   });
 

@@ -28,6 +28,10 @@ const userMocks = vi.hoisted(() => ({
   verifyApiKey: vi.fn(),
 }));
 
+const workspaceMocks = vi.hoisted(() => ({
+  getWorkspaceUser: vi.fn(async () => ({ role: 'owner' })),
+}));
+
 vi.mock('../model/aiGateway.js', () => ({
   buildAIGatewayForwardHeaders: (request: { headers: Record<string, unknown> }) =>
     request.headers['x-session-id']
@@ -41,6 +45,12 @@ vi.mock('../model/aiGateway.js', () => ({
         : { success: false };
     },
   },
+  isAIGatewayUserAllowed: (
+    gateway: { allowedUserIds?: readonly string[] | null } | null | undefined,
+    userId: string
+  ) =>
+    !gateway?.allowedUserIds?.length ||
+    gateway.allowedUserIds.includes(userId),
   resolveAIGatewayModelApiKey: aiGatewayMocks.resolveModelApiKey,
   createAIGatewayPendingLog: aiGatewayMocks.createPendingLog,
   finishOpenAIResponsesGatewayLog: aiGatewayMocks.finishLog,
@@ -88,6 +98,10 @@ vi.mock('../model/user.js', () => ({
   verifyUserApiKey: userMocks.verifyApiKey,
 }));
 
+vi.mock('../model/workspace.js', () => ({
+  getWorkspaceUser: workspaceMocks.getWorkspaceUser,
+}));
+
 async function listen(server: Server) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -101,6 +115,7 @@ async function listen(server: Server) {
 
 afterEach(() => {
   vi.resetAllMocks();
+  workspaceMocks.getWorkspaceUser.mockResolvedValue({ role: 'owner' });
 });
 
 describe('AI Gateway Responses WebSocket', () => {
@@ -1169,6 +1184,149 @@ describe('AI Gateway Responses WebSocket', () => {
       proxyWss.close();
       customRetryServer.close();
       unavailableServer.close();
+      gatewayServer.close();
+    }
+  });
+
+  test('returns 403 Forbidden on direct gateway WebSocket when caller is denied by allowlist', async () => {
+    aiGatewayMocks.resolveModelApiKey.mockRejectedValue(
+      Object.assign(new Error('Gateway access denied.'), { status: 403 })
+    );
+
+    const gatewayServer = createServer();
+    const proxyWss = websocket.initAIGatewayResponsesWebSocket(gatewayServer);
+    const gatewayPort = await listen(gatewayServer);
+    const client = new WebSocket(
+      `ws://127.0.0.1:${gatewayPort}/api/ai/workspace_1/gateway_1/openai/v1/responses`,
+      { headers: { Authorization: 'Bearer user-key' } }
+    );
+
+    try {
+      const [, response] = await once(client, 'unexpected-response');
+      expect(response.statusCode).toBe(403);
+      response.resume();
+    } finally {
+      proxyWss.close();
+      gatewayServer.close();
+    }
+  });
+
+  test('enforces workspace membership and gateway allowlists on AI Router WebSocket upgrades', async () => {
+    const allowedServer = createServer();
+    const allowedWss = new WebSocketServer({ server: allowedServer });
+    const allowedPort = await listen(allowedServer);
+    let allowedConnected = 0;
+    allowedWss.on('connection', () => {
+      allowedConnected += 1;
+    });
+
+    const deniedServer = createServer();
+    const deniedWss = new WebSocketServer({ server: deniedServer });
+    const deniedPort = await listen(deniedServer);
+    let deniedConnected = 0;
+    deniedWss.on('connection', () => {
+      deniedConnected += 1;
+    });
+
+    const gatewayServer = createServer();
+    const proxyWss = websocket.initAIGatewayResponsesWebSocket(gatewayServer);
+    const gatewayPort = await listen(gatewayServer);
+
+    try {
+      // Non-workspace member receives 403 before candidate resolution
+      userMocks.verifyApiKey.mockResolvedValue({ id: 'outsider' });
+      workspaceMocks.getWorkspaceUser.mockResolvedValueOnce(null as any);
+      const nonMemberClient = new WebSocket(
+        `ws://127.0.0.1:${gatewayPort}/api/ai-router/workspace_1/router_1/custom/v1/responses`,
+        { headers: { Authorization: 'Bearer outsider-key' } }
+      );
+      const [, nonMemberRes] = await once(
+        nonMemberClient,
+        'unexpected-response'
+      );
+      expect(nonMemberRes.statusCode).toBe(403);
+      nonMemberRes.resume();
+      expect(aiRouterMocks.resolveCandidates).not.toHaveBeenCalled();
+
+      // Workspace member excluded from all candidates receives 403
+      userMocks.verifyApiKey.mockResolvedValue({ id: 'user_bob' });
+      aiRouterMocks.resolveCandidates.mockResolvedValueOnce([
+        {
+          modelProvider: 'custom',
+          node: {
+            gatewayId: 'gateway_restricted',
+            timeoutMs: 1_000,
+            gateway: {
+              id: 'gateway_restricted',
+              modelApiKey: 'secret-key',
+              allowedUserIds: ['user_alice'],
+              customModelBaseUrl: `http://127.0.0.1:${deniedPort}/v1`,
+            },
+          },
+        },
+      ]);
+      const deniedClient = new WebSocket(
+        `ws://127.0.0.1:${gatewayPort}/api/ai-router/workspace_1/router_1/custom/v1/responses`,
+        { headers: { Authorization: 'Bearer bob-key' } }
+      );
+      const [, deniedRes] = await once(deniedClient, 'unexpected-response');
+      expect(deniedRes.statusCode).toBe(403);
+      deniedRes.resume();
+      expect(deniedConnected).toBe(0);
+
+      // Workspace member skips restricted candidate and connects to allowed candidate
+      userMocks.verifyApiKey.mockResolvedValue({ id: 'user_bob' });
+      aiRouterMocks.resolveCandidates.mockResolvedValueOnce([
+        {
+          modelProvider: 'custom',
+          node: {
+            gatewayId: 'gateway_restricted',
+            timeoutMs: 1_000,
+            gateway: {
+              id: 'gateway_restricted',
+              modelApiKey: 'secret-key',
+              allowedUserIds: ['user_alice'],
+              customModelBaseUrl: `http://127.0.0.1:${deniedPort}/v1`,
+            },
+          },
+        },
+        {
+          modelProvider: 'custom',
+          node: {
+            gatewayId: 'gateway_open',
+            timeoutMs: 1_000,
+            gateway: {
+              id: 'gateway_open',
+              modelApiKey: 'open-key',
+              allowedUserIds: [],
+              customModelBaseUrl: `http://127.0.0.1:${allowedPort}/v1`,
+            },
+          },
+        },
+      ]);
+      const allowedClient = new WebSocket(
+        `ws://127.0.0.1:${gatewayPort}/api/ai-router/workspace_1/router_1/custom/v1/responses`,
+        { headers: { Authorization: 'Bearer bob-key' } }
+      );
+      await once(allowedClient, 'open');
+      expect(deniedConnected).toBe(0);
+      expect(allowedConnected).toBe(1);
+      expect(aiRouterMocks.resolveCandidates).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          workspaceId: 'workspace_1',
+          routerId: 'router_1',
+          userId: 'user_bob',
+        })
+      );
+      allowedClient.terminate();
+    } finally {
+      for (const socket of allowedWss.clients) socket.terminate();
+      for (const socket of deniedWss.clients) socket.terminate();
+      proxyWss.close();
+      allowedWss.close();
+      deniedWss.close();
+      allowedServer.close();
+      deniedServer.close();
       gatewayServer.close();
     }
   });
