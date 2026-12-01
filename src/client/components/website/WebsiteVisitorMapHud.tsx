@@ -1,0 +1,98 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import loadable from '@loadable/component';
+import { keepPreviousData } from '@tanstack/react-query';
+import { trpc } from '@/api/trpc';
+import { getUserTimezone } from '@/api/model/user';
+import { useCurrentWorkspaceId } from '@/store/user';
+import { Loading } from '@/components/Loading';
+import { ErrorTip } from '@/components/ErrorTip';
+import { NotFoundTip } from '@/components/NotFoundTip';
+import type { VisitorMapRange } from '@/components/visitorMap/types';
+
+const VisitorMapHud = loadable(() =>
+  import('@/components/visitorMap/VisitorMapHud').then((m) => m.VisitorMapHud)
+);
+
+function parseInitialRange(): VisitorMapRange {
+  if (typeof window === 'undefined') {
+    return 'live';
+  }
+  const value = new URLSearchParams(window.location.search).get('range');
+  if (value === 'live' || value === '24h' || value === '7d' || value === '30d') {
+    return value;
+  }
+  return 'live';
+}
+
+interface WebsiteVisitorMapHudProps {
+  websiteId: string;
+}
+
+export const WebsiteVisitorMapHud: React.FC<WebsiteVisitorMapHudProps> =
+  React.memo(({ websiteId }) => {
+    const workspaceId = useCurrentWorkspaceId();
+    const [range, setRange] = useState<VisitorMapRange>(parseInitialRange);
+    const [live, setLive] = useState(true);
+    const timezone = useMemo(() => getUserTimezone(), []);
+
+    const { data, isLoading, isError, error } =
+      trpc.website.visitorMapHud.useQuery(
+        {
+          workspaceId,
+          websiteId,
+          range,
+          timezone,
+        },
+        {
+          enabled: Boolean(workspaceId && websiteId),
+          refetchInterval: live ? 15_000 : false,
+          placeholderData: keepPreviousData,
+        }
+      );
+
+    const shareUrl = useMemo(() => {
+      if (typeof window === 'undefined') {
+        return `/website/visitor-map/${websiteId}?range=${range}`;
+      }
+      const url = new URL(window.location.href);
+      url.searchParams.set('range', range);
+      return url.toString();
+    }, [websiteId, range]);
+
+    const handleRangeChange = useCallback((nextRange: VisitorMapRange) => {
+      setRange(nextRange);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('range', nextRange);
+        window.history.replaceState(null, '', url.toString());
+      }
+    }, []);
+
+    if (isLoading && !data) {
+      return (
+        <div className="flex h-screen w-screen items-center justify-center bg-[#1b2030]">
+          <Loading />
+        </div>
+      );
+    }
+
+    if (error?.data?.code === 'NOT_FOUND') {
+      return <NotFoundTip />;
+    }
+
+    if (!data) {
+      return isError ? <ErrorTip /> : <NotFoundTip />;
+    }
+
+    return (
+      <VisitorMapHud
+        data={data}
+        range={range}
+        onRangeChange={handleRangeChange}
+        live={live}
+        onLiveToggle={() => setLive((prev) => !prev)}
+        shareUrl={shareUrl}
+      />
+    );
+  });
+WebsiteVisitorMapHud.displayName = 'WebsiteVisitorMapHud';

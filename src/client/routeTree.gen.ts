@@ -100,6 +100,7 @@ import { Route as MonitorMonitorIdEditImport } from './routes/monitor/$monitorId
 import { Route as InvitationAcceptTokenImport } from './routes/invitation/accept/$token'
 import { Route as FeedPublicShareIdImport } from './routes/feed_/public/$shareId'
 import { Route as FeedChannelIdEditImport } from './routes/feed/$channelId/edit'
+import { Route as ApplicationVisitorMapApplicationIdImport } from './routes/application_/visitor-map/$applicationId'
 import { Route as ApplicationApplicationIdEditImport } from './routes/application/$applicationId/edit'
 import { Route as AiRouterRouterIdEditImport } from './routes/aiRouter/$routerId/edit'
 import { Route as AiGatewayGatewayIdObserverImport } from './routes/aiGateway_/$gatewayId/observer'
@@ -561,6 +562,12 @@ const FeedChannelIdEditRoute = FeedChannelIdEditImport.update({
   getParentRoute: () => FeedRoute,
 } as any)
 
+const ApplicationVisitorMapApplicationIdRoute =
+  ApplicationVisitorMapApplicationIdImport.update({
+    path: '/application/visitor-map/$applicationId',
+    getParentRoute: () => rootRoute,
+  } as any)
+
 const ApplicationApplicationIdEditRoute =
   ApplicationApplicationIdEditImport.update({
     path: '/$applicationId/edit',
@@ -881,6 +888,10 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApplicationApplicationIdEditImport
       parentRoute: typeof ApplicationImport
     }
+    '/application/visitor-map/$applicationId': {
+      preLoaderRoute: typeof ApplicationVisitorMapApplicationIdImport
+      parentRoute: typeof rootRoute
+    }
     '/feed/$channelId/edit': {
       preLoaderRoute: typeof FeedChannelIdEditImport
       parentRoute: typeof FeedImport
@@ -1132,6 +1143,7 @@ export const routeTree = rootRoute.addChildren([
   PSlugRoute,
   StatusSlugRoute,
   AiGatewayGatewayIdObserverRoute,
+  ApplicationVisitorMapApplicationIdRoute,
   FeedPublicShareIdRoute,
   InvitationAcceptTokenRoute,
   PageSlugEditorRoute,
