@@ -11,6 +11,7 @@ export const aiGatewayOutputSchema = AIGatewayModelSchema.omit({
 export function serializeAIGateway({ modelApiKey, ...gateway }: AIGateway) {
   return {
     ...gateway,
+    allowedUserIds: gateway.allowedUserIds ?? [],
     hasModelApiKey: Boolean(modelApiKey),
     customModelInputPrice:
       gateway.customModelInputPrice == null

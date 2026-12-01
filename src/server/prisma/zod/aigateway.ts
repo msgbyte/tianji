@@ -29,6 +29,7 @@ export const AIGatewayModelSchema = z.object({
   name: z.string(),
   zeroDataRetention: z.boolean(),
   modelApiKey: z.string().nullish(),
+  allowedUserIds: z.string().array(),
   customModelBaseUrl: z.string().nullish(),
   customModelName: z.string().nullish(),
   /**

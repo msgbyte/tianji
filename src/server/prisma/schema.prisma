@@ -1005,6 +1005,7 @@ model AIGateway {
   name                   String
   zeroDataRetention      Boolean  @default(false)
   modelApiKey            String? // optional, if set, user can use this api key to request model
+  allowedUserIds         String[] @default([]) // optional whitelist of workspace user IDs allowed to invoke this gateway; empty means all workspace members
   customModelBaseUrl     String? // optional, if set, user can use this base url to request model in custom model
   customModelName        String? // optional, if set, user can use this name to request model in custom model
   /// [Nullable<PrismaJson.CommonPayload>]
