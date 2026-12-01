@@ -28,6 +28,7 @@ import { ApplicationCompareTab } from '@/components/application/ApplicationCompa
 import { ApplicationCountryChart } from '@/components/application/ApplicationCountryChart';
 import { ApplicationOSChart } from '@/components/application/ApplicationOSChart';
 import { ApplicationUsageBtn } from '@/components/application/ApplicationUsageBtn';
+import { ApplicationVisitorMapBtn } from '@/components/application/ApplicationVisitorMapBtn';
 import { ApplicationUsers } from '@/components/application/ApplicationUsers';
 
 export const Route = createFileRoute('/application/$applicationId/')({
@@ -95,6 +96,7 @@ function PageComponent() {
           }
           actions={
             <div className="space-x-2">
+              <ApplicationVisitorMapBtn applicationId={applicationId} />
               <ApplicationUsageBtn applicationId={applicationId} />
               {hasWritePermission && (
                 <>
