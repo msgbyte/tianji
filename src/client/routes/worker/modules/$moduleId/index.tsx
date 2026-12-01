@@ -126,7 +126,7 @@ function PageComponent() {
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         <Tabs defaultValue="editor" className="w-full">
-          <TabsList>
+          <TabsList variant="underline">
             <TabsTrigger value="editor">{t('Editor')}</TabsTrigger>
             <TabsTrigger value="revisions">{t('Revisions')}</TabsTrigger>
             <TabsTrigger value="consumers">{t('Consumers')}</TabsTrigger>

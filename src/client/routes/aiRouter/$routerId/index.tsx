@@ -129,12 +129,12 @@ function PageComponent() {
         />
       }
     >
-      <div className="h-full overflow-hidden p-4">
+      <div className="h-full overflow-hidden">
         <Tabs
           defaultValue="overview"
           className="flex h-full w-full flex-col items-start"
         >
-          <TabsList>
+          <TabsList variant="underline">
             <TabsTrigger value="overview">{t('Overview')}</TabsTrigger>
             <TabsTrigger value="routes">{t('Routes')}</TabsTrigger>
             <TabsTrigger value="logs">{t('Logs')}</TabsTrigger>

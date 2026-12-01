@@ -140,7 +140,7 @@ function PageComponent() {
 
         {/* Use Tabs component to categorize data from different stores */}
         <Tabs defaultValue="overview" className="w-full">
-          <TabsList>
+          <TabsList variant="underline">
             <TabsTrigger value="overview">{t('Overview')}</TabsTrigger>
             {alphaMode && (
               <TabsTrigger value="users">

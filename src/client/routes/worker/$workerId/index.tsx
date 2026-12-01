@@ -283,9 +283,9 @@ function PageComponent() {
         />
       }
     >
-      <div className="h-full overflow-hidden p-4">
+      <div className="h-full overflow-hidden">
         <Tabs defaultValue="code" className="flex h-full flex-col space-y-4">
-          <TabsList className="self-start">
+          <TabsList variant="underline">
             <TabsTrigger value="code">{t('Code')}</TabsTrigger>
             <TabsTrigger value="executions">{t('Executions')}</TabsTrigger>
             <TabsTrigger value="revisions">{t('Revisions')}</TabsTrigger>
