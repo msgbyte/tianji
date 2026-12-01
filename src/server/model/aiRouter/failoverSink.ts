@@ -17,6 +17,12 @@ export interface AIRouterBufferedResponseSnapshot {
   ended: boolean;
 }
 
+export interface AIRouterChatStreamMeta {
+  id?: string;
+  created?: number;
+  model?: string;
+}
+
 export interface AIRouterFailoverAttemptOutcome {
   ok: boolean;
   committed: boolean;
@@ -25,6 +31,8 @@ export interface AIRouterFailoverAttemptOutcome {
   logId?: string;
   statusCode?: number;
   response?: AIRouterBufferedResponseSnapshot;
+  deferredStreamTrailingChunk?: Buffer;
+  chatStreamMeta?: AIRouterChatStreamMeta;
   failure?: {
     message: string;
     errorType?: 'network' | 'timeout' | 'upstream' | 'unknown' | string;
@@ -42,6 +50,8 @@ export interface CreateAIRouterFailoverSinkArgs {
   protocol: AIGatewayProtocol;
   stream: boolean;
   failOnEmptyContent: boolean;
+  deferStreamEnd?: boolean;
+  onDeferredStreamEnd?: (trailingChunk?: Buffer) => void;
   getErrorStatusCode: (error: unknown) => number;
   onCommit: (options: { canWriteHeartbeat?: () => boolean }) => void;
   writeStreamError: (
@@ -56,6 +66,8 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
   private readonly protocol: AIGatewayProtocol;
   private readonly stream: boolean;
   private readonly failOnEmptyContent: boolean;
+  private readonly deferStreamEnd: boolean;
+  private readonly onDeferredStreamEnd?: (trailingChunk?: Buffer) => void;
   private readonly getErrorStatusCode: (error: unknown) => number;
   private readonly onCommit: (options: {
     canWriteHeartbeat?: () => boolean;
@@ -74,6 +86,8 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
 
   private canWriteHeartbeat?: () => boolean;
   private bufferedChunks: Buffer[] = [];
+  private deferredStreamTrailingChunk?: Buffer;
+  private chatStreamMeta?: AIRouterChatStreamMeta;
   private committed = false;
   private closed = false;
   private timedOut = false;
@@ -99,6 +113,8 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
     this.protocol = args.protocol;
     this.stream = args.stream;
     this.failOnEmptyContent = args.failOnEmptyContent;
+    this.deferStreamEnd = args.deferStreamEnd === true;
+    this.onDeferredStreamEnd = args.onDeferredStreamEnd;
     this.getErrorStatusCode = args.getErrorStatusCode;
     this.onCommit = args.onCommit;
     this.writeStreamError = args.writeStreamError;
@@ -220,6 +236,16 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
     const buffer = toBuffer(chunk);
     if (buffer.length > 0 && !isHeartbeatOnlyBuffer(buffer)) {
       this.receivedAnyStreamChunk = true;
+      if (
+        this.deferStreamEnd &&
+        this.protocol === 'openai-chat' &&
+        !hasCompleteChatStreamMeta(this.chatStreamMeta)
+      ) {
+        this.chatStreamMeta = captureChatStreamMetaFromText(
+          buffer.toString('utf8'),
+          this.chatStreamMeta
+        );
+      }
     }
 
     if (signals?.recognized) {
@@ -266,7 +292,9 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
     if (trailingChunk !== undefined) {
       const buffer = toBuffer(trailingChunk);
       if (this.committed) {
-        if (!this.res.writableEnded && !this.res.destroyed) {
+        if (this.deferStreamEnd) {
+          this.deferredStreamTrailingChunk = buffer;
+        } else if (!this.res.writableEnded && !this.res.destroyed) {
           this.res.write(buffer);
         }
       } else {
@@ -275,7 +303,9 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
     }
 
     if (this.committed) {
-      if (!this.res.writableEnded && !this.res.destroyed) {
+      if (this.deferStreamEnd) {
+        this.onDeferredStreamEnd?.(this.deferredStreamTrailingChunk);
+      } else if (!this.res.writableEnded && !this.res.destroyed) {
         this.res.end();
       }
       this.detachRealClose();
@@ -460,6 +490,12 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
           gatewayId: args.gatewayId,
           logId: args.logId,
           statusCode: 200,
+          ...(this.deferredStreamTrailingChunk && {
+            deferredStreamTrailingChunk: this.deferredStreamTrailingChunk,
+          }),
+          ...(this.chatStreamMeta && {
+            chatStreamMeta: this.chatStreamMeta,
+          }),
         };
       }
 
@@ -505,6 +541,9 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
         logId: args.logId,
         statusCode: 200,
         response: snapshot,
+        ...(this.chatStreamMeta && {
+          chatStreamMeta: this.chatStreamMeta,
+        }),
       };
     }
 
@@ -590,8 +629,11 @@ export class AIRouterFailoverSink implements AIGatewayResponseSink {
     }
 
     this.committed = true;
+    const innerCanWriteHeartbeat = this.canWriteHeartbeat;
     this.onCommit({
-      canWriteHeartbeat: this.canWriteHeartbeat,
+      canWriteHeartbeat: () =>
+        !this.streamEnded &&
+        (innerCanWriteHeartbeat ? innerCanWriteHeartbeat() : true),
     });
 
     const chunksToFlush = this.bufferedChunks;
@@ -697,6 +739,68 @@ function readJsonMessage(value: unknown): string | null {
     record.type;
 
   return typeof message === 'string' && message ? message : null;
+}
+
+export function captureChatStreamMetaFromText(
+  text: string,
+  current?: AIRouterChatStreamMeta
+): AIRouterChatStreamMeta | undefined {
+  let id = current?.id;
+  let created = current?.created;
+  let model = current?.model;
+
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) {
+      continue;
+    }
+
+    const rawData = line.slice('data:'.length);
+    const data = (rawData.startsWith(' ') ? rawData.slice(1) : rawData).trim();
+    if (!data || data === '[DONE]') {
+      continue;
+    }
+
+    try {
+      const parsed = JSON.parse(data) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        continue;
+      }
+
+      if (!id && typeof parsed.id === 'string' && parsed.id) {
+        id = parsed.id;
+      }
+      if (
+        created === undefined &&
+        typeof parsed.created === 'number' &&
+        Number.isFinite(parsed.created)
+      ) {
+        created = parsed.created;
+      }
+      if (!model && typeof parsed.model === 'string' && parsed.model) {
+        model = parsed.model;
+      }
+
+      if (id && created !== undefined && model) {
+        break;
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  if (!id && created === undefined && !model) {
+    return current;
+  }
+
+  return {
+    ...(id ? { id } : {}),
+    ...(created !== undefined ? { created } : {}),
+    ...(model ? { model } : {}),
+  };
+}
+
+function hasCompleteChatStreamMeta(meta?: AIRouterChatStreamMeta): boolean {
+  return Boolean(meta?.id && meta.created !== undefined && meta.model);
 }
 
 function isHeartbeatOnlyBuffer(chunk: Buffer): boolean {
