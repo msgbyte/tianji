@@ -538,6 +538,9 @@ importers:
       lucide-react:
         specifier: ^0.358.0
         version: 0.358.0(react@18.2.0)
+      maplibre-gl:
+        specifier: 3.6.2
+        version: 3.6.2
       md5:
         specifier: ^2.3.0
         version: 2.3.0

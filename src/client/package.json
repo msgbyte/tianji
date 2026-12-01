@@ -86,6 +86,7 @@
     "lodash-es": "^4.17.21",
     "lottie-react": "^2.4.1",
     "lucide-react": "^0.358.0",
+    "maplibre-gl": "3.6.2",
     "md5": "^2.3.0",
     "millify": "^6.1.0",
     "monaco-editor": "^0.53.0",
