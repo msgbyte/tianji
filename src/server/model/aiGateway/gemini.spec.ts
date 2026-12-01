@@ -958,14 +958,54 @@ describe('Gemini native relay with the official SDK', () => {
       },
     },
     { contents, config: { apiKey: 'evil' } },
-    { contents, unknownField: true },
+    { contents, apiKey: 'evil' },
+    { contents, baseUrl: 'https://invalid.example' },
+    { contents, abortSignal: {} },
+    { contents, automaticFunctionCalling: { disable: false } },
   ])(
-    'rejects unsupported or transport fields without contacting upstream',
+    'rejects SDK or transport option fields without contacting upstream',
     async (body) => {
       expect((await post('generateContent', body)).status).toBe(400);
       expect(received).toHaveLength(0);
     }
   );
+  test('passes through unknown top-level request body fields for generateContent and countTokens', async () => {
+    const genRes = await post('generateContent', {
+      contents,
+      labels: { env: 'prod' },
+      unknownField: true,
+    });
+    expect(genRes.status).toBe(200);
+    expect(received[0].body).toMatchObject({
+      contents,
+      labels: { env: 'prod' },
+      unknownField: true,
+    });
+
+    relayHandler = (_req, res) => {
+      res.json({ totalTokens: 12 });
+    };
+    const countRes = await post('countTokens', {
+      contents,
+      customOption: 'keep-me',
+    });
+    expect(countRes.status).toBe(200);
+    expect(received[1].body).toMatchObject({
+      contents,
+      customOption: 'keep-me',
+    });
+  });
+  test('rejects SDK option fields on countTokens without contacting upstream', async () => {
+    expect(
+      (
+        await post('countTokens', {
+          contents,
+          httpOptions: { baseUrl: 'https://invalid.example' },
+        })
+      ).status
+    ).toBe(400);
+    expect(received).toHaveLength(0);
+  });
   test('rejects ambiguous count inputs', async () => {
     expect(
       (

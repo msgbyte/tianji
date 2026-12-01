@@ -29,6 +29,19 @@ import { redactSecret } from './redactSecret.js';
 import { logger } from '../../utils/logger.js';
 import { promAIGatewayRequestCounter } from '../../utils/prometheus/client.js';
 
+const FORBIDDEN_GEMINI_SDK_KEYS = [
+  'httpOptions',
+  'abortSignal',
+  'automaticFunctionCalling',
+  'config',
+  'apiKey',
+  'baseUrl',
+] as const;
+
+function hasForbiddenGeminiSdkKey(value: Record<string, unknown>): boolean {
+  return FORBIDDEN_GEMINI_SDK_KEYS.some((key) => key in value);
+}
+
 const contentsSchema = z
   .array(
     z.looseObject({
@@ -37,32 +50,33 @@ const contentsSchema = z
     })
   )
   .nonempty();
-const generationSchema = z.strictObject({
-  contents: contentsSchema,
-  model: z.string().optional(),
-  systemInstruction: z.record(z.string(), z.unknown()).optional(),
-  tools: z.array(z.record(z.string(), z.unknown())).optional(),
-  toolConfig: z.record(z.string(), z.unknown()).optional(),
-  safetySettings: z.array(z.record(z.string(), z.unknown())).optional(),
-  generationConfig: z
-    .record(z.string(), z.unknown())
-    .refine(
-      (config) =>
-        ![
-          'httpOptions',
-          'abortSignal',
-          'automaticFunctionCalling',
-          'config',
-          'apiKey',
-          'baseUrl',
-        ].some((key) => key in config)
-    )
-    .optional(),
-  cachedContent: z.string().optional(),
-});
+const generationSchema = z
+  .looseObject({
+    contents: contentsSchema,
+    model: z.string().optional(),
+    systemInstruction: z.record(z.string(), z.unknown()).optional(),
+    tools: z.array(z.record(z.string(), z.unknown())).optional(),
+    toolConfig: z.record(z.string(), z.unknown()).optional(),
+    safetySettings: z.array(z.record(z.string(), z.unknown())).optional(),
+    generationConfig: z
+      .record(z.string(), z.unknown())
+      .refine((config) => !hasForbiddenGeminiSdkKey(config))
+      .optional(),
+    cachedContent: z.string().optional(),
+  })
+  .refine((body) => !hasForbiddenGeminiSdkKey(body));
 const countSchema = z.union([
-  z.strictObject({ contents: contentsSchema }),
-  z.strictObject({ generateContentRequest: generationSchema }),
+  z
+    .looseObject({ contents: contentsSchema })
+    .refine(
+      (body) =>
+        !('generateContentRequest' in body) && !hasForbiddenGeminiSdkKey(body)
+    ),
+  z
+    .looseObject({ generateContentRequest: generationSchema })
+    .refine(
+      (body) => !('contents' in body) && !hasForbiddenGeminiSdkKey(body)
+    ),
 ]);
 
 type GeminiVersion = 'v1' | 'v1beta';
@@ -746,7 +760,7 @@ async function executeNativeGeminiUpstream(ctx: NativeGeminiUpstreamContext) {
     },
   });
   // REST schemas/signatures must not be rewritten by SDK's content/config converters.
-  // extraBody is restricted to the validated REST envelope, never caller SDK options.
+  // Caller SDK/transport option keys are rejected by schema validation before reaching extraBody.
   const config = {
     abortSignal: ctx.signal,
     automaticFunctionCalling: { disable: true },
@@ -979,7 +993,10 @@ export const geminiHandler = trackAIGatewayHandler(async (req, res) => {
       const { model: _ignoredModel, ...rest } = parsed.body as GenerationBody;
       cloudflareInput = rest;
     } else {
-      if ('generateContentRequest' in parsed.body) {
+      if (
+        parsed.action === 'countTokens' &&
+        isRecord(parsed.body.generateContentRequest)
+      ) {
         parsed.body.generateContentRequest.model = model;
       }
       if ('model' in parsed.body) {
