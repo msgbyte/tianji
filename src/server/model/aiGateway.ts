@@ -821,33 +821,87 @@ const directExpressStreamTransport = {
   writeAnthropicStreamError: writeAIGatewayAnthropicStreamError,
 };
 
+export class AIGatewayAuthError extends Error {
+  readonly status: number;
+  readonly isGatewayAuthError = true;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'AIGatewayAuthError';
+    this.status = status;
+  }
+}
+
+export function isAIGatewayAuthError(
+  error: unknown
+): error is AIGatewayAuthError {
+  return (
+    error instanceof AIGatewayAuthError ||
+    Boolean(
+      error &&
+        typeof error === 'object' &&
+        (error as { isGatewayAuthError?: unknown }).isGatewayAuthError === true
+    )
+  );
+}
+
+export function isAIGatewayUserAllowed(
+  gateway:
+    | { allowedUserIds?: readonly string[] | null }
+    | null
+    | undefined,
+  userId: string
+): boolean {
+  const allowedUserIds = gateway?.allowedUserIds;
+  if (!allowedUserIds || allowedUserIds.length === 0) {
+    return true;
+  }
+
+  return allowedUserIds.includes(userId);
+}
+
 export async function resolveAIGatewayModelApiKey(args: {
   workspaceId: string;
   gatewayId: string;
   requestApiKey: string;
 }) {
   if (!args.requestApiKey) {
-    throw Object.assign(new Error('API key is required.'), { status: 401 });
+    throw new AIGatewayAuthError(401, 'API key is required.');
   }
   const gatewayInfo = await getGatewayInfoCache(
     args.workspaceId,
     args.gatewayId
   );
   if (!gatewayInfo || gatewayInfo.workspaceId !== args.workspaceId) {
-    throw Object.assign(new Error('Gateway not found.'), { status: 404 });
+    throw new AIGatewayAuthError(404, 'Gateway not found.');
   }
   let modelApiKey = args.requestApiKey;
   let userId: string | null = null;
+  const hasAllowedUsers = (gatewayInfo.allowedUserIds?.length ?? 0) > 0;
 
   if (gatewayInfo?.modelApiKey) {
-    const user = await verifyUserApiKey(args.requestApiKey);
+    let user: Awaited<ReturnType<typeof verifyUserApiKey>>;
+    try {
+      user = await verifyUserApiKey(args.requestApiKey);
+    } catch (error) {
+      const status = (error as { status?: unknown })?.status;
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        const message =
+          error instanceof Error ? error.message : 'Invalid API key.';
+        throw new AIGatewayAuthError(status, message);
+      }
+      throw error;
+    }
     if (!(await getWorkspaceUser(args.workspaceId, user.id))) {
-      throw Object.assign(new Error('Workspace access denied.'), {
-        status: 403,
-      });
+      throw new AIGatewayAuthError(403, 'Workspace access denied.');
+    }
+    if (!isAIGatewayUserAllowed(gatewayInfo, user.id)) {
+      throw new AIGatewayAuthError(403, 'Gateway access denied.');
     }
     userId = user.id;
     modelApiKey = gatewayInfo.modelApiKey;
+  } else if (hasAllowedUsers) {
+    throw new AIGatewayAuthError(403, 'Gateway access denied.');
   }
 
   return {

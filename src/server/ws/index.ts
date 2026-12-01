@@ -10,6 +10,7 @@ import { isCuid } from '../utils/common.js';
 import { logger } from '../utils/logger.js';
 import { getAuthSession, UserAuthPayload } from '../model/auth.js';
 import { verifyUserApiKey } from '../model/user.js';
+import { getWorkspaceUser } from '../model/workspace.js';
 import { env } from '../utils/env.js';
 import { Redis } from 'ioredis';
 import {
@@ -17,6 +18,7 @@ import {
   buildAIGatewayForwardHeaders,
   finishOpenAIResponsesGatewayLog,
   getOpenAIResponsesStreamDelta,
+  isAIGatewayUserAllowed,
   openaiResponsesRequestSchema,
   resolveAIGatewayModelApiKey,
 } from '../model/aiGateway.js';
@@ -537,10 +539,24 @@ export function initAIGatewayResponsesWebSocket(
             requestApiKey,
           });
         } catch (error) {
-          throw Object.assign(new Error('Unauthorized'), {
-            statusCode: 401,
-            cause: error,
-          });
+          const status =
+            typeof (error as { status?: unknown })?.status === 'number'
+              ? (error as { status: number }).status
+              : 401;
+          const statusCode = status === 403 || status === 404 ? status : 401;
+          throw Object.assign(
+            new Error(
+              statusCode === 403
+                ? 'Forbidden'
+                : statusCode === 404
+                  ? 'Not Found'
+                  : 'Unauthorized'
+            ),
+            {
+              statusCode,
+              cause: error,
+            }
+          );
         }
 
         if (closing || socket.destroyed) return;
@@ -602,10 +618,25 @@ export function initAIGatewayResponsesWebSocket(
             cause: error,
           });
         }
+        if (!(await getWorkspaceUser(path.workspaceId, user.id))) {
+          throw Object.assign(new Error('Forbidden'), {
+            statusCode: 403,
+          });
+        }
 
         const startedAt = Date.now();
-        const candidates =
-          await resolveAIRouterResponsesWebSocketCandidates(path);
+        const allCandidates = await resolveAIRouterResponsesWebSocketCandidates({
+          ...path,
+          userId: user.id,
+        });
+        const candidates = allCandidates.filter((candidate) =>
+          isAIGatewayUserAllowed(candidate.node.gateway, user.id)
+        );
+        if (allCandidates.length > 0 && candidates.length === 0) {
+          throw Object.assign(new Error('Forbidden'), {
+            statusCode: 403,
+          });
+        }
         const handshakeAttempts: AIRouterAttemptSummary[] = [];
         const skippedCoolingCandidates: Array<{
           candidate: AIRouterResponsesWebSocketCandidate;
@@ -818,11 +849,13 @@ export function initAIGatewayResponsesWebSocket(
           ? 'Bad Request'
           : statusCode === 401
             ? 'Unauthorized'
-            : statusCode === 404
-              ? 'Not Found'
-              : statusCode === 502
-                ? 'Bad Gateway'
-                : 'Internal Server Error';
+            : statusCode === 403
+              ? 'Forbidden'
+              : statusCode === 404
+                ? 'Not Found'
+                : statusCode === 502
+                  ? 'Bad Gateway'
+                  : 'Internal Server Error';
       socket.write(
         `HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\n\r\n`
       );

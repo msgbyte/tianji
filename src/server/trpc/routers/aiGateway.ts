@@ -1,6 +1,7 @@
 import { validateAIGatewayUrl } from '../../utils/aiGatewayUrl.js';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
+import { ROLES } from '@tianji/shared';
 import {
   OpenApiMetaInfo,
   router,
@@ -12,6 +13,7 @@ import { OpenApiMeta } from 'trpc-to-openapi';
 import { OPENAPI_TAG } from '../../utils/const.js';
 import { AIGatewayLogsModelSchema } from '../../prisma/zod/aigatewaylogs.js';
 import { prisma } from '../../model/_client.js';
+import { getWorkspaceUser } from '../../model/workspace.js';
 import { fetchDataByCursor } from '../../utils/prisma.js';
 import { buildCursorResponseSchema } from '../../utils/schema.js';
 import { clearGatewayInfoCache } from '../../model/aiGateway.js';
@@ -116,10 +118,62 @@ async function validateCustomBaseUrl(value: string | null) {
   }
 }
 
+function isWorkspaceAdmin(role?: string): boolean {
+  return role === ROLES.owner || role === ROLES.admin;
+}
+
+async function validateAllowedUserIds(args: {
+  workspaceId: string;
+  actorUserId: string;
+  allowedUserIds?: string[];
+  requireAdminOnEmpty?: boolean;
+}): Promise<string[] | undefined> {
+  if (args.allowedUserIds === undefined) {
+    return undefined;
+  }
+
+  const normalized = Array.from(new Set(args.allowedUserIds));
+  const shouldCheckAdmin = args.requireAdminOnEmpty || normalized.length > 0;
+
+  if (shouldCheckAdmin) {
+    const workspaceUser = await getWorkspaceUser(
+      args.workspaceId,
+      args.actorUserId
+    );
+    if (!isWorkspaceAdmin(workspaceUser?.role)) {
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message:
+          'Only workspace admins can configure allowed users for an AI Gateway',
+      });
+    }
+  }
+
+  if (normalized.length > 0) {
+    const members = await prisma.workspacesOnUsers.findMany({
+      where: {
+        workspaceId: args.workspaceId,
+        userId: { in: normalized },
+      },
+      select: { userId: true },
+    });
+    const memberIdSet = new Set(members.map((member) => member.userId));
+    if (normalized.some((userId) => !memberIdSet.has(userId))) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: 'All allowed users must be members of this workspace',
+      });
+    }
+  }
+
+  return normalized;
+}
+
 const aiGatewayCreateSchema = z.object({
   zeroDataRetention: z.boolean().optional(),
   name: z.string().max(100),
   modelApiKey: z.string().nullable(),
+  allowedUserIds: z.array(z.string().trim().min(1)).max(500).optional(),
   customModelBaseUrl: z.string().trim().nullable(),
   customModelName: z.string().nullable(),
   customModelStrategy: aiGatewayCustomModelStrategySchema.nullable(),
@@ -200,12 +254,13 @@ export const aiGatewayRouter = router({
     })
     .input(aiGatewayCreateSchema)
     .output(aiGatewayOutputSchema)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const {
         workspaceId,
         name,
         zeroDataRetention,
         modelApiKey,
+        allowedUserIds,
         customModelBaseUrl,
         customModelName,
         customModelStrategy,
@@ -213,6 +268,11 @@ export const aiGatewayRouter = router({
         customModelOutputPrice,
       } = input;
 
+      const normalizedAllowedUserIds = await validateAllowedUserIds({
+        workspaceId,
+        actorUserId: ctx.user.id,
+        allowedUserIds,
+      });
       await validateCustomBaseUrl(customModelBaseUrl);
 
       const aiGateway = await prisma.aIGateway.create({
@@ -221,6 +281,7 @@ export const aiGatewayRouter = router({
           name,
           zeroDataRetention,
           modelApiKey,
+          allowedUserIds: normalizedAllowedUserIds,
           customModelBaseUrl,
           customModelName,
           customModelStrategy,
@@ -248,13 +309,14 @@ export const aiGatewayRouter = router({
         .merge(aiGatewayCreateSchema.partial({ modelApiKey: true }))
     )
     .output(aiGatewayOutputSchema)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const {
         workspaceId,
         gatewayId,
         name,
         zeroDataRetention,
         modelApiKey,
+        allowedUserIds,
         customModelBaseUrl,
         customModelName,
         customModelStrategy,
@@ -262,6 +324,12 @@ export const aiGatewayRouter = router({
         customModelOutputPrice,
       } = input;
 
+      const normalizedAllowedUserIds = await validateAllowedUserIds({
+        workspaceId,
+        actorUserId: ctx.user.id,
+        allowedUserIds,
+        requireAdminOnEmpty: true,
+      });
       await validateCustomBaseUrl(customModelBaseUrl);
 
       const aiGateway = await prisma.aIGateway.update({
@@ -273,6 +341,7 @@ export const aiGatewayRouter = router({
           name,
           zeroDataRetention,
           modelApiKey,
+          allowedUserIds: normalizedAllowedUserIds,
           customModelBaseUrl,
           customModelName,
           customModelStrategy,
@@ -381,6 +450,7 @@ export const aiGatewayRouter = router({
         select: {
           zeroDataRetention: true,
           modelApiKey: true,
+          allowedUserIds: true,
           customModelBaseUrl: true,
           customModelName: true,
           customModelStrategy: true,
@@ -404,6 +474,7 @@ export const aiGatewayRouter = router({
           name,
           zeroDataRetention: source.zeroDataRetention,
           modelApiKey: source.modelApiKey,
+          allowedUserIds: source.allowedUserIds,
           customModelBaseUrl: source.customModelBaseUrl,
           customModelName: source.customModelName,
           customModelStrategy: source.customModelStrategy,

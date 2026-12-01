@@ -4,6 +4,7 @@ import { type Request, type RequestHandler, type Response } from 'express';
 import OpenAI from 'openai';
 import { z } from 'zod';
 import {
+  AIGatewayAuthError,
   anthropicRequestSchema,
   buildAIGatewayForwardHeaders,
   buildOpenRouterHeaders,
@@ -11,6 +12,8 @@ import {
   executeOpenAIChatGatewayAttempt,
   executeOpenAIResponsesGatewayAttempt,
   getAIGatewayErrorStatusCode,
+  isAIGatewayAuthError,
+  isAIGatewayUserAllowed,
   openaiRequestSchema,
   openaiResponsesRequestSchema,
   setAIGatewayStreamHeaders,
@@ -39,6 +42,7 @@ import {
 import { prisma } from './_client.js';
 import { logger } from '../utils/logger.js';
 import { verifyUserApiKey } from './user.js';
+import { getWorkspaceUser } from './workspace.js';
 import {
   AIRouterCircuitBreaker,
   aiRouterCircuitBreaker,
@@ -193,6 +197,7 @@ export interface AIRouterGatewayEligibility {
   zeroDataRetention?: boolean;
   id?: string;
   modelApiKey?: string | null;
+  allowedUserIds?: string[] | null;
   customModelBaseUrl?: string | null;
   customModelName?: string | null;
   customModelStrategy?: unknown;
@@ -627,6 +632,8 @@ interface RunAIRouterAttemptsArgs<
   now?: () => number;
   random?: () => number;
   circuitBreaker?: AIRouterCircuitBreaker;
+  callerUserId?: string;
+  resolveCallerUserId?: () => Promise<string>;
 }
 
 export async function getAIRouterNodeCircuitStatuses(
@@ -860,7 +867,9 @@ export async function runAIRouterAttempts<
         ? undefined
         : result.failure?.message;
     const retryable =
-      result.ok || result.failure?.errorType === 'client_aborted'
+      result.ok ||
+      result.failure?.errorType === 'client_aborted' ||
+      result.failure?.errorType === 'auth'
         ? false
         : isAIRouterRetryableFailure({
             statusCode: result.statusCode,
@@ -928,10 +937,50 @@ export async function runAIRouterAttempts<
     return { done: false };
   };
 
-  for (let tierIndex = 0; tierIndex < tiers.length; tierIndex += 1) {
-    const tier = tiers[tierIndex];
+  let resolvedCallerUserId = args.callerUserId;
+  const tierEligibleNodes = tiers.map((tier) =>
+    selectEligibleAIRouterNodes(tier.nodes, args.protocol)
+  );
+  const totalEligibleNodes = tierEligibleNodes.reduce(
+    (sum, nodes) => sum + nodes.length,
+    0
+  );
+  const hasRestrictedEligibleNode = tierEligibleNodes.some((nodes) =>
+    nodes.some((node) => (node.gateway?.allowedUserIds?.length ?? 0) > 0)
+  );
+
+  if (
+    hasRestrictedEligibleNode &&
+    resolvedCallerUserId === undefined &&
+    args.resolveCallerUserId
+  ) {
+    resolvedCallerUserId = await args.resolveCallerUserId();
+  }
+
+  const authorizedTierNodes =
+    resolvedCallerUserId === undefined
+      ? tierEligibleNodes
+      : tierEligibleNodes.map((nodes) =>
+          nodes.filter((node) =>
+            isAIGatewayUserAllowed(node.gateway, resolvedCallerUserId!)
+          )
+        );
+  const totalAuthorizedNodes = authorizedTierNodes.reduce(
+    (sum, nodes) => sum + nodes.length,
+    0
+  );
+
+  if (totalEligibleNodes > 0 && totalAuthorizedNodes === 0) {
+    throw new AIRouterRuntimeError(403, 'forbidden', 'Gateway access denied.');
+  }
+
+  for (
+    let tierIndex = 0;
+    tierIndex < authorizedTierNodes.length;
+    tierIndex += 1
+  ) {
     const nodes = selectAIRouterTierAttemptNodes(
-      tier.nodes,
+      authorizedTierNodes[tierIndex],
       args.protocol,
       args.random
     );
@@ -1061,6 +1110,7 @@ export async function runAIRouterModelsDiscovery<
   const modelIds = new Set<string>();
   const failures: AIRouterModelsDiscoveryFailure[] = [];
   let gatewayCount = 0;
+  let deniedCount = 0;
 
   for (const tier of getAIRouterRuntimeTiers(router)) {
     const nodes = selectEligibleAIRouterNodes(tier.nodes, args.protocol);
@@ -1082,12 +1132,24 @@ export async function runAIRouterModelsDiscovery<
           models.push(model);
         }
       } catch (error) {
+        if (error instanceof AIRouterRuntimeError) {
+          throw error;
+        }
+        if (isAIGatewayAuthError(error) && error.status === 403) {
+          deniedCount += 1;
+          continue;
+        }
+
         failures.push({
           gatewayId: node.gatewayId,
           message: error instanceof Error ? error.message : 'Unknown error',
         });
       }
     }
+  }
+
+  if (gatewayCount > 0 && deniedCount === gatewayCount) {
+    throw new AIRouterRuntimeError(403, 'forbidden', 'Gateway access denied.');
   }
 
   return {
@@ -1126,6 +1188,7 @@ export interface AIRouterResponsesWebSocketCandidate {
 export async function resolveAIRouterResponsesWebSocketCandidates(args: {
   workspaceId: string;
   routerId: string;
+  userId?: string;
   random?: () => number;
   now?: () => number;
   circuitBreaker?: AIRouterCircuitBreaker;
@@ -1177,6 +1240,8 @@ export async function resolveAIRouterResponsesWebSocketCandidates(args: {
     nodeIndex: number;
   }> = [];
 
+  let eligibleCountBeforeAuth = 0;
+
   for (let tierIndex = 0; tierIndex < tiers.length; tierIndex += 1) {
     const tier = tiers[tierIndex];
     const nodes = selectAIRouterTierAttemptNodes(
@@ -1193,6 +1258,15 @@ export async function resolveAIRouterResponsesWebSocketCandidates(args: {
         continue;
       }
 
+      eligibleCountBeforeAuth += 1;
+
+      if (
+        args.userId !== undefined &&
+        !isAIGatewayUserAllowed(node.gateway, args.userId)
+      ) {
+        continue;
+      }
+
       eligibleEntries.push({
         node,
         modelProvider,
@@ -1206,6 +1280,10 @@ export async function resolveAIRouterResponsesWebSocketCandidates(args: {
         nodeIndex,
       });
     }
+  }
+
+  if (eligibleCountBeforeAuth > 0 && eligibleEntries.length === 0) {
+    throw new AIRouterRuntimeError(403, 'forbidden', 'Gateway access denied.');
   }
 
   const statuses = await circuitBreaker.getStatuses(
@@ -1302,6 +1380,44 @@ export function buildAIRouterAnthropicModelsHandler(): RequestHandler {
   });
 }
 
+async function resolveAIRouterAuthorizedUser(
+  workspaceId: string,
+  requestApiKey: string
+) {
+  if (!requestApiKey) {
+    throw new AIRouterRuntimeError(
+      401,
+      'authentication_error',
+      'API key is required.'
+    );
+  }
+
+  let user: Awaited<ReturnType<typeof verifyUserApiKey>>;
+  try {
+    user = await verifyUserApiKey(requestApiKey);
+  } catch (error) {
+    const statusCode = (error as { status?: unknown })?.status;
+    if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
+      throw new AIRouterRuntimeError(
+        statusCode,
+        'authentication_error',
+        error instanceof Error ? error.message : 'Invalid API key.'
+      );
+    }
+    throw error;
+  }
+
+  if (!(await getWorkspaceUser(workspaceId, user.id))) {
+    throw new AIRouterRuntimeError(
+      403,
+      'forbidden',
+      'Workspace access denied.'
+    );
+  }
+
+  return user;
+}
+
 function buildAIRouterModelsHandler(args: {
   protocol: AIRouterProtocol;
   responseFormat: 'openai' | 'anthropic';
@@ -1317,9 +1433,14 @@ function buildAIRouterModelsHandler(args: {
       req,
       args.responseFormat
     );
-    let verifyRequestApiKeyPromise: Promise<unknown> | undefined;
+    let verifyRequestApiKeyPromise:
+      | Promise<Awaited<ReturnType<typeof verifyUserApiKey>>>
+      | undefined;
     const verifyRequestApiKey = () => {
-      verifyRequestApiKeyPromise ??= verifyUserApiKey(requestApiKey);
+      verifyRequestApiKeyPromise ??= resolveAIRouterAuthorizedUser(
+        workspaceId,
+        requestApiKey
+      );
 
       return verifyRequestApiKeyPromise;
     };
@@ -1389,7 +1510,9 @@ async function listAIRouterNodeModels(args: {
   node: AIRouterAttemptNode;
   responseFormat: 'openai' | 'anthropic';
   requestApiKey: string;
-  verifyRequestApiKey: () => Promise<unknown>;
+  verifyRequestApiKey: () => Promise<
+    Awaited<ReturnType<typeof verifyUserApiKey>>
+  >;
 }): Promise<unknown[]> {
   const modelProvider = getAIRouterNodeProvider(args.node);
 
@@ -1401,7 +1524,12 @@ async function listAIRouterNodeModels(args: {
   const modelApiKey = gatewayApiKey || args.requestApiKey;
 
   if (gatewayApiKey) {
-    await args.verifyRequestApiKey();
+    const user = await args.verifyRequestApiKey();
+    if (!isAIGatewayUserAllowed(args.node.gateway, user.id)) {
+      throw new AIGatewayAuthError(403, 'Gateway access denied.');
+    }
+  } else if ((args.node.gateway?.allowedUserIds?.length ?? 0) > 0) {
+    throw new AIGatewayAuthError(403, 'Gateway access denied.');
   }
 
   if (
@@ -1524,11 +1652,11 @@ function getAIRouterModelsRequestApiKey(
   req: Request,
   responseFormat: 'openai' | 'anthropic'
 ) {
-  if (responseFormat === 'anthropic' && req.headers['x-api-key']) {
+  if (responseFormat === 'anthropic' && req.headers?.['x-api-key']) {
     return String(req.headers['x-api-key']);
   }
 
-  return String(req.headers.authorization ?? '').replace('Bearer ', '');
+  return String(req.headers?.authorization ?? '').replace(/^Bearer\s+/i, '');
 }
 
 function formatAnthropicModelsList(models: unknown[]) {
@@ -1588,11 +1716,27 @@ function buildAIRouterRuntimeHandler(args: {
 
       try {
         const runAttempts = args.runAttempts ?? runAIRouterAttempts;
+        const requestApiKey = getAIRouterModelsRequestApiKey(
+          req,
+          args.protocol === AI_ROUTER_PROTOCOLS.ANTHROPIC_MESSAGES
+            ? 'anthropic'
+            : 'openai'
+        );
+        let callerUserIdPromise: Promise<string> | undefined;
+        const resolveCallerUserId = () => {
+          callerUserIdPromise ??= resolveAIRouterAuthorizedUser(
+            workspaceId,
+            requestApiKey
+          ).then((user) => user.id);
+
+          return callerUserIdPromise;
+        };
         const outcome = await runAttempts({
           workspaceId,
           routerId,
           protocol: args.protocol,
           requestPayload,
+          resolveCallerUserId,
           executeAttempt: ({ node, payload }) => {
             if (req.aborted || res.destroyed) {
               return Promise.resolve({
@@ -2154,6 +2298,7 @@ export function buildBufferedAIGatewayAttemptResult(args: {
   const partialFailure = responseFailed && !heartbeatOnly;
 
   if (args.error) {
+    const isAuthError = isAIGatewayAuthError(args.error);
     const statusCode = timeout ? 504 : getAIGatewayErrorStatusCode(args.error);
 
     return {
@@ -2169,7 +2314,7 @@ export function buildBufferedAIGatewayAttemptResult(args: {
             : args.error instanceof Error
               ? args.error.message
               : 'Unknown error',
-        errorType: timeout ? 'timeout' : 'unknown',
+        errorType: timeout ? 'timeout' : isAuthError ? 'auth' : 'unknown',
       },
       response: args.response,
     };
