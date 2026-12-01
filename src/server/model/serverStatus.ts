@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   ServerStatusInfo,
   ServerStatusRequestContext,
@@ -7,6 +8,99 @@ import { createSubscribeInitializer, subscribeEventBus } from '../ws/shared.js';
 import { isServerOnline } from '@tianji/shared';
 import { getCacheManager } from '../cache/index.js';
 import { logger } from '../utils/logger.js';
+
+export const UNSAFE_SERVER_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+const nonNegativeFiniteNumber = z.number().finite().min(0);
+
+export const safeServerKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((val) => !UNSAFE_SERVER_KEYS.has(val), {
+    message: 'Invalid server key',
+  });
+
+export const serverStatusDockerPortSchema = z.object({
+  IP: z.string().optional().default(''),
+  PrivatePort: z.number().int(),
+  PublicPort: z.number().int().optional().default(0),
+  Type: z.string(),
+});
+
+export const serverStatusDockerContainerSchema = z.object({
+  id: z.string(),
+  image: z.string(),
+  imageId: z.string(),
+  ports: z
+    .array(serverStatusDockerPortSchema)
+    .nullable()
+    .optional()
+    .transform((val) => val ?? []),
+  createdAt: z.number().finite(),
+  state: z.string(),
+  status: z.string(),
+  cpuPercent: z.number().finite(),
+  memory: z.number().finite(),
+  memLimit: z.number().finite(),
+  memPercent: z.number().finite(),
+  storageWriteSize: z.number().finite(),
+  storageReadSize: z.number().finite(),
+  networkRx: z.number().finite(),
+  networkTx: z.number().finite(),
+  ioRead: z.number().finite(),
+  ioWrite: z.number().finite(),
+});
+
+export const serverStatusProcessSchema = z.object({
+  pid: z.number().int(),
+  name: z.string(),
+  cpu: nonNegativeFiniteNumber,
+  memory: nonNegativeFiniteNumber,
+});
+
+export const serverStatusPayloadSchema = z.object({
+  uptime: nonNegativeFiniteNumber,
+  load: nonNegativeFiniteNumber,
+  memory_total: nonNegativeFiniteNumber,
+  memory_used: nonNegativeFiniteNumber,
+  swap_total: nonNegativeFiniteNumber.optional().default(0),
+  swap_used: nonNegativeFiniteNumber.optional().default(0),
+  hdd_total: nonNegativeFiniteNumber,
+  hdd_used: nonNegativeFiniteNumber,
+  cpu: nonNegativeFiniteNumber,
+  network_tx: nonNegativeFiniteNumber,
+  network_rx: nonNegativeFiniteNumber,
+  network_in: nonNegativeFiniteNumber,
+  network_out: nonNegativeFiniteNumber,
+  top_cpu_processes: z
+    .array(serverStatusProcessSchema)
+    .nullable()
+    .optional()
+    .transform((val) => val ?? undefined),
+  top_memory_processes: z
+    .array(serverStatusProcessSchema)
+    .nullable()
+    .optional()
+    .transform((val) => val ?? undefined),
+  docker: z
+    .array(serverStatusDockerContainerSchema)
+    .nullable()
+    .optional()
+    .transform((val) => val ?? undefined),
+});
+
+export const serverStatusReportSchema = z.object({
+  workspaceId: z.string().trim().min(1),
+  name: safeServerKeySchema,
+  hostname: z.string().trim().min(1),
+  timeout: z.number().int().min(0).optional().default(50),
+  payload: serverStatusPayloadSchema,
+});
 
 // Helper function to get cache key for server map
 function getServerMapCacheKey(workspaceId: string): string {
@@ -23,7 +117,12 @@ export async function getServerMapFromCache(
   const cachedValue = await cacheManager.get(key);
   if (cachedValue) {
     try {
-      return JSON.parse(String(cachedValue));
+      const parsed = JSON.parse(String(cachedValue));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+
+      return {};
     } catch (err) {
       logger.error('[ServerStatus] Error parsing cached server map:', err);
       return {};
@@ -95,24 +194,29 @@ createSubscribeInitializer('onServerStatusUpdate', async (workspaceId) => {
 });
 
 export async function recordServerStatus(
-  info: ServerStatusInfo,
+  info: unknown,
   requestContext: ServerStatusRequestContext = {}
-) {
-  const { workspaceId, name, hostname, timeout, payload } = info;
-
-  if (!workspaceId || !name || !hostname) {
-    console.warn(
-      '[ServerStatus] lost some necessary params, request will be ignore',
-      info
+): Promise<boolean> {
+  const parsed = serverStatusReportSchema.safeParse(info);
+  if (!parsed.success) {
+    logger.warn(
+      '[ServerStatus] Invalid server status payload, request will be ignored',
+      parsed.error.issues
     );
-    return;
+    return false;
+  }
+
+  const { workspaceId, name, hostname, timeout, payload } = parsed.data;
+
+  // Update current server status
+  const serverKey = name || hostname;
+  if (UNSAFE_SERVER_KEYS.has(serverKey)) {
+    return false;
   }
 
   // Get current server map from cache
   const serverMap = await getServerMapFromCache(workspaceId);
 
-  // Update current server status
-  const serverKey = name || hostname;
   serverMap[serverKey] = {
     workspaceId,
     name,
@@ -149,6 +253,8 @@ export async function recordServerStatus(
   );
 
   subscribeEventBus.emit('onServerStatusUpdate', workspaceId, serverMap);
+
+  return true;
 }
 
 export async function clearOfflineServerStatus(workspaceId: string) {
@@ -160,7 +266,7 @@ export async function clearOfflineServerStatus(workspaceId: string) {
 
   const offlineNode: string[] = [];
   Object.entries(serverMap).forEach(([key, info]) => {
-    if (!isServerOnline(info)) {
+    if (!info || !isServerOnline(info)) {
       offlineNode.push(key);
     }
   });

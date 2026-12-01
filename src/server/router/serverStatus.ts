@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { body, header, param, validate } from '../middleware/validate.js';
-import { recordServerStatus } from '../model/serverStatus.js';
+import {
+  recordServerStatus,
+  serverStatusReportSchema,
+} from '../model/serverStatus.js';
 import fs from 'fs-extra';
 import { libraryPath } from '../utils/lib.js';
 import { getIpAddress, getLocation } from '../utils/detect.js';
@@ -20,7 +23,14 @@ serverStatusRouter.post(
     body('payload').isObject()
   ),
   async (req, res) => {
-    const body = req.body;
+    const parsed = serverStatusReportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(422).json({
+        errors: parsed.error.issues,
+        message: 'Invalid Parameters',
+      });
+      return;
+    }
 
     const ip = getIpAddress(req);
     const location = await getLocation(ip);
@@ -29,7 +39,7 @@ serverStatusRouter.post(
       ip,
     };
 
-    await recordServerStatus(body, requestContext);
+    await recordServerStatus(parsed.data, requestContext);
 
     res.send('success');
   }

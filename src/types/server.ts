@@ -67,7 +67,7 @@ export interface ServerStatusDockerContainerPort {
   IP: string;
   PrivatePort: number;
   PublicPort: number;
-  Type: 'tcp' | 'udp';
+  Type: string;
 }
 
 export interface PlaygroundWebhookRequestPayload {
