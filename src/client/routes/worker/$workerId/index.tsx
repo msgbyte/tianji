@@ -218,9 +218,9 @@ function PageComponent() {
         <CommonHeader
           backTo="/worker"
           desc={`${t('Creator')}: ${worker.creator?.nickname ?? worker.creator?.username ?? t('Unknown')} · ${t('Owner')}: ${worker.owner?.nickname ?? worker.owner?.username ?? t('Unknown')}`}
-          title={
-            <div className="flex items-center space-x-2">
-              <span>{worker.name}</span>
+          title={worker.name}
+          meta={
+            <>
               <Badge variant={worker.active ? 'default' : 'secondary'}>
                 {worker.active ? t('Active') : t('Inactive')}
               </Badge>
@@ -233,7 +233,7 @@ function PageComponent() {
                   <span>{t('Cron Enabled')}</span>
                 </Badge>
               )}
-            </div>
+            </>
           }
           actions={
             <div className="flex items-center space-x-2">

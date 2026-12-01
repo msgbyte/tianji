@@ -232,18 +232,19 @@
   .workspace-content .common-wrapper-header {
     padding: 12px 16px;
   }
-  .workspace-content .common-header-actions {
+  .workspace-content .common-header:not([data-compact='true']) .common-header-actions {
     margin-left: 0;
   }
-  .workspace-content .common-header {
+  .workspace-content .common-header:not([data-compact='true']) {
     align-items: flex-start;
   }
-  .workspace-content .common-header > div:first-child {
+  .workspace-content .common-header:not([data-compact='true']) > div:first-child {
     flex-basis: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace-nav-link {
+  .workspace-nav-link,
+  .common-header-back a {
     transition: none;
   }
 }
@@ -251,6 +252,10 @@
 /* Page geometry follows the selected workspace prototype. */
 .workspace-content > .common-wrapper > .common-wrapper-header {
   padding: 28px 32px 24px;
+}
+.workspace-content > .common-wrapper > .common-wrapper-header:has(.common-header[data-compact='true']) {
+  min-height: 0;
+  padding: 14px 32px 10px;
 }
 .workspace-content > .common-wrapper > .common-wrapper-separator {
   display: none;
@@ -272,12 +277,20 @@
   font-size: 13px;
   color: hsl(var(--muted-foreground));
 }
+.common-header[data-compact='true'] .common-header-back {
+  margin-bottom: 0;
+}
 .common-header-back a {
   display: inline-flex;
-  min-height: 28px;
+  min-height: 32px;
   align-items: center;
   gap: 6px;
-  border-radius: 4px;
+  padding: 0 8px;
+  margin-left: -8px;
+  border-radius: 6px;
+  transition:
+    background-color 120ms,
+    color 120ms;
 }
 .common-header-back a:focus-visible {
   outline: 2px solid hsl(var(--ring));
@@ -285,6 +298,7 @@
 }
 .common-header-back a:hover {
   color: hsl(var(--foreground));
+  background: hsl(var(--muted) / 0.6);
 }
 .workspace-content .common-header-actions .ui-button {
   height: 33px;
@@ -472,6 +486,9 @@
 @media (max-width: 600px) {
   .workspace-content > .common-wrapper > .common-wrapper-header {
     padding: 22px 18px 20px;
+  }
+  .workspace-content > .common-wrapper > .common-wrapper-header:has(.common-header[data-compact='true']) {
+    padding: 10px 18px 8px;
   }
   .workspace-content > .common-wrapper > .common-wrapper-body {
     padding: 0 18px 20px;

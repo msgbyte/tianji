@@ -13,6 +13,7 @@ import { CommandPanel } from '@/components/CommandPanel';
 import { useWatch } from '@/hooks/useWatch';
 import { LayoutProps } from './types';
 import { ResourceSelector } from './Menu';
+import { SelectedResourceTitleProvider } from './selectedResource';
 import { Sidebar } from './Sidebar';
 import { WorkspacePauseTip } from '../workspace/WorkspacePauseTip';
 import { AIPanel } from '../ai/AIPanel';
@@ -24,6 +25,8 @@ export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
     useState<HTMLDivElement | null>(null);
   const href = useRouterState({ select: (state) => state.location.href });
   useWatch([href], () => setOpen(false));
+  const hasTopbarResourceSelector =
+    !props.topbar && Boolean(props.renderList) && !props.listAsPage;
   return (
     <div className="workspace-shell flex h-svh min-h-0 flex-col">
       <AIPanel />
@@ -69,9 +72,14 @@ export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
         className="workspace-panel workspace-content min-h-0 min-w-0 flex-1 overflow-hidden"
         id="workspace-content"
       >
-        {props.listAsPage
-          ? props.renderList?.(false)
-          : (props.children ?? <Outlet />)}
+        <SelectedResourceTitleProvider
+          resources={props.resources}
+          enabled={hasTopbarResourceSelector}
+        >
+          {props.listAsPage
+            ? props.renderList?.(false)
+            : (props.children ?? <Outlet />)}
+        </SelectedResourceTitleProvider>
       </main>
     </div>
   );

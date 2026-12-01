@@ -17,6 +17,10 @@ import { useWatch } from '@/hooks/useWatch';
 import { useGlobalEventSubscribe } from '@/utils/event';
 import { useTranslation } from '@i18next-toolkit/react';
 import { LayoutProps } from './types';
+import {
+  findSelectedResource,
+  SelectedResourceTitleContext,
+} from './selectedResource';
 
 export const ResourceSelector: React.FC<
   Required<Pick<LayoutProps, 'renderList'>> &
@@ -28,10 +32,7 @@ export const ResourceSelector: React.FC<
     select: (state) => state.location.pathname,
   });
   const { t } = useTranslation();
-  const selected = resources.find((item) => {
-    const resourcePath = item.href.split(/[?#]/)[0];
-    return pathname === resourcePath || pathname.startsWith(`${resourcePath}/`);
-  });
+  const selected = findSelectedResource(resources, pathname);
   useWatch([href], () => setOpen(false));
   useGlobalEventSubscribe('commonListSelected', () => setOpen(false));
   const trigger = (
@@ -66,7 +67,11 @@ export const ResourceSelector: React.FC<
             aria-describedby={undefined}
           >
             <SheetTitle className="sr-only">{t('Resources')}</SheetTitle>
-            <div className="workspace-resources h-full">{renderList(true)}</div>
+            <div className="workspace-resources h-full">
+              <SelectedResourceTitleContext.Provider value={null}>
+                {renderList(true)}
+              </SelectedResourceTitleContext.Provider>
+            </div>
           </SheetContent>
         </Sheet>
       ) : (
@@ -80,7 +85,11 @@ export const ResourceSelector: React.FC<
             className="workspace-shell workspace-resource-popover w-[320px] max-w-[calc(100vw-24px)] p-0"
             aria-label={t('Resources')}
           >
-            <div className="workspace-resources">{renderList(true)}</div>
+            <div className="workspace-resources">
+              <SelectedResourceTitleContext.Provider value={null}>
+                {renderList(true)}
+              </SelectedResourceTitleContext.Provider>
+            </div>
           </PopoverContent>
         </Popover>
       )}

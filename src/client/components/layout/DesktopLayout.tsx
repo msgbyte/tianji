@@ -6,6 +6,7 @@ import { AIPanel } from '../ai/AIPanel';
 import { Sidebar } from './Sidebar';
 import { LayoutProps } from './types';
 import { ResourceSelector } from './Menu';
+import { SelectedResourceTitleProvider } from './selectedResource';
 import { useTranslation } from '@i18next-toolkit/react';
 
 export const DesktopLayout: React.FC<LayoutProps> = React.memo((props) => {
@@ -14,6 +15,11 @@ export const DesktopLayout: React.FC<LayoutProps> = React.memo((props) => {
     'react-resizable-panels:collapsed',
     { defaultValue: false }
   );
+  const hasTopbarResourceSelector =
+    !props.topbar &&
+    !props.persistentSidebar &&
+    Boolean(props.renderList) &&
+    !props.listAsPage;
   return (
     <div className="workspace-shell flex h-full min-h-0 w-full flex-col">
       <WorkspacePauseTip />
@@ -49,9 +55,14 @@ export const DesktopLayout: React.FC<LayoutProps> = React.memo((props) => {
               className="workspace-content min-h-0 min-w-0 flex-1 overflow-hidden"
               id="workspace-content"
             >
-              {props.listAsPage
-                ? props.renderList?.(false)
-                : (props.children ?? <Outlet />)}
+              <SelectedResourceTitleProvider
+                resources={props.resources}
+                enabled={hasTopbarResourceSelector}
+              >
+                {props.listAsPage
+                  ? props.renderList?.(false)
+                  : (props.children ?? <Outlet />)}
+              </SelectedResourceTitleProvider>
             </main>
           </div>
         </div>
