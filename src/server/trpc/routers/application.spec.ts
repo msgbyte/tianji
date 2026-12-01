@@ -342,3 +342,265 @@ test('groups OS versions by both system and version, including legacy sessions',
     ])
   );
 });
+
+describe('applicationRouter.visitorMapHud and geoStats', () => {
+  test('syncs geo clusters, recent sessions, screens, versions, and OS shares by range', async () => {
+    const application = await prisma.application.create({
+      data: { workspaceId, name: 'Tianji Mobile' },
+    });
+
+    const liveAt = new Date(now.getTime() - 2 * 60 * 1000);
+    const dayAt = new Date(now.getTime() - 8 * 60 * 60 * 1000);
+    const weekAt = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000);
+
+    const madridSession = randomUUID();
+    const mexicoSession = randomUUID();
+    const limaSession = randomUUID();
+
+    await prisma.applicationSession.createMany({
+      data: [
+        {
+          id: madridSession,
+          applicationId: application.id,
+          os: 'iOS',
+          osVersion: '18.2',
+          version: '2.4.1',
+          sdkVersion: '1.3.0',
+          language: 'es-ES',
+          ip: '88.14.92.11',
+          country: 'ES',
+          subdivision1: 'Madrid',
+          city: 'Madrid',
+          latitude: 40.4168,
+          longitude: -3.7038,
+          accuracyRadius: 12,
+          createdAt: liveAt,
+          updatedAt: liveAt,
+        },
+        {
+          id: mexicoSession,
+          applicationId: application.id,
+          os: 'Android',
+          osVersion: '15',
+          version: '2.4.1',
+          sdkVersion: '1.3.0',
+          language: 'es-MX',
+          ip: '189.203.10.5',
+          country: 'MX',
+          subdivision1: 'CDMX',
+          city: 'Ciudad de Mexico',
+          latitude: 19.4326,
+          longitude: -99.1332,
+          accuracyRadius: 18,
+          createdAt: dayAt,
+          updatedAt: dayAt,
+        },
+        {
+          id: limaSession,
+          applicationId: application.id,
+          os: 'iOS',
+          osVersion: '17.6',
+          version: '2.3.0',
+          sdkVersion: '1.2.4',
+          language: 'es-PE',
+          ip: '190.42.88.1',
+          country: 'PE',
+          subdivision1: 'Lima',
+          city: 'Lima',
+          latitude: -12.0464,
+          longitude: -77.0428,
+          accuracyRadius: 25,
+          createdAt: weekAt,
+          updatedAt: weekAt,
+        },
+      ],
+    });
+
+    await prisma.applicationEvent.createMany({
+      data: [
+        {
+          applicationId: application.id,
+          sessionId: madridSession,
+          eventType: 1,
+          screenName: 'PantallaInicio',
+          eventName: 'screen_view',
+          createdAt: liveAt,
+        },
+        {
+          applicationId: application.id,
+          sessionId: mexicoSession,
+          eventType: 1,
+          screenName: 'PantallaInicio',
+          eventName: 'screen_view',
+          createdAt: dayAt,
+        },
+        {
+          applicationId: application.id,
+          sessionId: limaSession,
+          eventType: 2,
+          screenName: 'AjustesCuenta',
+          eventName: 'profile_open',
+          createdAt: weekAt,
+        },
+      ],
+    });
+
+    const liveHud = await caller.visitorMapHud({
+      workspaceId,
+      applicationId: application.id,
+      range: 'live',
+      timezone: 'UTC',
+    });
+
+    expect(liveHud.kind).toBe('application');
+    expect(liveHud.title).toBe('Tianji Mobile');
+    expect(liveHud.summary.online).toBe(1);
+    expect(liveHud.summary.visitors).toBe(1);
+    expect(liveHud.summary.events).toBe(1);
+    expect(liveHud.summary.topVersion).toBe('2.4.1');
+    expect(liveHud.summary.topVersionPercent).toBe(100);
+    expect(liveHud.nodes).toHaveLength(1);
+    expect(liveHud.nodes[0]).toMatchObject({
+      country: 'ES',
+      city: 'Madrid',
+      version: '2.4.1',
+      screenName: 'PantallaInicio',
+    });
+    expect(liveHud.recentSessions[0]?.nodeId).toBe(liveHud.nodes[0]?.id);
+    expect(liveHud.rhythm).toHaveLength(30);
+
+    const weekHud = await caller.visitorMapHud({
+      workspaceId,
+      applicationId: application.id,
+      range: '7d',
+      timezone: 'UTC',
+    });
+
+    expect(weekHud.nodes).toHaveLength(3);
+    expect(weekHud.summary.visitors).toBe(3);
+    expect(weekHud.summary.events).toBe(3);
+    expect(weekHud.summary.countries).toBe(3);
+    expect(weekHud.summary.topVersion).toBe('2.4.1');
+    expect(weekHud.summary.topVersionPercent).toBe(67);
+    expect(weekHud.summary.topOsShares).toEqual([
+      { name: 'iOS', percent: 67 },
+      { name: 'Android', percent: 33 },
+    ]);
+    expect(weekHud.breakdowns.secondary[0]).toMatchObject({
+      key: 'PantallaInicio',
+      count: 2,
+    });
+    expect(weekHud.breakdowns.tertiary[0]).toMatchObject({
+      key: '2.4.1',
+      count: 2,
+    });
+
+    const geoStats = await caller.geoStats({
+      workspaceId,
+      applicationId: application.id,
+      startAt: startAt.getTime(),
+      endAt: now.getTime(),
+    });
+    expect(geoStats).toHaveLength(2);
+    expect(geoStats).toEqual(
+      expect.arrayContaining([
+        { latitude: 40.4168, longitude: -3.7038, count: 1 },
+        { latitude: 19.4326, longitude: -99.1332, count: 1 },
+      ])
+    );
+  });
+
+  test('calculates topOsShares against all active sessions rather than only the top 3 OSes', async () => {
+    const application = await prisma.application.create({
+      data: { workspaceId, name: 'Multi OS Mobile' },
+    });
+
+    const recentAt = new Date(now.getTime() - 60 * 1000);
+    const osList = [
+      'iOS',
+      'iOS',
+      'iOS',
+      'iOS',
+      'Android',
+      'Android',
+      'Android',
+      'macOS',
+      'Windows',
+      'Linux',
+    ];
+
+    const sessionIds = osList.map(() => randomUUID());
+    await prisma.applicationSession.createMany({
+      data: osList.map((os, index) => ({
+        id: sessionIds[index]!,
+        applicationId: application.id,
+        os,
+        country: 'ES',
+        city: 'Madrid',
+        latitude: 40.4168,
+        longitude: -3.7038,
+        createdAt: recentAt,
+        updatedAt: recentAt,
+      })),
+    });
+
+    await prisma.applicationEvent.createMany({
+      data: sessionIds.map((sessionId) => ({
+        applicationId: application.id,
+        sessionId,
+        eventType: 1,
+        screenName: 'Inicio',
+        createdAt: recentAt,
+      })),
+    });
+
+    const hud = await caller.visitorMapHud({
+      workspaceId,
+      applicationId: application.id,
+      range: 'live',
+      timezone: 'UTC',
+    });
+
+    expect(hud.summary.topOsShares).toHaveLength(3);
+    expect(hud.summary.topOsShares.slice(0, 2)).toEqual([
+      { name: 'iOS', percent: 40 },
+      { name: 'Android', percent: 30 },
+    ]);
+    expect(['Linux', 'macOS', 'Windows']).toContain(
+      hud.summary.topOsShares[2]?.name
+    );
+    expect(hud.summary.topOsShares[2]?.percent).toBe(10);
+  });
+
+  test('rejects missing, deleted, and foreign applications', async () => {
+    const foreignWorkspace = await prisma.workspace.create({
+      data: { name: 'Foreign Visitor Map Workspace' },
+    });
+    workspaceIds.push(foreignWorkspace.id);
+    const foreignApplication = await prisma.application.create({
+      data: { workspaceId: foreignWorkspace.id, name: 'Foreign App' },
+    });
+    const deletedApplication = await prisma.application.create({
+      data: { workspaceId, name: 'Deleted App', deletedAt: now },
+    });
+
+    for (const applicationId of [
+      'missing-app',
+      foreignApplication.id,
+      deletedApplication.id,
+    ]) {
+      await expect(
+        caller.visitorMapHud({ workspaceId, applicationId, range: 'live' })
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+      await expect(
+        caller.geoStats({
+          workspaceId,
+          applicationId,
+          startAt: startAt.getTime(),
+          endAt: now.getTime(),
+        })
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    }
+  });
+});
