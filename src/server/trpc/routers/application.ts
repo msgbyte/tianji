@@ -32,6 +32,14 @@ import {
   getApplicationUserFields,
   getApplicationUsers,
 } from '../../model/application/user.js';
+import {
+  visitorMapHudOutputSchema,
+  visitorMapRangeSchema,
+} from '../../model/visitorMap/schema.js';
+import {
+  getApplicationGeoStats,
+  getApplicationVisitorMapHud,
+} from '../../model/visitorMap/application.js';
 
 const applicationNameSchema = z.string().max(100);
 
@@ -519,6 +527,64 @@ export const applicationRouter = router({
           count: item._count || 0,
         }))
         .sort((a, b) => b.count - a.count);
+    }),
+  geoStats: workspaceProcedure
+    .meta(
+      buildApplicationOpenapi({
+        method: 'GET',
+        path: '/geoStats',
+        summary: 'Get application geo stats',
+      })
+    )
+    .input(
+      z.object({
+        applicationId: z.string(),
+        startAt: z.number(),
+        endAt: z.number(),
+      })
+    )
+    .output(
+      z.array(
+        z.object({
+          longitude: z.number(),
+          latitude: z.number(),
+          count: z.number(),
+        })
+      )
+    )
+    .query(async ({ input }) => {
+      return getApplicationGeoStats(input);
+    }),
+  visitorMapHud: workspaceProcedure
+    .meta(
+      buildApplicationOpenapi({
+        method: 'GET',
+        path: '/visitorMapHud',
+        summary: 'Get application visitor map HUD telemetry',
+      })
+    )
+    .input(
+      z.object({
+        applicationId: z.string(),
+        range: visitorMapRangeSchema.default('live'),
+        timezone: z.string().optional(),
+      })
+    )
+    .output(visitorMapHudOutputSchema)
+    .query(async ({ ctx, input }) => {
+      const {
+        workspaceId,
+        applicationId,
+        range,
+        timezone = ctx.timezone,
+      } = input;
+
+      return getApplicationVisitorMapHud({
+        workspaceId,
+        applicationId,
+        range,
+        timezone,
+      });
     }),
 });
 

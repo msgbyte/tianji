@@ -52,6 +52,11 @@ import { createId } from '@paralleldrive/cuid2';
 import { WebsiteModelSchema } from '../../prisma/zod/website.js';
 import { getWebsiteInfoPublic } from '../../model/website/public.js';
 import { getWebsitePublicStats } from '../../model/website/public.js';
+import {
+  visitorMapHudOutputSchema,
+  visitorMapRangeSchema,
+} from '../../model/visitorMap/schema.js';
+import { getWebsiteVisitorMapHud } from '../../model/visitorMap/website.js';
 
 const websiteNameSchema = z.string().max(100);
 const websiteDomainSchema = z.union([
@@ -370,6 +375,37 @@ export const websiteRouter = router({
           latitude: item.latitude!,
           count: item._count._all,
         }));
+    }),
+  visitorMapHud: workspaceProcedure
+    .meta(
+      buildWebsiteOpenapi({
+        method: 'GET',
+        path: '/visitorMapHud',
+        summary: 'Get website visitor map HUD telemetry',
+      })
+    )
+    .input(
+      z.object({
+        websiteId: z.string(),
+        range: visitorMapRangeSchema.default('live'),
+        timezone: z.string().optional(),
+      })
+    )
+    .output(visitorMapHudOutputSchema)
+    .query(async ({ ctx, input }) => {
+      const {
+        workspaceId,
+        websiteId,
+        range,
+        timezone = ctx.timezone,
+      } = input;
+
+      return getWebsiteVisitorMapHud({
+        workspaceId,
+        websiteId,
+        range,
+        timezone,
+      });
     }),
   pageviews: workspaceProcedure
     .meta(

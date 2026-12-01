@@ -975,3 +975,223 @@ describe('websiteRouter.retention', () => {
     expect(result[1]?.retention[30]).toBe(0);
   });
 });
+
+describe('websiteRouter.visitorMapHud', () => {
+  test('syncs geo clusters, recent sessions, stats, and rhythm with the selected time range', async () => {
+    const workspace = await prisma.workspace.create({
+      data: { name: 'Visitor Map HUD Website Workspace' },
+    });
+    workspaceId = workspace.id;
+    const website = await prisma.website.create({
+      data: {
+        name: 'Tianji Docs',
+        domain: 'docs.example.com',
+        workspaceId: workspace.id,
+      },
+    });
+
+    const nowMs = Date.now();
+    const liveAt = new Date(nowMs - 2 * 60 * 1000);
+    const dayAt = new Date(nowMs - 6 * 60 * 60 * 1000);
+    const weekAt = new Date(nowMs - 3 * 24 * 60 * 60 * 1000);
+
+    const madridSessionId = randomUUID();
+    const barcelonaSessionId = randomUUID();
+    const bogotaSessionId = randomUUID();
+
+    await prisma.websiteSession.createMany({
+      data: [
+        {
+          id: madridSessionId,
+          websiteId: website.id,
+          hostname: website.domain,
+          browser: 'Chrome',
+          os: 'macOS',
+          osVersion: '15.1',
+          device: 'desktop',
+          screen: '1920x1080',
+          language: 'es-ES',
+          ip: '88.14.92.11',
+          country: 'ES',
+          subdivision1: 'Madrid',
+          city: 'Madrid',
+          latitude: 40.4168,
+          longitude: -3.7038,
+          accuracyRadius: 10,
+          createdAt: liveAt,
+        },
+        {
+          id: barcelonaSessionId,
+          websiteId: website.id,
+          hostname: website.domain,
+          browser: 'Safari',
+          os: 'iOS',
+          osVersion: '18.0',
+          device: 'mobile',
+          language: 'es-ES',
+          ip: '88.14.95.22',
+          country: 'ES',
+          subdivision1: 'Catalonia',
+          city: 'Barcelona',
+          latitude: 41.3874,
+          longitude: 2.1686,
+          accuracyRadius: 20,
+          createdAt: dayAt,
+        },
+        {
+          id: bogotaSessionId,
+          websiteId: website.id,
+          hostname: website.domain,
+          browser: 'Firefox',
+          os: 'Linux',
+          device: 'desktop',
+          language: 'es-CO',
+          ip: '181.50.10.9',
+          country: 'CO',
+          subdivision1: 'Bogota',
+          city: 'Bogota',
+          latitude: 4.711,
+          longitude: -74.0721,
+          accuracyRadius: 15,
+          createdAt: weekAt,
+        },
+      ],
+    });
+
+    await prisma.websiteEvent.createMany({
+      data: [
+        {
+          id: createId(),
+          websiteId: website.id,
+          sessionId: madridSessionId,
+          urlPath: '/docs/inicio',
+          referrerDomain: 'github.com',
+          utmSource: 'readme',
+          eventType: EVENT_TYPE.pageView,
+          createdAt: liveAt,
+        },
+        {
+          id: createId(),
+          websiteId: website.id,
+          sessionId: barcelonaSessionId,
+          urlPath: '/docs/precios',
+          referrerDomain: 'google.com',
+          eventType: EVENT_TYPE.pageView,
+          createdAt: dayAt,
+        },
+        {
+          id: createId(),
+          websiteId: website.id,
+          sessionId: bogotaSessionId,
+          urlPath: '/docs/guia',
+          eventType: EVENT_TYPE.pageView,
+          createdAt: weekAt,
+        },
+      ],
+    });
+
+    const caller = await createCaller();
+
+    const liveHud = await caller.visitorMapHud({
+      workspaceId: workspace.id,
+      websiteId: website.id,
+      range: 'live',
+      timezone: 'UTC',
+    });
+
+    expect(liveHud.kind).toBe('website');
+    expect(liveHud.title).toBe('docs.example.com');
+    expect(liveHud.summary.online).toBe(1);
+    expect(liveHud.summary.visitors).toBe(1);
+    expect(liveHud.summary.events).toBe(1);
+    expect(liveHud.nodes).toHaveLength(1);
+    expect(liveHud.nodes[0]).toMatchObject({
+      country: 'ES',
+      city: 'Madrid',
+      count: 1,
+      online: 1,
+      urlPath: '/docs/inicio',
+    });
+    expect(liveHud.recentSessions[0]?.nodeId).toBe(liveHud.nodes[0]?.id);
+    expect(liveHud.rhythm).toHaveLength(30);
+    expect(liveHud.breakdowns.countries[0]).toMatchObject({
+      key: 'ES',
+      count: 1,
+      nodeId: liveHud.nodes[0]?.id,
+    });
+    expect(liveHud.breakdowns.secondary[0]).toMatchObject({
+      key: '/docs/inicio',
+      count: 1,
+    });
+    expect(liveHud.breakdowns.tertiary[0]).toMatchObject({
+      key: 'Chrome',
+      count: 1,
+    });
+
+    const dayHud = await caller.visitorMapHud({
+      workspaceId: workspace.id,
+      websiteId: website.id,
+      range: '24h',
+      timezone: 'UTC',
+    });
+    expect(dayHud.nodes).toHaveLength(2);
+    expect(dayHud.summary.visitors).toBe(2);
+    expect(dayHud.rhythm).toHaveLength(24);
+
+    const weekHud = await caller.visitorMapHud({
+      workspaceId: workspace.id,
+      websiteId: website.id,
+      range: '7d',
+      timezone: 'UTC',
+    });
+    expect(weekHud.nodes).toHaveLength(3);
+    expect(weekHud.summary.visitors).toBe(3);
+    expect(weekHud.summary.countries).toBe(2);
+    expect(weekHud.rhythm).toHaveLength(7);
+  });
+
+  test('rejects missing, deleted, and foreign websites', async () => {
+    const workspace = await prisma.workspace.create({
+      data: { name: 'Visitor Map Authorized Workspace' },
+    });
+    workspaceId = workspace.id;
+    const otherWorkspace = await prisma.workspace.create({
+      data: { name: 'Visitor Map Foreign Workspace' },
+    });
+
+    try {
+      const foreignWebsite = await prisma.website.create({
+        data: {
+          name: 'Foreign Website',
+          domain: 'foreign.example.com',
+          workspaceId: otherWorkspace.id,
+        },
+      });
+      const deletedWebsite = await prisma.website.create({
+        data: {
+          name: 'Deleted Website',
+          domain: 'deleted.example.com',
+          workspaceId: workspace.id,
+          deletedAt: new Date(),
+        },
+      });
+      const caller = await createCaller();
+
+      for (const targetWebsiteId of [
+        'missing-website',
+        foreignWebsite.id,
+        deletedWebsite.id,
+      ]) {
+        await expect(
+          caller.visitorMapHud({
+            workspaceId: workspace.id,
+            websiteId: targetWebsiteId,
+            range: 'live',
+          })
+        ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      }
+    } finally {
+      await prisma.workspace.delete({ where: { id: otherWorkspace.id } });
+    }
+  });
+});
