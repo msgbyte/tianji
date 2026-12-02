@@ -6,6 +6,7 @@ import { Layout } from '@/components/layout';
 import { Button } from '@/components/ui/button';
 import { useEvent } from '@/hooks/useEvent';
 import { useCurrentWorkspaceId, useHasWritePermission } from '@/store/user';
+import { useSettingsStore } from '@/store/settings';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { cn } from '@/utils/style';
 import { useTranslation } from '@i18next-toolkit/react';
@@ -16,6 +17,7 @@ import {
 } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { LuPlus } from 'react-icons/lu';
+import { AIRouteFlowBtn } from '@/components/aiRouteFlow/AIRouteFlowBtn';
 
 export const Route = createFileRoute('/aiRouter')({
   beforeLoad: routeAuthBeforeLoad,
@@ -25,6 +27,7 @@ export const Route = createFileRoute('/aiRouter')({
 function AIRouterComponent() {
   const workspaceId = useCurrentWorkspaceId();
   const hasWritePermission = useHasWritePermission();
+  const alphaMode = useSettingsStore((state) => state.alphaMode);
   const { t } = useTranslation();
   const { data = [], isLoading } = trpc.aiRouter.all.useQuery({
     workspaceId,
@@ -69,15 +72,23 @@ function AIRouterComponent() {
               }
               title={t('AI Router')}
               actions={
-                hasWritePermission && (
-                  <Button
-                    className={cn(pathname === '/aiRouter/add' && '!bg-muted')}
-                    variant="outline"
-                    Icon={LuPlus}
-                    onClick={handleClickAdd}
-                  >
-                    {t('Add')}
-                  </Button>
+                (alphaMode || hasWritePermission) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AIRouteFlowBtn />
+
+                    {hasWritePermission && (
+                      <Button
+                        className={cn(
+                          pathname === '/aiRouter/add' && '!bg-muted'
+                        )}
+                        variant="outline"
+                        Icon={LuPlus}
+                        onClick={handleClickAdd}
+                      >
+                        {t('Add')}
+                      </Button>
+                    )}
+                  </div>
                 )
               }
             />
