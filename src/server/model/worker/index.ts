@@ -84,7 +84,7 @@ function redactWorkerLogValue(value: any, secretValues: string[]): any {
   return value;
 }
 
-export const { get: getWorker, del: delWorkerCache } = buildQueryWithCache(
+const { get: getWorker, del: delWorkerRecordCache } = buildQueryWithCache(
   'worker',
   async (workerId: string, workspaceId: string) => {
     const worker = await prisma.functionWorker.findUnique({
@@ -98,9 +98,34 @@ export const { get: getWorker, del: delWorkerCache } = buildQueryWithCache(
   }
 );
 
+const {
+  get: getCachedWorkerEnvironment,
+  del: delWorkerEnvironmentCache,
+} = buildQueryWithCache('workerEnvironment', async (workerId: string) =>
+  loadWorkerEnvironmentForExecution(workerId)
+);
+
+const {
+  get: getCachedWorkerModuleArtifacts,
+  del: delWorkerModuleArtifactsCache,
+} = buildQueryWithCache('workerModuleArtifacts', async (workerId: string) =>
+  loadWorkerModuleArtifacts(workerId)
+);
+
+export { getWorker };
+
+export async function delWorkerCache(workerId: string, workspaceId: string) {
+  await Promise.all([
+    delWorkerRecordCache(workerId, workspaceId),
+    delWorkerEnvironmentCache(workerId),
+    delWorkerModuleArtifactsCache(workerId),
+  ]);
+}
+
 export interface ExecWorkerOptions {
   scope: WorkerKVExecutionScope;
   requestPayload?: Record<string, any>;
+  requestPayloadBytes?: number;
   context?: Record<string, any>;
   environment?: Record<string, string>;
   secretValues?: string[];
@@ -150,7 +175,11 @@ export async function execWorker(
   };
   const shouldStoreRequestPayload = shouldStoreWorkerRequestPayload(workerId);
   const requestPayloadSizeBytes =
-    getWorkerRequestPayloadSizeBytes(workerRequestPayload);
+    typeof options.requestPayloadBytes === 'number' &&
+    Number.isFinite(options.requestPayloadBytes) &&
+    options.requestPayloadBytes >= 0
+      ? options.requestPayloadBytes
+      : getWorkerRequestPayloadSizeBytes(workerRequestPayload);
   const secretsToRedact = [
     ...new Set((options.secretValues ?? []).filter(Boolean)),
   ].sort(
@@ -169,9 +198,11 @@ export async function execWorker(
   };
 
   try {
-    const transformedModuleCode = isModuleWorkerCode(code)
-      ? await transformWorkerModuleCode(code)
-      : undefined;
+    const hasSharedModules = Boolean(options.modules?.length);
+    const transformedModuleCode =
+      !hasSharedModules && isModuleWorkerCode(code)
+        ? await transformWorkerModuleCode(code)
+        : undefined;
     const usesModuleWorker =
       transformedModuleCode !== undefined &&
       /\bmodule\.exports\s*=/.test(transformedModuleCode);
@@ -192,10 +223,13 @@ export async function execWorker(
       usage,
       cpuTime,
       memoryUsage,
-    } = options.modules?.length
+    } = hasSharedModules
       ? await runWorkerModuleInIVM(code, {
-          modules: options.modules,
-          globals: vmGlobals,
+          modules: options.modules!,
+          globals: {
+            __workerKV: workerKVProxy,
+            __workspaceKV: workspaceKVProxy,
+          },
           requestPayload: workerRequestPayload,
           requestPayloadBytes: requestPayloadSizeBytes,
           context: workerContext,
@@ -579,11 +613,18 @@ export async function execWorker(
 export async function execStoredWorker(
   worker: { id: string; workspaceId: string; code: string },
   requestPayload?: Record<string, any>,
-  context?: Record<string, any>
+  context?: Record<string, any>,
+  options?: { requestPayloadBytes?: number }
 ) {
-  const { environment, secretValues } =
-    await loadWorkerEnvironmentForExecution(worker.id);
-  const modules = await loadWorkerModuleArtifacts(worker.id);
+  const useCache = context?.type !== 'manual';
+  const [{ environment, secretValues }, modules] = await Promise.all([
+    useCache
+      ? getCachedWorkerEnvironment(worker.id)
+      : loadWorkerEnvironmentForExecution(worker.id),
+    useCache
+      ? getCachedWorkerModuleArtifacts(worker.id)
+      : loadWorkerModuleArtifacts(worker.id),
+  ]);
 
   const execution = await execWorker(worker.code, {
     scope: {
@@ -592,13 +633,14 @@ export async function execStoredWorker(
       workerId: worker.id,
     },
     requestPayload,
+    requestPayloadBytes: options?.requestPayloadBytes,
     context,
     environment,
     secretValues,
     modules,
   });
 
-  if (context?.type === 'http' || context?.type === 'manual') {
+  if (context?.type === 'manual') {
     await execRecordWriter.flush();
   }
 

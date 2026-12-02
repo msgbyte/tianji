@@ -104,4 +104,30 @@ describe('public HTTP worker execution', () => {
       environmentLoadError
     );
   });
+
+  test('forwards rawBodyLength as requestPayloadBytes and reuses req.body when query is empty', async () => {
+    mocks.getWorker.mockResolvedValue(worker);
+    const app = express();
+    app.use(
+      express.json({
+        verify: (req, _res, buf) => {
+          (req as express.Request).rawBodyLength = buf.length;
+        },
+      })
+    );
+    app.use(workerRouter);
+
+    const body = { bodyValue: 'from-body', count: 3 };
+    const response = await request(app)
+      .post('/workspace-a/worker-a')
+      .send(body);
+
+    expect(response.status).toBe(200);
+    expect(mocks.execStoredWorker).toHaveBeenCalledWith(
+      worker,
+      body,
+      expect.objectContaining({ type: 'http' }),
+      { requestPayloadBytes: Buffer.byteLength(JSON.stringify(body), 'utf8') }
+    );
+  });
 });

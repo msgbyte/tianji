@@ -65,11 +65,25 @@ app.disable('x-powered-by');
 app.use(['/api/ai', '/api/ai-router'], admitAIGatewayRequest);
 // Stream image uploads before JSON parsing consumes the request body.
 app.use('/api/ai', aiGatewayImageRouter);
+export function shouldKeepRawBody(req: Pick<express.Request, 'originalUrl' | 'url'>): boolean {
+  const requestPath = (req.originalUrl || req.url).split('?', 1)[0].toLowerCase();
+  return (
+    requestPath === '/api/billing' ||
+    requestPath.startsWith('/api/billing/') ||
+    requestPath === '/api/ai' ||
+    requestPath.startsWith('/api/ai/')
+  );
+}
+
 app.use(
   express.json({
     limit: '10mb',
-    verify: (req, res, buf) => {
-      (req as any).rawBody = buf;
+    verify: (req, _res, buf) => {
+      const expressReq = req as express.Request;
+      expressReq.rawBodyLength = buf.length;
+      if (shouldKeepRawBody(expressReq)) {
+        expressReq.rawBody = buf;
+      }
     },
   })
 );

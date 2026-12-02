@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 import { runCodeInIVM } from '../../utils/vm/index.js';
-import { execStoredWorker, execWorker } from './index.js';
+import { delWorkerCache, execStoredWorker, execWorker } from './index.js';
 import { env } from '../../utils/env.js';
 
 const {
@@ -19,12 +19,14 @@ const {
   promWorkerRequestPayloadSizeObserveMock,
   loadWorkerEnvironmentForExecutionMock,
   loadWorkerModuleArtifactsMock,
+  queryCacheStores,
 } = vi.hoisted(() => {
   const promWorkerExecutionCounterIncMock = vi.fn();
   const promWorkerExecutionDurationObserveMock = vi.fn();
   const promWorkerCPUTimeObserveMock = vi.fn();
   const promWorkerMemoryUsageObserveMock = vi.fn();
   const promWorkerRequestPayloadSizeObserveMock = vi.fn();
+  const queryCacheStores: Map<string, unknown>[] = [];
 
   return {
     enqueueMock: vi.fn(),
@@ -51,8 +53,41 @@ const {
     })),
     loadWorkerEnvironmentForExecutionMock: vi.fn(),
     loadWorkerModuleArtifactsMock: vi.fn(),
+    queryCacheStores,
   };
 });
+
+vi.mock('../../cache/index.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  buildQueryWithCache: (name: string, fetchFn: (...args: any[]) => Promise<any>) => {
+    const store = new Map<string, any>();
+    queryCacheStores.push(store);
+    const buildKey = (...args: any[]) =>
+      [name, ...args.map((arg) => JSON.stringify(arg))].join('|');
+
+    return {
+      get: async (...args: any[]) => {
+        const key = buildKey(...args);
+        if (store.has(key)) {
+          return store.get(key);
+        }
+        const value = await fetchFn(...args);
+        if (value != null) {
+          store.set(key, value);
+        }
+        return value;
+      },
+      del: async (...args: any[]) => {
+        store.delete(buildKey(...args));
+      },
+      update:
+        (...args: any[]) =>
+        async (value: any) => {
+          store.set(buildKey(...args), value);
+        },
+    };
+  },
+}));
 
 vi.mock('./environment.js', () => ({
   loadWorkerEnvironmentForExecution: loadWorkerEnvironmentForExecutionMock,
@@ -103,6 +138,7 @@ vi.mock('../../utils/prometheus/client.js', () => ({
 describe('execWorker', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    queryCacheStores.forEach((store) => store.clear());
     env.workerExecutionRequestPayloadDisabledWorkerIds = [];
     loadWorkerEnvironmentForExecutionMock.mockResolvedValue({
       environment: {},
@@ -313,7 +349,7 @@ describe('execWorker', () => {
     expect(storedExecutions).not.toContain('second-secret');
   });
 
-  test('waits for HTTP execution records to flush before returning', async () => {
+  test('waits for manual execution records to flush before returning', async () => {
     let finishFlush!: () => void;
     flushMock.mockImplementationOnce(
       () => new Promise<void>((resolve) => (finishFlush = resolve))
@@ -326,7 +362,7 @@ describe('execWorker', () => {
         code: 'async function fetch() { return true; }',
       },
       undefined,
-      { type: 'http' }
+      { type: 'manual' }
     );
 
     await vi.waitFor(() => expect(flushMock).toHaveBeenCalledOnce());
@@ -337,6 +373,83 @@ describe('execWorker', () => {
 
     finishFlush();
     await execution;
+  });
+
+  test('batches HTTP execution records without blocking on flush', async () => {
+    await execStoredWorker(
+      {
+        id: 'worker-http-batch',
+        workspaceId: 'workspace-a',
+        code: 'async function fetch() { return true; }',
+      },
+      { ok: true },
+      { type: 'http' }
+    );
+
+    expect(enqueueMock).toHaveBeenCalledOnce();
+    expect(flushMock).not.toHaveBeenCalled();
+  });
+
+  test('caches environment and module artifacts for HTTP executions and invalidates via delWorkerCache', async () => {
+    const storedWorker = {
+      id: 'worker-cached',
+      workspaceId: 'workspace-a',
+      code: 'async function fetch(payload, context) { return context.env.TOKEN; }',
+    };
+    loadWorkerEnvironmentForExecutionMock
+      .mockResolvedValueOnce({
+        environment: { TOKEN: 'first-secret' },
+        secretValues: ['first-secret'],
+      })
+      .mockResolvedValueOnce({
+        environment: { TOKEN: 'second-secret' },
+        secretValues: ['second-secret'],
+      });
+    loadWorkerModuleArtifactsMock.mockResolvedValue([]);
+
+    await execStoredWorker(storedWorker, undefined, { type: 'http' });
+    await execStoredWorker(storedWorker, undefined, { type: 'http' });
+
+    expect(loadWorkerEnvironmentForExecutionMock).toHaveBeenCalledTimes(1);
+    expect(loadWorkerModuleArtifactsMock).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(runCodeInIVM).mock.calls[1]?.[1]?.__workerContext.env
+    ).toEqual({ TOKEN: 'first-secret' });
+
+    await delWorkerCache(storedWorker.id, storedWorker.workspaceId);
+    await execStoredWorker(storedWorker, undefined, { type: 'http' });
+
+    expect(loadWorkerEnvironmentForExecutionMock).toHaveBeenCalledTimes(2);
+    expect(loadWorkerModuleArtifactsMock).toHaveBeenCalledTimes(2);
+    expect(
+      vi.mocked(runCodeInIVM).mock.calls[2]?.[1]?.__workerContext.env
+    ).toEqual({ TOKEN: 'second-secret' });
+  });
+
+  test('reuses precomputed requestPayloadBytes without re-stringifying requestPayload', async () => {
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
+    const largePayload = { message: 'x'.repeat(2048) };
+
+    try {
+      await execWorker('async function fetch(params) { return params; }', {
+        scope: {
+          kind: 'worker',
+          workspaceId: 'workspace-a',
+          workerId: 'worker_precomputed_bytes',
+        },
+        requestPayload: largePayload,
+        requestPayloadBytes: 4096,
+        context: { type: 'http' },
+      });
+
+      expect(stringifySpy).not.toHaveBeenCalledWith(largePayload);
+      expect(promWorkerRequestPayloadSizeObserveMock).toHaveBeenCalledWith(4096);
+      expect(vi.mocked(runCodeInIVM).mock.calls[0]?.[2]).toEqual({
+        requestPayloadBytes: 4096,
+      });
+    } finally {
+      stringifySpy.mockRestore();
+    }
   });
 
   test('does not persist request payload for disabled worker ids', async () => {

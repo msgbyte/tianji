@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { isPlainObject } from 'lodash-es';
 import { param, validate } from '../middleware/validate.js';
 import { execStoredWorker, getWorker } from '../model/worker/index.js';
 import { logger } from '../utils/logger.js';
@@ -23,10 +24,23 @@ workerRouter.all(
 
     try {
       const { workspaceId, workerId } = req.params;
-      const requestPayload = {
-        ...req.query,
-        ...req.body,
-      };
+      const hasQuery = Object.keys(req.query).length > 0;
+      const bodyIsPlainObject = isPlainObject(req.body);
+      const requestPayload = hasQuery
+        ? {
+            ...req.query,
+            ...req.body,
+          }
+        : bodyIsPlainObject
+          ? req.body
+          : { ...req.body };
+      const requestPayloadBytes =
+        bodyIsPlainObject && typeof req.rawBodyLength === 'number'
+          ? hasQuery
+            ? req.rawBodyLength +
+              Buffer.byteLength(JSON.stringify(req.query), 'utf8')
+            : req.rawBodyLength
+          : undefined;
 
       const worker = await getWorker(workerId, workspaceId);
 
@@ -52,14 +66,20 @@ workerRouter.all(
       }
 
       // Execute the worker
-      const execution = await execStoredWorker(worker, requestPayload, {
-          type: 'http',
-          request: {
-            method: req.method,
-            url: req.url,
-            headers: { ...req.headers },
-          },
-      });
+      const httpContext = {
+        type: 'http',
+        request: {
+          method: req.method,
+          url: req.url,
+          headers: { ...req.headers },
+        },
+      };
+      const execution =
+        requestPayloadBytes !== undefined
+          ? await execStoredWorker(worker, requestPayload, httpContext, {
+              requestPayloadBytes,
+            })
+          : await execStoredWorker(worker, requestPayload, httpContext);
 
       const response = execution.responsePayload;
 

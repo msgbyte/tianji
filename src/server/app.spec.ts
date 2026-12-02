@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { app } from './app.js';
+import { app, shouldKeepRawBody } from './app.js';
 import { prisma } from './model/_client.js';
 import { logger } from './utils/logger.js';
 
@@ -279,4 +279,34 @@ test.each([
     type: 'entity.parse.failed',
   });
   expect(output).not.toContain('secret');
+});
+
+test('retains rawBody only for billing and ai routes', () => {
+  expect(
+    shouldKeepRawBody({ originalUrl: '/api/billing/webhook', url: '/api/billing/webhook' })
+  ).toBe(true);
+  expect(
+    shouldKeepRawBody({
+      originalUrl: '/API/AI/workspace/gateway/custom/v1/images/edits?x=1',
+      url: '/API/AI/workspace/gateway/custom/v1/images/edits?x=1',
+    })
+  ).toBe(true);
+  expect(
+    shouldKeepRawBody({
+      originalUrl: '/api/worker/workspace/worker',
+      url: '/api/worker/workspace/worker',
+    })
+  ).toBe(false);
+  expect(
+    shouldKeepRawBody({
+      originalUrl: '/api/website/batch',
+      url: '/api/website/batch',
+    })
+  ).toBe(false);
+  expect(
+    shouldKeepRawBody({
+      originalUrl: '/api/ai-router/workspace/router/openai/v1/chat/completions',
+      url: '/api/ai-router/workspace/router/openai/v1/chat/completions',
+    })
+  ).toBe(false);
 });
