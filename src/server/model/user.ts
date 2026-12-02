@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { prisma } from './_client.js';
 import bcryptjs from 'bcryptjs';
 import { ROLES, SYSTEM_ROLES } from '@tianji/shared';
@@ -5,7 +6,6 @@ import { jwtVerify } from '../middleware/auth.js';
 import { TRPCError } from '@trpc/server';
 import { Prisma } from '@prisma/client';
 import { AdapterUser } from '@auth/core/adapters';
-import { md5, sha256 } from '../utils/common.js';
 import { logger } from '../utils/logger.js';
 import { promUserCounter } from '../utils/prometheus/client.js';
 import { env } from '../utils/env.js';
@@ -204,7 +204,7 @@ export async function createUserWithAuthjs(data: Omit<AdapterUser, 'id'>) {
       data: {
         username: data.email ?? data.name ?? '',
         nickname: data.name,
-        password: await hashPassword(md5(String(Date.now()))),
+        password: await hashPassword(randomBytes(32).toString('hex')),
         email: data.email,
         emailVerified: data.emailVerified,
         role: SYSTEM_ROLES.user,
@@ -394,7 +394,7 @@ export async function generateUserApiKey(
   expiredAt?: Date,
   description?: string | null
 ) {
-  const apiKey = `sk_${sha256(`${userId}.${Date.now()}`)}`;
+  const apiKey = `sk_${randomBytes(32).toString('hex')}`;
 
   const result = await prisma.userApiKey.create({
     data: {

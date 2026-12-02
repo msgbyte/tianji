@@ -21,7 +21,17 @@ billingRouter.post(
     type: () => true,
   }),
   async (req, res) => {
-    const rawBody = String(req.rawBody);
+    if (!env.billing.enable) {
+      res.status(404).send('Billing is not enabled');
+      return;
+    }
+
+    const rawBody =
+      req.rawBody !== undefined
+        ? String(req.rawBody)
+        : Buffer.isBuffer(req.body)
+          ? req.body.toString('utf8')
+          : '';
     const body = req.body;
 
     signatureIsValid(rawBody, req.get('X-Signature') ?? '');
@@ -45,15 +55,28 @@ billingRouter.post(
     if (eventName === 'subscription_updated') {
       // update user subscription
       const subscriptionId = String(get(body, 'data.id'));
-      const storeId = String(get(body, 'data.attributes.store_id'));
+      const rawStoreId = get(body, 'data.attributes.store_id');
+      const storeId = rawStoreId != null ? String(rawStoreId) : '';
       const productId = String(get(body, 'data.attributes.product_id'));
-      const variantId = String(get(body, 'data.attributes.variant_id'));
+      const rawVariantId = get(body, 'data.attributes.variant_id');
+      const variantId = rawVariantId != null ? String(rawVariantId) : '';
       const status = get(body, 'data.attributes.status');
       const cardBrand = get(body, 'data.attributes.card_brand');
       const cardLastFour = get(body, 'data.attributes.card_last_four');
       const renewsAt = dayjs(get(body, 'data.attributes.renews_at')).toDate();
 
-      if (!checkIsValidProduct(storeId, variantId)) {
+      const configuredStoreId = env.billing.lemonSqueezy.storeId;
+      const configuredVariantIds = Object.values(
+        env.billing.lemonSqueezy.tierVariantId
+      ).filter(Boolean);
+
+      if (
+        !configuredStoreId ||
+        !storeId ||
+        !variantId ||
+        !configuredVariantIds.includes(variantId) ||
+        !checkIsValidProduct(storeId, variantId)
+      ) {
         throw new Error(`Invalid product: ${storeId}, ${variantId}`);
       }
 
@@ -132,11 +155,16 @@ billingRouter.post(
 
 function signatureIsValid(rawBody: string, requestSignature: string) {
   const secret = env.billing.lemonSqueezy.signatureSecret;
+  if (!secret || !requestSignature) {
+    throw new Error('Invalid signature.');
+  }
+
   const hmac = crypto.createHmac('sha256', secret);
   const digest = Buffer.from(hmac.update(rawBody).digest('hex'), 'utf8');
   const signature = Buffer.from(requestSignature, 'utf8');
 
   if (
+    digest.length !== signature.length ||
     !crypto.timingSafeEqual(new Uint8Array(digest), new Uint8Array(signature))
   ) {
     throw new Error('Invalid signature.');

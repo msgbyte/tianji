@@ -1331,3 +1331,77 @@ describe('AI Gateway Responses WebSocket', () => {
     }
   });
 });
+
+describe('Socket.IO workspace namespace authorization', () => {
+  const workspaceId = 'clnzoxcy10001vy2ohi4obbi0';
+
+  async function connectNamespace(port: number, token: string) {
+    const client = new WebSocket(
+      `ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`
+    );
+
+    const responsePacket = await new Promise<string>((resolve, reject) => {
+      client.on('message', (raw) => {
+        const msg = raw.toString();
+        if (msg.startsWith('0')) {
+          client.send(`40/${workspaceId},${JSON.stringify({ token })}`);
+        } else if (msg.startsWith('4')) {
+          resolve(msg);
+        }
+      });
+      client.once('error', reject);
+    });
+
+    client.terminate();
+    return responsePacket;
+  }
+
+  test('rejects non-members connecting to /<workspaceId> namespace', async () => {
+    userMocks.verifyApiKey.mockResolvedValue({
+      id: 'user_outsider',
+      username: 'outsider',
+      role: 'user',
+    });
+    workspaceMocks.getWorkspaceUser.mockResolvedValue(null as any);
+
+    const httpServer = createServer();
+    websocket.initSocketio(httpServer);
+    const port = await listen(httpServer);
+
+    try {
+      const packet = await connectNamespace(port, 'sk_outsider');
+      expect(packet).toContain(`44/${workspaceId},`);
+      expect(packet).toContain('Forbidden');
+      expect(workspaceMocks.getWorkspaceUser).toHaveBeenCalledWith(
+        workspaceId,
+        'user_outsider'
+      );
+    } finally {
+      httpServer.close();
+    }
+  });
+
+  test('allows workspace members connecting to /<workspaceId> namespace', async () => {
+    userMocks.verifyApiKey.mockResolvedValue({
+      id: 'user_member',
+      username: 'member',
+      role: 'user',
+    });
+    workspaceMocks.getWorkspaceUser.mockResolvedValue({ role: 'readOnly' });
+
+    const httpServer = createServer();
+    websocket.initSocketio(httpServer);
+    const port = await listen(httpServer);
+
+    try {
+      const packet = await connectNamespace(port, 'sk_member');
+      expect(packet).toContain(`40/${workspaceId},`);
+      expect(workspaceMocks.getWorkspaceUser).toHaveBeenCalledWith(
+        workspaceId,
+        'user_member'
+      );
+    } finally {
+      httpServer.close();
+    }
+  });
+});

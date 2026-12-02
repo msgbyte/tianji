@@ -7,10 +7,34 @@ import {
 import fs from 'fs-extra';
 import { libraryPath } from '../utils/lib.js';
 import { getIpAddress, getLocation } from '../utils/detect.js';
+import { isCuid } from '../utils/common.js';
 
 export const serverStatusRouter = Router();
 
 const installScript = fs.readFileSync(libraryPath.installScript);
+const SHELL_UNSAFE_URL_PATTERN = /["'`$\\;|&<>(){}\s\x00-\x1f\x7f]/;
+
+function isValidInstallServerUrl(rawUrl: string): boolean {
+  if (!rawUrl || SHELL_UNSAFE_URL_PATTERN.test(rawUrl)) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return false;
+    }
+    if (SHELL_UNSAFE_URL_PATTERN.test(parsed.href)) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 serverStatusRouter.post(
   '/report',
@@ -50,9 +74,24 @@ serverStatusRouter.get(
   validate(param('workspaceId').isString()),
   async (req, res) => {
     const { workspaceId } = req.params;
-    const queryUrl = req.query.url ? String(req.query.url) : undefined;
+    if (!isCuid(workspaceId)) {
+      res.status(400).json({ message: 'Invalid workspaceId' });
+      return;
+    }
 
-    const server = queryUrl || `${req.protocol}://${req.get('Host')}`;
+    if (req.query.url !== undefined && typeof req.query.url !== 'string') {
+      res.status(400).json({ message: 'Invalid server url' });
+      return;
+    }
+
+    const queryUrl = req.query.url ? String(req.query.url) : undefined;
+    const host = req.get('Host');
+    const server = queryUrl || (host ? `${req.protocol}://${host}` : '');
+
+    if (!isValidInstallServerUrl(server)) {
+      res.status(400).json({ message: 'Invalid server url' });
+      return;
+    }
 
     res
       .setHeader('Content-Type', 'text/plain')

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   OpenApiMetaInfo,
   router,
-  workspaceProcedure,
+  workspaceAdminProcedure,
 } from '../trpc.js';
 import { OPENAPI_TAG } from '../../utils/const.js';
 import { WorkspaceAuditLogModelSchema } from '../../prisma/zod/index.js';
@@ -11,7 +11,7 @@ import { fetchDataByCursor } from '../../utils/prisma.js';
 import { OpenApiMeta } from 'trpc-to-openapi';
 
 export const auditLogRouter = router({
-  fetchByCursor: workspaceProcedure
+  fetchByCursor: workspaceAdminProcedure
     .meta(
       buildAuditLogOpenapi({
         method: 'GET',

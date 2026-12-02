@@ -149,3 +149,48 @@ describe('POST /report', () => {
     expect(mocks.recordServerStatus).not.toHaveBeenCalled();
   });
 });
+
+describe('GET /:workspaceId/install.sh', () => {
+  const validWorkspaceId = 'clnzoxcy10001vy2ohi4obbi0';
+
+  test('renders install script for valid cuid workspaceId and https url', async () => {
+    const response = await request(createApp())
+      .get(`/${validWorkspaceId}/install.sh`)
+      .query({ url: 'https://tianji.example.com:8443' });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toBe(
+      `echo https://tianji.example.com:8443 ${validWorkspaceId}`
+    );
+  });
+
+  test.each(['not-a-cuid', 'abc";id;#', '$(id)', 'a'])(
+    'rejects invalid workspaceId %s with 400',
+    async (badWorkspaceId) => {
+      const response = await request(createApp())
+        .get(`/${encodeURIComponent(badWorkspaceId)}/install.sh`)
+        .query({ url: 'https://tianji.example.com' });
+
+      expect(response.status).toBe(400);
+      expect(response.body.message).toBe('Invalid workspaceId');
+    }
+  );
+
+  test.each([
+    'https://example.com";id;#',
+    'https://example.com/$(whoami)',
+    'https://example.com/`id`',
+    'https://example.com/a;rm -rf /',
+    'https://example.com/a\nid',
+    'https://example.com\\test',
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+  ])('rejects unsafe url %s with 400', async (badUrl) => {
+    const response = await request(createApp())
+      .get(`/${validWorkspaceId}/install.sh`)
+      .query({ url: badUrl });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toBe('Invalid server url');
+  });
+});

@@ -10,6 +10,8 @@ import {
 import { auth } from '../middleware/authjs.js';
 import { INIT_ADMIN_USER_ID } from '../utils/const.js';
 import { last } from 'lodash-es';
+import { getWorkspaceUser } from '../model/workspace.js';
+import { ROLES } from '@tianji/shared';
 
 interface HtmlEditorChatMetadata {
   currentHtmlCode?: string;
@@ -51,6 +53,23 @@ pageRouter.post('/:workspaceId/chat', auth(), async (req, res) => {
   };
 
   const workspaceId = req.params.workspaceId;
+  const userId = req.user?.id;
+  if (!userId) {
+    res.status(401).end('Unauthorized');
+    return;
+  }
+
+  const workspaceUser = await getWorkspaceUser(workspaceId, userId);
+  if (
+    !workspaceUser ||
+    ![ROLES.owner, ROLES.admin, ROLES.write].includes(
+      workspaceUser.role as ROLES
+    )
+  ) {
+    res.status(403).end('Forbidden');
+    return;
+  }
+
   const model = openai(env.openai.modelName);
   const metadata = last(messages)?.metadata as
     | HtmlEditorChatMetadata

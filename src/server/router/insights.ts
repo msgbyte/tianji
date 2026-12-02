@@ -12,6 +12,8 @@ import { INIT_ADMIN_USER_ID } from '../utils/const.js';
 import { get, last } from 'lodash-es';
 import { getWarehouseScopes } from '../model/insights/warehouse/utils.js';
 import { prisma } from '../model/_client.js';
+import { getWorkspaceUser } from '../model/workspace.js';
+import { ROLES } from '@tianji/shared';
 
 interface WarehouseChatMetadata {
   scopes: Array<{
@@ -56,6 +58,23 @@ insightsRouter.post('/:workspaceId/chat', auth(), async (req, res) => {
     systemPrompt?: string;
   };
   const workspaceId = req.params.workspaceId;
+  const userId = req.user?.id;
+  if (!userId) {
+    res.status(401).end('Unauthorized');
+    return;
+  }
+
+  const workspaceUser = await getWorkspaceUser(workspaceId, userId);
+  if (
+    !workspaceUser ||
+    ![ROLES.owner, ROLES.admin, ROLES.write].includes(
+      workspaceUser.role as ROLES
+    )
+  ) {
+    res.status(403).end('Forbidden');
+    return;
+  }
+
   const model = openai(env.openai.modelName);
   const metadata = last(messages)?.metadata as WarehouseChatMetadata;
   const scopes = get(metadata, 'scopes', []);
@@ -84,8 +103,11 @@ insightsRouter.post('/:workspaceId/chat', auth(), async (req, res) => {
 
     // Get the database connection URL
     const databaseId = Array.from(databaseIds)[0];
-    const database = await prisma.warehouseDatabase.findUnique({
-      where: { id: databaseId },
+    const database = await prisma.warehouseDatabase.findFirst({
+      where: {
+        id: databaseId,
+        workspaceId,
+      },
       select: { connectionUri: true },
     });
 

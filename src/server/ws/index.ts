@@ -985,10 +985,13 @@ export function initSocketio(httpServer: HTTPServer) {
           );
         }
 
+        const workspaceId = socket.nsp.name.replace(/^\//, '');
+        if (!user.id || !(await getWorkspaceUser(workspaceId, user.id))) {
+          throw new Error('Forbidden');
+        }
+
         socket.data.user = user;
         socket.data.token = token;
-
-        const workspaceId = socket.nsp.name.replace(/^\//, '');
         socket.data.workspaceId = workspaceId;
 
         next();
