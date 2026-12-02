@@ -1,6 +1,12 @@
 import { TRPCError } from '@trpc/server';
+import dayjs from 'dayjs';
 import { prisma } from '../_client.js';
 import { getDateQuery } from '../../utils/prisma.js';
+import { EVENT_TYPE } from '../../utils/const.js';
+import { env } from '../../utils/env.js';
+import { logger } from '../../utils/logger.js';
+import { clickhouse } from '../../clickhouse/index.js';
+import { clickhouseHealthManager } from '../../clickhouse/health.js';
 import {
   getWebsiteOnlineUserCount,
   getWebsitePageviewMetrics,
@@ -20,6 +26,7 @@ import {
   resolveVisitorMapWindow,
   VISITOR_MAP_MAX_GEO_NODES,
   VISITOR_MAP_MAX_RECENT_SESSIONS,
+  type VisitorMapWindow,
 } from './shared.js';
 
 interface WebsiteGeoClusterRow {
@@ -65,6 +72,168 @@ interface WebsiteRecentRow {
   referrerDomain: string | null;
   utmSource: string | null;
   createdAt: Date;
+}
+
+interface WebsiteSessionBreakdownRow {
+  dimension: 'country' | 'browser';
+  x: string | null;
+  y: bigint;
+}
+
+function getClickHouseRhythmDateExpr(unit: VisitorMapWindow['unit']): string {
+  switch (unit) {
+    case 'minute':
+      return "formatDateTime(toStartOfMinute(createdAt, {timezone:String}), '%Y-%m-%d %H:%M:00', {timezone:String})";
+    case 'hour':
+      return "formatDateTime(toStartOfHour(createdAt, {timezone:String}), '%Y-%m-%d %H:00:00', {timezone:String})";
+    default:
+      return "formatDateTime(toStartOfDay(createdAt, {timezone:String}), '%Y-%m-%d', {timezone:String})";
+  }
+}
+
+async function getWebsiteRhythmRows(params: {
+  websiteId: string;
+  startDate: Date;
+  endDate: Date;
+  unit: VisitorMapWindow['unit'];
+  timezone: string;
+  preferClickHouse: boolean;
+}): Promise<{ date: string; count: number }[]> {
+  const {
+    websiteId,
+    startDate,
+    endDate,
+    unit,
+    timezone,
+    preferClickHouse,
+  } = params;
+
+  if (
+    preferClickHouse &&
+    env.clickhouse.enable &&
+    clickhouseHealthManager.isClickHouseHealthy()
+  ) {
+    try {
+      const chTimezone =
+        !timezone.trim() || timezone.trim().toLowerCase() === 'utc'
+          ? 'UTC'
+          : timezone.trim();
+      const dateExpr = getClickHouseRhythmDateExpr(unit);
+      const result = await clickhouse.query({
+        query: `
+          SELECT
+            ${dateExpr} AS date,
+            count() AS count
+          FROM WebsiteEvent
+          WHERE websiteId = {websiteId:String}
+            AND createdAt >= toDateTime64({start:String}, 3, 'UTC')
+            AND createdAt <= toDateTime64({end:String}, 3, 'UTC')
+          GROUP BY date
+          ORDER BY date
+        `,
+        query_params: {
+          websiteId,
+          timezone: chTimezone,
+          start: dayjs(startDate).utc().format('YYYY-MM-DD HH:mm:ss.SSS'),
+          end: dayjs(endDate).utc().format('YYYY-MM-DD HH:mm:ss.SSS'),
+        },
+      });
+      const json = await result.json<{ date: string; count: string | number }>();
+      return (json?.data ?? []).map((row) => ({
+        date: String(row.date),
+        count: Number(row.count) || 0,
+      }));
+    } catch (error) {
+      logger.warn(
+        `ClickHouse getWebsiteRhythmRows failed, falling back to PostgreSQL: ${error}`
+      );
+      clickhouseHealthManager.forceHealthCheck().catch(() => {});
+    }
+  }
+
+  const rows = await prisma.$queryRaw<{ date: string; count: bigint }[]>`
+    SELECT
+      ${getDateQuery('"WebsiteEvent"."createdAt"', unit, timezone)} AS date,
+      COUNT(*) AS count
+    FROM "WebsiteEvent"
+    WHERE "websiteId" = ${websiteId}
+      AND "createdAt" >= ${startDate}
+      AND "createdAt" <= ${endDate}
+    GROUP BY 1
+    ORDER BY 1
+  `;
+
+  return rows.map((row) => ({
+    date: row.date,
+    count: Number(row.count),
+  }));
+}
+
+async function getWebsiteSessionBreakdowns(params: {
+  websiteId: string;
+  effectiveStartDate: Date;
+  endDate: Date;
+  filters: {
+    startDate: Date;
+    endDate: Date;
+    timezone: string;
+    unit: VisitorMapWindow['unit'];
+  };
+}): Promise<{
+  countryRows: { x: string; y: number }[];
+  browserRows: { x: string; y: number }[];
+}> {
+  const { websiteId, effectiveStartDate, endDate, filters } = params;
+
+  if (env.clickhouse.enable && clickhouseHealthManager.isClickHouseHealthy()) {
+    const [countryRows, browserRows] = await Promise.all([
+      getWebsiteSessionMetrics(websiteId, 'country', filters),
+      getWebsiteSessionMetrics(websiteId, 'browser', filters),
+    ]);
+    return { countryRows, browserRows };
+  }
+
+  // Deduplicate active (sessionId, visitorId) pairs before joining WebsiteSession
+  // so both country and browser breakdowns share a single WebsiteEvent scan.
+  const rows = await prisma.$queryRaw<WebsiteSessionBreakdownRow[]>`
+    WITH active_visitors AS (
+      SELECT DISTINCT
+        "sessionId",
+        COALESCE("distinctId", "sessionId") AS "visitorId"
+      FROM "WebsiteEvent"
+      WHERE "websiteId" = ${websiteId}
+        AND "createdAt" >= ${effectiveStartDate}
+        AND "createdAt" <= ${endDate}
+        AND "eventType" = ${EVENT_TYPE.pageView}
+    )
+    SELECT
+      CASE WHEN GROUPING(s."country") = 0 THEN 'country' ELSE 'browser' END AS "dimension",
+      CASE WHEN GROUPING(s."country") = 0 THEN s."country" ELSE s."browser" END AS "x",
+      COUNT(DISTINCT v."visitorId") AS "y"
+    FROM active_visitors v
+    JOIN "WebsiteSession" s ON s."id" = v."sessionId"
+    GROUP BY GROUPING SETS ((s."country"), (s."browser"))
+  `;
+
+  const countryRows: { x: string; y: number }[] = [];
+  const browserRows: { x: string; y: number }[] = [];
+
+  for (const row of rows) {
+    if (!row.x) {
+      continue;
+    }
+    const item = { x: row.x, y: Number(row.y) };
+    if (row.dimension === 'country') {
+      countryRows.push(item);
+    } else {
+      browserRows.push(item);
+    }
+  }
+
+  countryRows.sort((a, b) => b.y - a.y);
+  browserRows.sort((a, b) => b.y - a.y);
+
+  return { countryRows, browserRows };
 }
 
 export async function getWebsiteVisitorMapHud(params: {
@@ -114,143 +283,120 @@ export async function getWebsiteVisitorMapHud(params: {
     rhythmRows,
     geoClusterRows,
     recentRows,
-    countryRows,
+    { countryRows, browserRows },
     pageRows,
-    browserRows,
   ] = await Promise.all([
     getWebsiteOnlineUserCount(websiteId),
     getWorkspaceWebsiteStats(websiteId, filters),
-    prisma.$queryRaw<{ date: string; count: bigint }[]>`
-      SELECT
-        ${getDateQuery('"WebsiteEvent"."createdAt"', window.unit, timezone)} AS date,
-        COUNT(*) AS count
-      FROM "WebsiteEvent"
-      WHERE "websiteId" = ${websiteId}
-        AND "createdAt" >= ${effectiveStartDate}
-        AND "createdAt" <= ${window.endDate}
-      GROUP BY 1
-      ORDER BY 1
-    `,
+    getWebsiteRhythmRows({
+      websiteId,
+      startDate: effectiveStartDate,
+      endDate: window.endDate,
+      unit: window.unit,
+      timezone,
+      preferClickHouse: range !== 'live',
+    }),
     prisma.$queryRaw<WebsiteGeoClusterRow[]>`
       WITH active_events AS (
-        SELECT DISTINCT ON ("sessionId")
+        SELECT
           "sessionId",
-          "urlPath",
-          "referrerDomain",
-          "utmSource",
-          "createdAt" AS "lastEventAt"
+          MAX("createdAt") AS "lastEventAt"
         FROM "WebsiteEvent"
         WHERE "websiteId" = ${websiteId}
           AND "createdAt" >= ${effectiveStartDate}
           AND "createdAt" <= ${window.endDate}
-        ORDER BY "sessionId", "createdAt" DESC
+        GROUP BY "sessionId"
       ),
-      candidate_session_ids AS (
-        SELECT "sessionId" AS "id" FROM active_events
-        UNION
-        SELECT "id"
-        FROM "WebsiteSession"
-        WHERE "websiteId" = ${websiteId}
-          AND "createdAt" >= ${effectiveStartDate}
-          AND "createdAt" <= ${window.endDate}
-          AND "latitude" IS NOT NULL
-          AND "longitude" IS NOT NULL
-      ),
-      geo_sessions AS (
+      window_sessions AS (
         SELECT
+          s."id",
           ROUND(CAST(s."latitude" AS numeric), 2)::double precision AS "latBucket",
           ROUND(CAST(s."longitude" AS numeric), 2)::double precision AS "lngBucket",
-          s."latitude",
-          s."longitude",
-          s."country",
-          s."subdivision1",
-          s."city",
-          s."accuracyRadius",
-          s."ip",
-          s."browser",
-          s."os",
-          s."osVersion",
-          s."device",
-          s."screen",
-          s."language",
-          e."urlPath",
-          e."referrerDomain",
-          e."utmSource",
-          COALESCE(e."lastEventAt", s."createdAt") AS "activityAt"
-        FROM candidate_session_ids cs
-        JOIN "WebsiteSession" s ON s."id" = cs."id"
-        LEFT JOIN active_events e ON e."sessionId" = s."id"
+          COALESCE(s."country", '') AS "countryKey",
+          COALESCE(s."city", '') AS "cityKey",
+          e."lastEventAt" AS "activityAt"
+        FROM active_events e
+        JOIN "WebsiteSession" s ON s."id" = e."sessionId"
         WHERE s."websiteId" = ${websiteId}
           AND s."latitude" IS NOT NULL
           AND s."longitude" IS NOT NULL
+        UNION ALL
+        SELECT
+          s."id",
+          ROUND(CAST(s."latitude" AS numeric), 2)::double precision AS "latBucket",
+          ROUND(CAST(s."longitude" AS numeric), 2)::double precision AS "lngBucket",
+          COALESCE(s."country", '') AS "countryKey",
+          COALESCE(s."city", '') AS "cityKey",
+          s."createdAt" AS "activityAt"
+        FROM "WebsiteSession" s
+        WHERE s."websiteId" = ${websiteId}
+          AND s."createdAt" >= ${effectiveStartDate}
+          AND s."createdAt" <= ${window.endDate}
+          AND s."latitude" IS NOT NULL
+          AND s."longitude" IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1
+            FROM active_events e
+            WHERE e."sessionId" = s."id"
+          )
       ),
-      clustered AS (
+      top_clusters AS (
         SELECT
           "latBucket",
           "lngBucket",
-          COALESCE("country", '') AS "countryKey",
-          COALESCE("city", '') AS "cityKey",
+          "countryKey",
+          "cityKey",
           COUNT(*) AS "sessionCount",
           COUNT(*) FILTER (WHERE "activityAt" >= ${window.onlineStartDate}) AS "onlineCount",
-          MAX("activityAt") AS "latestAt"
-        FROM geo_sessions
+          MAX("activityAt") AS "latestAt",
+          split_part(
+            MAX(to_char("activityAt" AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') || '|' || "id"::text),
+            '|',
+            2
+          )::uuid AS "latestSessionId"
+        FROM window_sessions
         GROUP BY 1, 2, 3, 4
-      ),
-      latest_sample AS (
-        SELECT DISTINCT ON ("latBucket", "lngBucket", COALESCE("country", ''), COALESCE("city", ''))
-          "latBucket",
-          "lngBucket",
-          COALESCE("country", '') AS "countryKey",
-          COALESCE("city", '') AS "cityKey",
-          "latitude",
-          "longitude",
-          "country",
-          "subdivision1",
-          "city",
-          "accuracyRadius",
-          "ip",
-          "browser",
-          "os",
-          "osVersion",
-          "device",
-          "screen",
-          "language",
-          "urlPath",
-          "referrerDomain",
-          "utmSource"
-        FROM geo_sessions
-        ORDER BY "latBucket", "lngBucket", COALESCE("country", ''), COALESCE("city", ''), "activityAt" DESC
+        ORDER BY "sessionCount" DESC, "latestAt" DESC
+        LIMIT ${VISITOR_MAP_MAX_GEO_NODES}
       )
       SELECT
         c."latBucket",
         c."lngBucket",
-        l."latitude",
-        l."longitude",
-        l."country",
-        l."subdivision1",
-        l."city",
-        l."accuracyRadius",
-        l."ip",
-        l."browser",
-        l."os",
-        l."osVersion",
-        l."device",
-        l."screen",
-        l."language",
-        l."urlPath",
-        l."referrerDomain",
-        l."utmSource",
+        s."latitude",
+        s."longitude",
+        s."country",
+        s."subdivision1",
+        s."city",
+        s."accuracyRadius",
+        s."ip",
+        s."browser",
+        s."os",
+        s."osVersion",
+        s."device",
+        s."screen",
+        s."language",
+        ev."urlPath",
+        ev."referrerDomain",
+        ev."utmSource",
         c."sessionCount",
         c."onlineCount",
         c."latestAt"
-      FROM clustered c
-      JOIN latest_sample l
-        ON c."latBucket" = l."latBucket"
-        AND c."lngBucket" = l."lngBucket"
-        AND c."countryKey" = l."countryKey"
-        AND c."cityKey" = l."cityKey"
+      FROM top_clusters c
+      JOIN "WebsiteSession" s ON s."id" = c."latestSessionId"
+      LEFT JOIN LATERAL (
+        SELECT
+          e."urlPath",
+          e."referrerDomain",
+          e."utmSource"
+        FROM "WebsiteEvent" e
+        WHERE e."websiteId" = ${websiteId}
+          AND e."sessionId" = c."latestSessionId"
+          AND e."createdAt" >= ${effectiveStartDate}
+          AND e."createdAt" <= ${window.endDate}
+        ORDER BY e."createdAt" DESC
+        LIMIT 1
+      ) ev ON TRUE
       ORDER BY c."sessionCount" DESC, c."latestAt" DESC
-      LIMIT ${VISITOR_MAP_MAX_GEO_NODES}
     `,
     prisma.$queryRaw<WebsiteRecentRow[]>`
       SELECT
@@ -280,9 +426,13 @@ export async function getWebsiteVisitorMapHud(params: {
       ORDER BY e."createdAt" DESC
       LIMIT ${VISITOR_MAP_MAX_RECENT_SESSIONS}
     `,
-    getWebsiteSessionMetrics(websiteId, 'country', filters),
+    getWebsiteSessionBreakdowns({
+      websiteId,
+      effectiveStartDate,
+      endDate: window.endDate,
+      filters,
+    }),
     getWebsitePageviewMetrics(websiteId, 'urlPath', filters),
-    getWebsiteSessionMetrics(websiteId, 'browser', filters),
   ]);
 
   const nodes: VisitorMapGeoNode[] = geoClusterRows.map((row) => ({
@@ -421,11 +571,7 @@ export async function getWebsiteVisitorMapHud(params: {
     },
     nodes,
     recentSessions,
-    rhythm: fillRhythmBuckets(
-      rhythmRows.map((row) => ({ date: row.date, count: Number(row.count) })),
-      window,
-      timezone
-    ),
+    rhythm: fillRhythmBuckets(rhythmRows, window, timezone),
     breakdowns: {
       countries: countriesBreakdown,
       secondary: pagesBreakdown,

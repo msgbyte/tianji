@@ -1150,6 +1150,134 @@ describe('websiteRouter.visitorMapHud', () => {
     expect(weekHud.rhythm).toHaveLength(7);
   });
 
+  test('picks the latest active session sample per cluster and includes returning or eventless sessions', async () => {
+    const workspace = await prisma.workspace.create({
+      data: { name: 'Visitor Map Cluster Sampling Workspace' },
+    });
+    workspaceId = workspace.id;
+    const website = await prisma.website.create({
+      data: {
+        name: 'Tianji Portal',
+        domain: 'portal.example.com',
+        workspaceId: workspace.id,
+      },
+    });
+
+    const nowMs = Date.now();
+    const tenDaysAgo = new Date(nowMs - 10 * 24 * 60 * 60 * 1000);
+    const twoDaysAgo = new Date(nowMs - 2 * 24 * 60 * 60 * 1000);
+    const oneDayAgo = new Date(nowMs - 24 * 60 * 60 * 1000);
+    const recentAt = new Date(nowMs - 2 * 60 * 1000);
+
+    const returningSessionId = randomUUID();
+    const newerClusterSessionId = randomUUID();
+    const eventlessSessionId = randomUUID();
+
+    await prisma.websiteSession.createMany({
+      data: [
+        {
+          id: returningSessionId,
+          websiteId: website.id,
+          hostname: website.domain,
+          browser: 'Chrome',
+          os: 'macOS',
+          device: 'desktop',
+          country: 'ES',
+          city: 'Madrid',
+          latitude: 40.4168,
+          longitude: -3.7038,
+          createdAt: tenDaysAgo,
+        },
+        {
+          id: newerClusterSessionId,
+          websiteId: website.id,
+          hostname: website.domain,
+          browser: 'Safari',
+          os: 'iOS',
+          device: 'mobile',
+          country: 'ES',
+          city: 'Madrid',
+          latitude: 40.4169,
+          longitude: -3.7039,
+          createdAt: twoDaysAgo,
+        },
+        {
+          id: eventlessSessionId,
+          websiteId: website.id,
+          hostname: website.domain,
+          browser: 'Firefox',
+          os: 'Linux',
+          device: 'desktop',
+          country: 'MX',
+          city: 'Monterrey',
+          latitude: 25.6866,
+          longitude: -100.3161,
+          createdAt: oneDayAgo,
+        },
+      ],
+    });
+
+    await prisma.websiteEvent.createMany({
+      data: [
+        {
+          id: createId(),
+          websiteId: website.id,
+          sessionId: returningSessionId,
+          urlPath: '/es/vuelta',
+          referrerDomain: 'news.example.es',
+          utmSource: 'boletin',
+          eventType: EVENT_TYPE.pageView,
+          createdAt: recentAt,
+        },
+        {
+          id: createId(),
+          websiteId: website.id,
+          sessionId: newerClusterSessionId,
+          urlPath: '/es/anterior',
+          eventType: EVENT_TYPE.pageView,
+          createdAt: twoDaysAgo,
+        },
+      ],
+    });
+
+    const caller = await createCaller();
+    const weekHud = await caller.visitorMapHud({
+      workspaceId: workspace.id,
+      websiteId: website.id,
+      range: '7d',
+      timezone: 'UTC',
+    });
+
+    expect(weekHud.nodes).toHaveLength(2);
+    expect(weekHud.nodes[0]).toMatchObject({
+      country: 'ES',
+      city: 'Madrid',
+      count: 2,
+      online: 1,
+      browser: 'Chrome',
+      urlPath: '/es/vuelta',
+      referrerDomain: 'news.example.es',
+      utmSource: 'boletin',
+    });
+    expect(weekHud.nodes[1]).toMatchObject({
+      country: 'MX',
+      city: 'Monterrey',
+      count: 1,
+      online: 0,
+      browser: 'Firefox',
+      urlPath: null,
+    });
+    expect(weekHud.breakdowns.countries).toEqual([
+      expect.objectContaining({ key: 'ES', count: 2 }),
+    ]);
+    expect(weekHud.breakdowns.tertiary).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'Chrome', count: 1 }),
+        expect.objectContaining({ key: 'Safari', count: 1 }),
+      ])
+    );
+  });
+
   test('rejects missing, deleted, and foreign websites', async () => {
     const workspace = await prisma.workspace.create({
       data: { name: 'Visitor Map Authorized Workspace' },
