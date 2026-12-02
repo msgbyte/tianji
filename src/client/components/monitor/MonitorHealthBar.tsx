@@ -110,7 +110,8 @@ export const MonitorHealthBar: React.FC<MonitorHealthBarProps> = React.memo(
 
     return (
       <div
-        className={cn('flex items-center', active === false && 'opacity-50')}
+        className="monitor-health-bar flex items-center"
+        data-active={String(active)}
       >
         {showPercent && (
           <span
@@ -119,6 +120,7 @@ export const MonitorHealthBar: React.FC<MonitorHealthBarProps> = React.memo(
               upPercent === 100 ? 'bg-green-400' : 'bg-amber-400',
               {
                 'min-w-[50px] text-sm': size === 'small',
+                'opacity-60': active === false,
               }
             )}
           >
@@ -126,7 +128,12 @@ export const MonitorHealthBar: React.FC<MonitorHealthBarProps> = React.memo(
           </span>
         )}
 
-        <div className="flex-1 overflow-hidden">
+        <div
+          className={cn(
+            'flex-1 overflow-hidden',
+            active === false && 'opacity-50'
+          )}
+        >
           <HealthBar
             className={cn('monitor-health-beats', props.healthBarClassName)}
             size={size}

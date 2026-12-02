@@ -406,6 +406,10 @@
   color: hsl(var(--foreground));
   font-size: 12px;
 }
+.workspace-shell .monitor-health-bar[data-active='false'] .monitor-health-percent {
+  opacity: 1;
+  color: hsl(var(--muted-foreground));
+}
 .workspace-shell .monitor-health-status {
   display: inline-flex;
   align-items: center;
