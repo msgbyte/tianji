@@ -14,6 +14,7 @@ type MetricsItemType = AppRouterOutput['website']['metrics'][number];
 interface MetricsTableProps {
   websiteId: string;
   variant?: 'table' | 'ranking';
+  pageSize?: number;
   title: [React.ReactNode, string];
   type:
     | 'url'
@@ -36,7 +37,16 @@ interface MetricsTableProps {
 }
 export const WebsiteMetricsTable: React.FC<MetricsTableProps> = React.memo(
   (props) => {
-    const { websiteId, title, type, startAt, endAt, variant = 'table' } = props;
+    const {
+      websiteId,
+      title,
+      type,
+      startAt,
+      endAt,
+      variant = 'table',
+      pageSize,
+    } = props;
+    const effectivePageSize = pageSize ?? (variant === 'ranking' ? 6 : 10);
     const workspaceId = useCurrentWorkspaceId();
     const { t } = useTranslation();
     const countryMap = useCountryMap();
@@ -99,8 +109,8 @@ export const WebsiteMetricsTable: React.FC<MetricsTableProps> = React.memo(
       {
         dataIndex: 'x',
         render: (value, item) => (
-          <div className="py-1">
-            <div className="mb-2 flex items-center justify-between gap-4">
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-4 leading-snug">
               <span className="min-w-0 truncate">{renderLabel(value)}</span>
               <span className="text-muted-foreground flex shrink-0 gap-2 text-[11px] tabular-nums">
                 <span>{formatNumber(item.y)}</span>
@@ -134,7 +144,7 @@ export const WebsiteMetricsTable: React.FC<MetricsTableProps> = React.memo(
           dataSource={metrics}
           columns={variant === 'ranking' ? rankingColumns : columns}
           pagination={{
-            pageSize: 10,
+            pageSize: effectivePageSize,
             hideOnSinglePage: true,
             showSizeChanger: false,
           }}

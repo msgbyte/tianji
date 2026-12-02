@@ -395,11 +395,41 @@
 .workspace-shell .website-metric-ranking .ant-table {
   background: transparent;
 }
-.workspace-shell .dashboard-panel .website-metric-ranking .ant-table-cell {
-  padding: 7px 0;
+.workspace-shell
+  .dashboard-panel
+  .website-metric-ranking
+  .ant-table.ant-table-small
+  .ant-table-tbody
+  > tr
+  > td {
+  padding: 5px 0;
   border-bottom: 0;
   background: transparent;
   font-size: 11px;
+}
+.workspace-shell
+  .dashboard-panel
+  .website-metric-ranking
+  .ant-table.ant-table-small
+  .ant-table-tbody
+  > tr:first-child
+  > td {
+  padding-top: 0;
+}
+.workspace-shell
+  .dashboard-panel
+  .website-metric-ranking
+  .ant-table.ant-table-small
+  .ant-table-tbody
+  > tr:last-child
+  > td {
+  padding-bottom: 0;
+}
+.workspace-shell
+  .dashboard-panel
+  .website-metric-ranking
+  .ant-table-pagination.ant-pagination {
+  margin: 12px 0 0;
 }
 .workspace-shell .monitor-health-percent {
   background: transparent;

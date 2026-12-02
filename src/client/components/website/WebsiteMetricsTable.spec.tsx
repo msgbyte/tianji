@@ -48,3 +48,32 @@ it.each(['table', 'ranking'] as const)(
     expect(screen.queryByText(/NaN|Infinity/)).toBeNull();
   }
 );
+
+it('defaults ranking tables to 6 rows per page and table variant to 10 rows', () => {
+  metrics.data = Array.from({ length: 12 }, (_, index) => ({
+    x: `site-${index + 1}.example`,
+    y: 12 - index,
+  }));
+
+  const baseProps = {
+    websiteId: 'site-1',
+    type: 'referrer' as const,
+    title: ['Source', 'Views'] as [string, string],
+    startAt: 0,
+    endAt: 1,
+  };
+
+  const { rerender } = render(
+    <WebsiteMetricsTable {...baseProps} variant="ranking" />
+  );
+  expect(screen.getByText('site-6.example')).toBeVisible();
+  expect(screen.queryByText('site-7.example')).toBeNull();
+
+  rerender(<WebsiteMetricsTable {...baseProps} variant="ranking" pageSize={5} />);
+  expect(screen.getByText('site-5.example')).toBeVisible();
+  expect(screen.queryByText('site-6.example')).toBeNull();
+
+  rerender(<WebsiteMetricsTable {...baseProps} variant="table" />);
+  expect(screen.getByText('site-10.example')).toBeVisible();
+  expect(screen.queryByText('site-11.example')).toBeNull();
+});
