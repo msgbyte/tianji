@@ -39,16 +39,16 @@ export const AIGatewayLogDetail: React.FC<AIGatewayLogDetailProps> = React.memo(
           {item.finishReason ? (
             <AIGatewayFinishReason finishReason={item.finishReason} />
           ) : (
-            <span className="opacity-40">-</span>
+            <span className="text-muted-foreground">-</span>
           )}
         </SheetDataSection>
 
         <SheetDataSection label={t('Model')}>
-          {item.modelName ?? <span className="opacity-40">(null)</span>}
+          {item.modelName ?? <span className="text-muted-foreground">(null)</span>}
         </SheetDataSection>
 
         <SheetDataSection label={t('User')}>
-          {item.userId ?? <span className="opacity-40">-</span>}
+          {item.userId ?? <span className="text-muted-foreground">-</span>}
         </SheetDataSection>
 
         <SheetDataSection label={t('Created At')}>
@@ -56,7 +56,7 @@ export const AIGatewayLogDetail: React.FC<AIGatewayLogDetailProps> = React.memo(
         </SheetDataSection>
 
         <SheetDataSection label={t('Price')}>
-          <span className="mr-1 opacity-60">$</span>
+          <span className="text-muted-foreground mr-1">$</span>
           {item.price}
         </SheetDataSection>
 
@@ -291,7 +291,7 @@ function getMessageImageUrls(messages: any): string[] {
 
 function renderNullableTiming(value: number, suffix: string) {
   if (value === -1) {
-    return <span className="opacity-40">(null)</span>;
+    return <span className="text-muted-foreground">(null)</span>;
   }
 
   return `${value} ${suffix}`;
@@ -299,7 +299,7 @@ function renderNullableTiming(value: number, suffix: string) {
 
 function renderOutputTpsText(tpot: number) {
   if (tpot <= 0) {
-    return <span className="opacity-40">(null)</span>;
+    return <span className="text-muted-foreground">(null)</span>;
   }
 
   return `${(1000 / tpot).toFixed(2)} token/s`;

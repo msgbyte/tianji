@@ -380,7 +380,7 @@ function PageComponent() {
 
                   <SheetDataSection label={t('Category')}>
                     {selectedItem.aiCategory ?? (
-                      <span className="opacity-40">(null)</span>
+                      <span className="text-muted-foreground">(null)</span>
                     )}
                   </SheetDataSection>
 

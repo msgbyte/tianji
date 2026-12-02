@@ -229,7 +229,7 @@ function AIRouterLogRow({
             {finalGatewayName}
           </Link>
         ) : (
-          <span className="opacity-40">-</span>
+          <span className="text-muted-foreground">-</span>
         )}
       </TableCell>
       <TableCell className="max-w-[180px] truncate">
@@ -247,7 +247,7 @@ function AIRouterLogRow({
             {item.finalGatewayLogId}
           </button>
         ) : (
-          <span className="opacity-40">-</span>
+          <span className="text-muted-foreground">-</span>
         )}
       </TableCell>
       <TableCell className="text-right">{item.duration}ms</TableCell>

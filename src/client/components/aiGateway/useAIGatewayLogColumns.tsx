@@ -14,7 +14,7 @@ const columnHelper = createColumnHelper<AIGatewayLogItem>();
 // Generic render function for fields that should show "(null)" when value is -1
 const renderNullableValue = (value: number) => {
   if (value === -1) {
-    return <span className="text-muted-foreground opacity-50">(null)</span>;
+    return <span className="text-muted-foreground">(null)</span>;
   }
   return value;
 };
@@ -59,7 +59,7 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
           const val = props.getValue();
           if (!val) {
             return (
-              <span className="text-muted-foreground opacity-50">-</span>
+              <span className="text-muted-foreground">-</span>
             );
           }
           return val;
@@ -76,7 +76,7 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
           const val = props.getValue();
           if (!val) {
             return (
-              <span className="text-muted-foreground opacity-50">-</span>
+              <span className="text-muted-foreground">-</span>
             );
           }
           return val.substring(0, 8);
@@ -97,7 +97,7 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
           const val = props.getValue();
           if (!val) {
             return (
-              <span className="text-muted-foreground opacity-50">-</span>
+              <span className="text-muted-foreground">-</span>
             );
           }
           return <AIGatewayFinishReason finishReason={val} />;
@@ -145,7 +145,7 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
           const value = props.getValue();
           if (!value) {
             return (
-              <span className="text-muted-foreground opacity-50">(null)</span>
+              <span className="text-muted-foreground">(null)</span>
             );
           }
           return value;
