@@ -378,6 +378,17 @@
   font-size: 13px;
   font-weight: 600;
 }
+.dashboard-chart-panel {
+  display: flex;
+  flex-direction: column;
+}
+.dashboard-chart-frame {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 220px;
+}
 .dashboard-chart linearGradient stop:first-child {
   stop-opacity: 0.12;
 }
@@ -557,6 +568,9 @@
   }
   .dashboard-metrics .metric-value {
     font-size: 24px;
+  }
+  .dashboard-chart-frame {
+    min-height: 130px;
   }
   .dashboard-chart {
     height: 130px;

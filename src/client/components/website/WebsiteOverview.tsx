@@ -193,17 +193,19 @@ export const WebsiteOverview: React.FC<{
       </div>
       {stats && <MetricsBar stats={stats} />}
       <div className="dashboard-grid">
-        <section className="dashboard-panel">
+        <section className="dashboard-panel dashboard-chart-panel">
           <h2>{t('Traffic over time')}</h2>
-          <TimeEventChart
-            className="dashboard-chart aspect-auto h-[214px] w-full"
-            data={chartData}
-            unit={unit}
-            chartConfig={{
-              pv: { label: t('Page views'), color: '#0d9488' },
-              uv: { label: t('Visitors'), color: '#94a3b8' },
-            }}
-          />
+          <div className="dashboard-chart-frame">
+            <TimeEventChart
+              className="dashboard-chart absolute inset-0 aspect-auto h-full w-full"
+              data={chartData}
+              unit={unit}
+              chartConfig={{
+                pv: { label: t('Page views'), color: '#0d9488' },
+                uv: { label: t('Visitors'), color: '#94a3b8' },
+              }}
+            />
+          </div>
         </section>
         <section className="dashboard-panel dashboard-referrers">
           <h2>{t('Top referrers')}</h2>
