@@ -1,7 +1,9 @@
+import dns from 'node:dns/promises';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import axios from 'axios';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { runCodeInVM2 } from './sandbox-vm2.js';
 
@@ -65,6 +67,7 @@ function expectCreatedWorkerTempFilesRemoved(previousIdCount: number) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const id of nanoidState.ids) {
     rmSync(getWorkerTempFilePath(id), { force: true });
   }
@@ -102,26 +105,55 @@ describe('runCodeInVM2', () => {
     ).rejects.toThrow(/code generation|eval|function/i);
   });
 
-  test('exposes the request helper without making a real network call', async () => {
+  test('proxies safe requests through host SSRF guard without making a real network call', async () => {
+    vi.spyOn(dns, 'lookup').mockResolvedValueOnce([
+      { address: '93.184.216.34', family: 4 },
+    ] as any);
+    const requestSpy = vi.spyOn(axios, 'request').mockResolvedValueOnce({
+      data: { ok: true, url: 'https://example.test/resource' },
+      status: 299,
+      statusText: 'OK',
+      headers: { 'x-test': 'yes' },
+      config: {},
+    } as any);
+
     const result = await runCodeInVM2(`
       request({
         url: 'https://example.test/resource',
-        adapter: async (config) => ({
-          data: { ok: true, url: config.url },
-          status: 299,
-          statusText: 'OK',
-          headers: { 'x-test': 'yes' },
-          config,
-          request: {}
-        })
+        maxRedirects: 5
       })
     `);
 
+    expect(requestSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://example.test/resource',
+        maxRedirects: 0,
+        proxy: false,
+      })
+    );
     expect(result.result).toEqual({
       data: { ok: true, url: 'https://example.test/resource' },
       headers: { 'x-test': 'yes' },
       status: 299,
     });
+  });
+
+  test('blocks SSRF targets and dangerous axios options inside VM2 request()', async () => {
+    await expect(
+      runCodeInVM2(`request({ url: 'http://169.254.169.254/latest/meta-data/' })`)
+    ).rejects.toThrow(/public IP address/i);
+
+    await expect(
+      runCodeInVM2(
+        `request({ url: 'https://example.test/resource', socketPath: '/var/run/docker.sock' })`
+      )
+    ).rejects.toThrow(/socketPath/i);
+
+    await expect(
+      runCodeInVM2(
+        `request({ url: 'https://example.test/resource', adapter: async () => ({}) })`
+      )
+    ).rejects.toThrow(/adapter/i);
   });
 
   test('applies the configured buffer allocation limit', async () => {

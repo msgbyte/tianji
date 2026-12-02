@@ -10,7 +10,10 @@ const largeBody = ('x'.repeat(80) + '\n').repeat(300000);
 let server: http.Server;
 let baseUrl: string;
 
+const originalAllowPrivate = process.env.ALLOW_PRIVATE_NETWORK_REQUESTS;
+
 beforeAll(async () => {
+  process.env.ALLOW_PRIVATE_NETWORK_REQUESTS = 'true';
   server = http.createServer((req, res) => {
     if (req.url?.startsWith('/large')) {
       res.end(largeBody);
@@ -24,6 +27,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (originalAllowPrivate === undefined) {
+    delete process.env.ALLOW_PRIVATE_NETWORK_REQUESTS;
+  } else {
+    process.env.ALLOW_PRIVATE_NETWORK_REQUESTS = originalAllowPrivate;
+  }
   await new Promise((resolve) => server.close(resolve));
 });
 

@@ -1,6 +1,11 @@
 import * as http from 'http';
 import * as https from 'https';
 import * as url from 'url';
+import {
+  createSafeLookup,
+  SsrfBlockedError,
+  validateOutboundUrl,
+} from './ssrf.js';
 
 /**
  * Timing information for HTTP requests
@@ -153,7 +158,7 @@ export async function timedFetch<T = unknown>(
         httpsAgent
       );
     } catch (error) {
-      if (attempts >= maxAttempts) {
+      if (error instanceof SsrfBlockedError || attempts >= maxAttempts) {
         throw error;
       }
       // Simple retry delay
@@ -179,23 +184,17 @@ async function makeRequest<T>(
   httpsAgent?: https.Agent,
   redirectCount: number = 0
 ): Promise<TimedResponse<T>> {
+  // Validate protocol, hostname, and resolved IP addresses before opening a socket
+  const parsedUrl = await validateOutboundUrl(requestUrl);
+
+  // Add search params to URL
+  if (searchParams) {
+    Object.entries(searchParams).forEach(([key, value]) => {
+      parsedUrl.searchParams.set(key, String(value));
+    });
+  }
+
   return new Promise((resolve, reject) => {
-    // Parse URL
-    let parsedUrl: url.URL;
-    try {
-      parsedUrl = new url.URL(requestUrl);
-    } catch (error) {
-      reject(new Error(`Invalid URL: ${requestUrl}`));
-      return;
-    }
-
-    // Add search params to URL
-    if (searchParams) {
-      Object.entries(searchParams).forEach(([key, value]) => {
-        parsedUrl.searchParams.set(key, String(value));
-      });
-    }
-
     const isHttps = parsedUrl.protocol === 'https:';
     const httpModule = isHttps ? https : http;
 
@@ -236,6 +235,7 @@ async function makeRequest<T>(
       method: method.toUpperCase(),
       headers: requestHeaders,
       timeout,
+      lookup: createSafeLookup(),
     };
 
     // Add agent if provided
@@ -261,7 +261,10 @@ async function makeRequest<T>(
           return;
         }
 
-        const redirectUrl = url.resolve(requestUrl, res.headers.location);
+        const redirectUrl = new url.URL(
+          res.headers.location,
+          parsedUrl
+        ).toString();
         makeRequest<T>(
           redirectUrl,
           method,

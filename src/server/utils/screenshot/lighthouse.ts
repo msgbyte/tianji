@@ -2,8 +2,10 @@ import puppeteer from 'puppeteer';
 import lighthouse, { Result, generateReport } from 'lighthouse';
 import { logger } from '../logger.js';
 import { env } from '../env.js';
+import { validateOutboundUrl } from '../ssrf.js';
 
 export async function generateLighthouse(url: string): Promise<Result> {
+  await validateOutboundUrl(url);
   logger.info('[Lighthouse] Generating Lighthouse report...', { url });
 
   // Use Puppeteer to launch headless Chrome

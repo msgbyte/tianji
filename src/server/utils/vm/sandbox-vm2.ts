@@ -1,5 +1,10 @@
+import axios, { type AxiosRequestConfig } from 'axios';
 import { Worker } from 'worker_threads';
 import { env } from '../env.js';
+import {
+  FORBIDDEN_AXIOS_CONFIG_KEYS,
+  sanitizeAxiosRequestConfig,
+} from '../ssrf.js';
 import path from 'path';
 import fs from 'fs';
 import { nanoid } from 'nanoid';
@@ -21,9 +26,13 @@ async function createTempWorkerFile(
 
     // Set up memory limit
     const memoryLimitBytes = ${memoryLimitMB} * 1024 * 1024;
+    const forbiddenRequestKeys = ${JSON.stringify(FORBIDDEN_AXIOS_CONFIG_KEYS)};
 
     // Create a sandbox with console logging
     const logger = [];
+    const pendingRequests = new Map();
+    let nextRequestId = 1;
+
     const serializeForParent = (value) => {
       if (value === undefined || value === null || typeof value !== 'object') {
         return value;
@@ -31,6 +40,24 @@ async function createTempWorkerFile(
 
       return JSON.parse(JSON.stringify(value));
     };
+
+    parentPort.on('message', (message) => {
+      if (!message || message.type !== 'requestResult') {
+        return;
+      }
+
+      const pending = pendingRequests.get(message.requestId);
+      if (!pending) {
+        return;
+      }
+
+      pendingRequests.delete(message.requestId);
+      if (message.success) {
+        pending.resolve(message.result);
+      } else {
+        pending.reject(new Error(message.error || 'Request failed'));
+      }
+    });
 
     (async () => {
       try {
@@ -50,19 +77,27 @@ async function createTempWorkerFile(
               }
             },
             request: async (config) => {
-              // This is a simplified version of the request function
-              // In a real implementation, you would use axios or another HTTP client
-              const axios = require('axios');
-              try {
-                const result = await axios.request(config);
-                return {
-                  headers: { ...result.headers },
-                  data: result.data,
-                  status: result.status
-                };
-              } catch (error) {
-                throw new Error(error.message);
+              if (!config || typeof config !== 'object' || Array.isArray(config)) {
+                throw new Error('Request config must be an object.');
               }
+
+              for (const key of forbiddenRequestKeys) {
+                if (config[key] !== undefined) {
+                  throw new Error('Request option "' + key + '" is not allowed.');
+                }
+              }
+
+              const requestId = nextRequestId++;
+              const serializedConfig = serializeForParent(config);
+
+              return new Promise((resolve, reject) => {
+                pendingRequests.set(requestId, { resolve, reject });
+                parentPort.postMessage({
+                  type: 'request',
+                  requestId,
+                  config: serializedConfig
+                });
+              });
             }
           },
           compiler: 'javascript',
@@ -77,6 +112,7 @@ async function createTempWorkerFile(
 
         // Send the result back to the parent
         parentPort.postMessage({
+          type: 'result',
           success: true,
           result: serializeForParent(result),
           logger: serializeForParent(logger),
@@ -85,10 +121,13 @@ async function createTempWorkerFile(
       } catch (error) {
         // Send the error back to the parent
         parentPort.postMessage({
+          type: 'result',
           success: false,
           error: error.message,
           logger
         });
+      } finally {
+        parentPort.close();
       }
     })();
   `;
@@ -136,6 +175,40 @@ export async function runCodeInVM2(
 
     // Listen for messages from the worker
     worker.on('message', (message) => {
+      if (message?.type === 'request') {
+        const requestId = message.requestId;
+        (async () => {
+          try {
+            const safeConfig = await sanitizeAxiosRequestConfig(
+              message.config as AxiosRequestConfig
+            );
+            const result = await axios.request(safeConfig);
+            if (!settled) {
+              worker.postMessage({
+                type: 'requestResult',
+                requestId,
+                success: true,
+                result: {
+                  headers: { ...result.headers },
+                  data: result.data,
+                  status: result.status,
+                },
+              });
+            }
+          } catch (error) {
+            if (!settled) {
+              worker.postMessage({
+                type: 'requestResult',
+                requestId,
+                success: false,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            }
+          }
+        })();
+        return;
+      }
+
       if (message.success) {
         finish(() => {
           resolve({

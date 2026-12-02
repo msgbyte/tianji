@@ -2,6 +2,7 @@ import axios, { AxiosRequestConfig } from 'axios';
 import EventEmitter from 'events';
 import ivm, { Context } from 'isolated-vm';
 import { env } from '../env.js';
+import { sanitizeAxiosRequestConfig } from '../ssrf.js';
 
 function isTransferable(data: any): data is ivm.Transferable {
   const dataType = typeof data;
@@ -202,9 +203,10 @@ export function buildSandbox(context: Context, globals: SandboxGlobals = {}) {
   jail.setSync(
     '_request',
     new ivm.Reference(async (config: AxiosRequestConfig) => {
+      const safeConfig = await sanitizeAxiosRequestConfig(config);
       let responseBytes: number | undefined;
       const result = await axios.request({
-        ...config,
+        ...safeConfig,
         // Count the raw body before axios parses it, so logging the size never
         // re-serializes parsed JSON on the main thread.
         transformResponse: [
@@ -216,8 +218,8 @@ export function buildSandbox(context: Context, globals: SandboxGlobals = {}) {
         ],
       });
       globals.requestLog?.push(
-        `${(config.method ?? 'GET').toUpperCase()} ${
-          axios.getUri(config).split('?')[0]
+        `${(safeConfig.method ?? 'GET').toUpperCase()} ${
+          axios.getUri(safeConfig).split('?')[0]
         } -> ${result.status}, ${formatBytes(responseBytes)}`
       );
 

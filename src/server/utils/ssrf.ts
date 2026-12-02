@@ -1,0 +1,287 @@
+import type { LookupAddress } from 'node:dns';
+import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
+import { isIP, type LookupFunction } from 'node:net';
+import axios, { type AxiosRequestConfig } from 'axios';
+import ipaddr from 'ipaddr.js';
+
+export class SsrfBlockedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'SsrfBlockedError';
+  }
+}
+
+export interface OutboundUrlOptions {
+  allowPrivate?: boolean;
+}
+
+const PUBLIC_ADDRESS_REQUIRED =
+  'Outbound URL must resolve to a public IP address.';
+const PROTOCOL_REQUIRED = 'Outbound URL must use HTTP or HTTPS.';
+
+const globalIPv6 = ipaddr.IPv6.parseCIDR('2000::/3');
+// Always-blocked cloud metadata / platform ranges even when private network access is opted in.
+const linkLocalIPv4 = ipaddr.IPv4.parseCIDR('169.254.0.0/16');
+const alibabaMetadataIPv4 = ipaddr.IPv4.parseCIDR('100.100.100.200/32');
+const azurePlatformIPv4 = ipaddr.IPv4.parseCIDR('168.63.129.16/32');
+const awsInternalIPv6 = ipaddr.IPv6.parseCIDR('fd00:ec2::/32');
+
+export const FORBIDDEN_AXIOS_CONFIG_KEYS = [
+  'socketPath',
+  'proxy',
+  'httpAgent',
+  'httpsAgent',
+  'transport',
+  'adapter',
+  'lookup',
+] as const;
+
+export function isPrivateNetworkAllowed(): boolean {
+  const value = process.env.ALLOW_PRIVATE_NETWORK_REQUESTS;
+  return value === '1' || value === 'true';
+}
+
+function resolveAllowPrivate(options?: OutboundUrlOptions): boolean {
+  return options?.allowPrivate ?? isPrivateNetworkAllowed();
+}
+
+export function assertSafeIpAddress(
+  address: string,
+  allowPrivate = isPrivateNetworkAllowed()
+): void {
+  let ip: ipaddr.IPv4 | ipaddr.IPv6;
+  try {
+    ip = ipaddr.parse(address);
+  } catch (cause) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED, { cause });
+  }
+
+  if (ip instanceof ipaddr.IPv6 && ip.isIPv4MappedAddress()) {
+    ip = ip.toIPv4Address();
+  }
+
+  if (
+    (ip instanceof ipaddr.IPv4 &&
+      (ip.match(linkLocalIPv4) ||
+        ip.match(alibabaMetadataIPv4) ||
+        ip.match(azurePlatformIPv4))) ||
+    (ip instanceof ipaddr.IPv6 && ip.match(awsInternalIPv6))
+  ) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED);
+  }
+
+  const range = ip.range();
+  if (
+    allowPrivate &&
+    (range === 'private' || range === 'loopback' || range === 'uniqueLocal')
+  ) {
+    return;
+  }
+
+  if (
+    range !== 'unicast' ||
+    (ip instanceof ipaddr.IPv6 && !ip.match(globalIPv6))
+  ) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED);
+  }
+}
+
+export function parseOutboundUrl(
+  value: string,
+  options?: OutboundUrlOptions
+): URL {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new SsrfBlockedError(PROTOCOL_REQUIRED);
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch (cause) {
+    throw new SsrfBlockedError(`Invalid outbound URL: ${value}`, { cause });
+  }
+
+  if (
+    !/^https?:\/\//i.test(value.trim()) ||
+    !['http:', 'https:'].includes(parsed.protocol)
+  ) {
+    throw new SsrfBlockedError(PROTOCOL_REQUIRED);
+  }
+
+  const allowPrivate = resolveAllowPrivate(options);
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+
+  if (isIP(hostname)) {
+    assertSafeIpAddress(hostname, allowPrivate);
+  } else if (!allowPrivate && /(^|\.)localhost\.?$/i.test(hostname)) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED);
+  }
+
+  return parsed;
+}
+
+export async function resolveSafeAddresses(
+  hostname: string,
+  allowPrivate = isPrivateNetworkAllowed()
+): Promise<LookupAddress[]> {
+  const cleanHost = hostname.replace(/^\[|\]$/g, '');
+  const ipVersion = isIP(cleanHost);
+  if (ipVersion) {
+    assertSafeIpAddress(cleanHost, allowPrivate);
+    return [{ address: cleanHost, family: ipVersion }];
+  }
+
+  let addresses: LookupAddress[];
+  try {
+    addresses = await dns.lookup(cleanHost, { all: true });
+  } catch (cause) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED, { cause });
+  }
+
+  if (!addresses.length) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED);
+  }
+
+  for (const { address } of addresses) {
+    assertSafeIpAddress(address, allowPrivate);
+  }
+
+  return addresses;
+}
+
+export async function validateOutboundUrl(
+  value: string,
+  options?: OutboundUrlOptions
+): Promise<URL> {
+  const allowPrivate = resolveAllowPrivate(options);
+  const parsed = parseOutboundUrl(value, { allowPrivate });
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (!isIP(hostname)) {
+    await resolveSafeAddresses(hostname, allowPrivate);
+  }
+  return parsed;
+}
+
+export function createSafeLookup(allowPrivate?: boolean): LookupFunction {
+  return (host, options, callback) => {
+    const allow = allowPrivate ?? isPrivateNetworkAllowed();
+    resolveSafeAddresses(host, allow).then(
+      (addresses) => {
+        const rawFamily =
+          typeof options === 'number' ? options : options?.family;
+        const family =
+          rawFamily === 'IPv6' ? 6 : rawFamily === 'IPv4' ? 4 : rawFamily;
+        const all =
+          typeof options === 'object' &&
+          options !== null &&
+          Boolean(options.all);
+        const candidates = family
+          ? addresses.filter((entry) => entry.family === family)
+          : addresses;
+        if (!candidates.length) {
+          callback(
+            new SsrfBlockedError(
+              'No matching address family for the outbound URL.'
+            ),
+            ''
+          );
+        } else if (all) {
+          callback(null, candidates);
+        } else {
+          callback(null, candidates[0].address, candidates[0].family);
+        }
+      },
+      (error: Error) => callback(error, '')
+    );
+  };
+}
+
+const publicHttpAgent = new http.Agent({
+  keepAlive: true,
+  lookup: createSafeLookup(false),
+});
+const publicHttpsAgent = new https.Agent({
+  keepAlive: true,
+  lookup: createSafeLookup(false),
+});
+const privateAllowedHttpAgent = new http.Agent({
+  keepAlive: true,
+  lookup: createSafeLookup(true),
+});
+const privateAllowedHttpsAgent = new https.Agent({
+  keepAlive: true,
+  lookup: createSafeLookup(true),
+});
+
+export function getSafeAxiosOptions(
+  options?: OutboundUrlOptions
+): Pick<
+  AxiosRequestConfig,
+  'maxRedirects' | 'proxy' | 'httpAgent' | 'httpsAgent'
+> {
+  const allowPrivate = resolveAllowPrivate(options);
+  return {
+    maxRedirects: 0,
+    proxy: false,
+    httpAgent: allowPrivate ? privateAllowedHttpAgent : publicHttpAgent,
+    httpsAgent: allowPrivate ? privateAllowedHttpsAgent : publicHttpsAgent,
+  };
+}
+
+function resolveAxiosTargetUrl(config: AxiosRequestConfig): string {
+  if (config.url !== undefined && typeof config.url !== 'string') {
+    throw new SsrfBlockedError('Request URL must be a string.');
+  }
+  if (config.baseURL !== undefined && typeof config.baseURL !== 'string') {
+    throw new SsrfBlockedError('Request baseURL must be a string.');
+  }
+
+  const rawUrl = config.url?.trim() ?? '';
+  const rawBase = config.baseURL?.trim() ?? '';
+
+  if (!rawUrl && !rawBase) {
+    throw new SsrfBlockedError('Request URL is required.');
+  }
+
+  // Absolute URL or protocol-relative URL takes precedence over baseURL.
+  if (/^([a-z][a-z\d+\-.]*:|\/\/)/i.test(rawUrl)) {
+    return rawUrl;
+  }
+
+  if (rawBase) {
+    return axios.getUri({ baseURL: rawBase, url: rawUrl });
+  }
+
+  return rawUrl;
+}
+
+export async function sanitizeAxiosRequestConfig(
+  config: AxiosRequestConfig,
+  options?: OutboundUrlOptions
+): Promise<AxiosRequestConfig> {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new SsrfBlockedError('Request config must be an object.');
+  }
+
+  const record = config as Record<string, unknown>;
+  for (const key of FORBIDDEN_AXIOS_CONFIG_KEYS) {
+    if (record[key] !== undefined) {
+      throw new SsrfBlockedError(`Request option "${key}" is not allowed.`);
+    }
+  }
+
+  const targetUrl = resolveAxiosTargetUrl(config);
+  await validateOutboundUrl(targetUrl, options);
+
+  const sanitized: AxiosRequestConfig = { ...config };
+  for (const key of FORBIDDEN_AXIOS_CONFIG_KEYS) {
+    delete (sanitized as Record<string, unknown>)[key];
+  }
+
+  return {
+    ...sanitized,
+    ...getSafeAxiosOptions(options),
+  };
+}

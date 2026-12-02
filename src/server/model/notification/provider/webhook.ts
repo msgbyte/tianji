@@ -2,6 +2,10 @@ import { NotificationProvider } from './type.js';
 import { baseContentTokenizer } from '../token/index.js';
 import axios from 'axios';
 import dayjs from 'dayjs';
+import {
+  getSafeAxiosOptions,
+  validateOutboundUrl,
+} from '../../../utils/ssrf.js';
 
 interface WebhookPayload {
   webhookUrl: string;
@@ -14,15 +18,21 @@ export const webhook: NotificationProvider = {
       notification.payload as unknown as WebhookPayload;
     const webhookUrl = notificationPayload.webhookUrl;
 
+    await validateOutboundUrl(webhookUrl);
+
     const content = baseContentTokenizer.parse(message);
 
-    await axios.post(webhookUrl, {
-      notification,
-      title,
-      content,
-      raw: message,
-      payload,
-      time: dayjs().toISOString(),
-    });
+    await axios.post(
+      webhookUrl,
+      {
+        notification,
+        title,
+        content,
+        raw: message,
+        payload,
+        time: dayjs().toISOString(),
+      },
+      getSafeAxiosOptions()
+    );
   },
 };
