@@ -6,7 +6,31 @@ import {
   flushApplicationBatchQueue,
 } from './application';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+test('sends the default application batch after 2000ms', async () => {
+  vi.useFakeTimers();
+  const requestedUrls: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    requestedUrls.push(url);
+    return new Response(null, { status: 200 });
+  });
+  initApplication({
+    serverUrl: 'https://example.com',
+    applicationId: 'app',
+  });
+
+  await reportApplicationEvent('launch');
+
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(requestedUrls).toEqual([]);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(requestedUrls).toEqual(['https://example.com/api/application/batch']);
+});
 
 test.each([false, true])(
   'retains OS metadata across application events (single: %s)',

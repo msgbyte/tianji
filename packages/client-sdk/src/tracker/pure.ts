@@ -88,7 +88,7 @@ export interface WebsiteTrackingOptions {
    */
   websiteId: string;
   /**
-   * Batch delay in milliseconds (optional, defaults to 1000ms)
+   * Batch delay in milliseconds (optional, defaults to 2000ms)
    */
   batchDelay?: number;
   /**

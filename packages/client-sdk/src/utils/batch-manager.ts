@@ -3,6 +3,8 @@
  * Provides throttling and automatic batch sending functionality
  */
 
+export const DEFAULT_BATCH_DELAY = 2_000;
+
 export interface BatchItem<T = any> {
   type: string;
   payload: T;
@@ -10,7 +12,7 @@ export interface BatchItem<T = any> {
 
 export interface BatchManagerOptions {
   /**
-   * Batch delay in milliseconds (defaults to 200ms)
+   * Batch delay in milliseconds (defaults to 2000ms)
    */
   batchDelay?: number;
   /**
@@ -132,7 +134,7 @@ export class BatchManager<T = any> {
 function withDefaults(options: BatchManagerOptions): BatchManagerOptions {
   return {
     ...options,
-    batchDelay: options.batchDelay ?? 200,
+    batchDelay: options.batchDelay ?? DEFAULT_BATCH_DELAY,
     maxBatchSize: options.maxBatchSize ?? 100,
     disableBatch: options.disableBatch ?? false,
   };

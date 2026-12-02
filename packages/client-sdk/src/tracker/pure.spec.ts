@@ -12,7 +12,7 @@ describe('initWebsiteTracking', () => {
     vi.unstubAllGlobals();
   });
 
-  test('sends the default website batch after 1000ms', async () => {
+  test('sends the default website batch after 2000ms', async () => {
     vi.useFakeTimers();
     const requestedUrls: string[] = [];
     vi.stubGlobal('fetch', async (url: string) => {
@@ -26,7 +26,7 @@ describe('initWebsiteTracking', () => {
 
     await reportWebsiteEvent('pageview');
 
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(1_999);
     expect(requestedUrls).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(1);

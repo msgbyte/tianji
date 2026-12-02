@@ -19,7 +19,7 @@ describe('BatchManager', () => {
     manager.add('event', { name: 'a' });
     manager.add('event', { name: 'b' });
 
-    await vi.advanceTimersByTimeAsync(199);
+    await vi.advanceTimersByTimeAsync(1_999);
     expect(onBatchSend).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1);
@@ -38,7 +38,7 @@ describe('BatchManager', () => {
     manager.updateOptions({ batchDelay: undefined });
     manager.add('event', { name: 'a' });
 
-    await vi.advanceTimersByTimeAsync(199);
+    await vi.advanceTimersByTimeAsync(1_999);
     expect(onBatchSend).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1);

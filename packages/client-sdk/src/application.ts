@@ -3,7 +3,13 @@
  */
 
 import { IdentifyPayload } from './types';
-import { BatchManager, BatchItem } from './utils/batch-manager';
+import {
+  BatchManager,
+  BatchItem,
+  DEFAULT_BATCH_DELAY,
+} from './utils/batch-manager';
+
+export const DEFAULT_APPLICATION_BATCH_DELAY = DEFAULT_BATCH_DELAY;
 
 /**
  * Application event payload interface
@@ -80,7 +86,7 @@ export interface ApplicationTrackingOptions {
    */
   applicationId: string;
   /**
-   * Batch delay in milliseconds (optional, defaults to 200ms)
+   * Batch delay in milliseconds (optional, defaults to 2000ms)
    */
   batchDelay?: number;
   /**
@@ -101,7 +107,7 @@ export function initApplication(_options: ApplicationTrackingOptions) {
 
   // Initialize batch manager
   batchManager = new BatchManager({
-    batchDelay: _options.batchDelay,
+    batchDelay: _options.batchDelay ?? DEFAULT_APPLICATION_BATCH_DELAY,
     disableBatch: _options.disableBatch,
     onBatchSend: async (items) => {
       await sendBatchRequest(_options.serverUrl, items);

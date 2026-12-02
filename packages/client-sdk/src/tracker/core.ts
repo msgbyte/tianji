@@ -2,10 +2,14 @@
  * Core tracker utilities shared between IIFE and module versions
  */
 
-import { BatchManager, BatchItem } from '../utils/batch-manager';
+import {
+  BatchManager,
+  BatchItem,
+  DEFAULT_BATCH_DELAY,
+} from '../utils/batch-manager';
 import { getBrowserOSVersion } from './os';
 
-export const DEFAULT_WEBSITE_BATCH_DELAY = 1_000;
+export const DEFAULT_WEBSITE_BATCH_DELAY = DEFAULT_BATCH_DELAY;
 
 export interface WebsiteEventPayload {
   website: string;
