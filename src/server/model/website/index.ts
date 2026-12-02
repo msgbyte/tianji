@@ -602,6 +602,39 @@ export async function getWorkspaceWebsiteVisitorCounts(
   }, {});
 }
 
+function buildClickHouseWebsiteSessionJoin(includeOsVersion = false): string {
+  const osVersionSelect = includeOsVersion
+    ? '\n        anyLast(osVersion) AS osVersion,'
+    : '';
+
+  return `
+    INNER JOIN (
+      SELECT
+        id,
+        anyLast(hostname) AS hostname,
+        anyLast(browser) AS browser,
+        anyLast(os) AS os,${osVersionSelect}
+        anyLast(device) AS device,
+        anyLast(screen) AS screen,
+        anyLast(language) AS language,
+        anyLast(replaceAll(toString(country), '\\0', '')) AS country,
+        anyLast(subdivision1) AS subdivision1,
+        anyLast(subdivision2) AS subdivision2,
+        anyLast(city) AS city
+      FROM WebsiteSession
+      WHERE websiteId = {websiteId:String}
+        AND id IN (
+          SELECT DISTINCT sessionId
+          FROM WebsiteEvent
+          WHERE websiteId = {websiteId:String}
+            AND createdAt between toDateTime({start:String}, 'UTC') and toDateTime({end:String}, 'UTC')
+            AND eventType = {eventType:UInt64}
+        )
+      GROUP BY id
+    ) AS WebsiteSession ON WebsiteEvent.sessionId = WebsiteSession.id
+  `;
+}
+
 export async function getWebsiteSessionMetrics(
   websiteId: string,
   column: string,
@@ -632,17 +665,17 @@ export async function getWebsiteSessionMetrics(
       const chJoin =
         joinSession === Prisma.empty
           ? ''
-          : 'INNER JOIN WebsiteSession ON WebsiteEvent.sessionId = WebsiteSession.id';
+          : buildClickHouseWebsiteSessionJoin(chFilter.includes('osVersion'));
       const chCountrySelect = includeCountry ? ', country' : '';
       const chGroupByExtra = includeCountry ? ', country' : '';
 
       const chQuery = `
-        select ${column} as x, uniqExact(coalesce(distinctId, sessionId)) as y${chCountrySelect}
+        select ${column} as x, uniqExact(coalesce(WebsiteEvent.distinctId, WebsiteEvent.sessionId)) as y${chCountrySelect}
         from WebsiteEvent
         ${chJoin}
-        where websiteId = {websiteId:String}
-          and createdAt between toDateTime({start:String}, 'UTC') and toDateTime({end:String}, 'UTC')
-          and eventType = {eventType:UInt64}
+        where WebsiteEvent.websiteId = {websiteId:String}
+          and WebsiteEvent.createdAt between toDateTime({start:String}, 'UTC') and toDateTime({end:String}, 'UTC')
+          and WebsiteEvent.eventType = {eventType:UInt64}
           ${chFilter}
         group by ${column}${chGroupByExtra}
         order by y desc
@@ -661,7 +694,10 @@ export async function getWebsiteSessionMetrics(
       });
       const json = await result.json<any>();
       const rows = (json?.data ?? []) as { x: string; y: number }[];
-      return rows.map((r) => ({ x: String(r.x), y: Number(r.y) || 0 }));
+      return rows.map((r) => ({
+        x: String(r.x ?? '').replace(/\0/g, ''),
+        y: Number(r.y) || 0,
+      }));
     } catch (error) {
       logger.warn(
         `ClickHouse getWebsiteSessionMetrics failed, falling back to PostgreSQL: ${error}`
@@ -680,6 +716,11 @@ export async function getWebsiteSessionMetrics(
     from "WebsiteEvent"
     ${joinSession}
     where "WebsiteEvent"."websiteId" = ${websiteId}
+      ${
+        joinSession !== Prisma.empty
+          ? Prisma.sql`and "WebsiteSession"."websiteId" = ${websiteId}`
+          : Prisma.empty
+      }
       and "WebsiteEvent"."createdAt"
       between ${params.startDate}::timestamptz and ${
         params.endDate
@@ -716,28 +757,28 @@ export async function getWebsitePageviewMetrics(
     excludeDomain = Prisma.sql`and ("WebsiteEvent"."referrerDomain" != ${params.websiteDomain} or "WebsiteEvent"."referrerDomain" is null)`;
   }
 
-  // ClickHouse fast path: only on WebsiteEvent without session join
+  // ClickHouse fast path
   if (env.clickhouse.enable && clickhouseHealthManager.isClickHouseHealthy()) {
     try {
       const chFilter = clickhouseFilter.sql;
 
       const chExclude =
         column === 'referrerDomain'
-          ? `and (referrerDomain != {websiteDomain:String} or referrerDomain is null)`
+          ? `and (WebsiteEvent.referrerDomain != {websiteDomain:String} or WebsiteEvent.referrerDomain is null)`
           : '';
 
       const chJoin =
         joinSession === Prisma.empty
           ? ''
-          : 'INNER JOIN WebsiteSession ON WebsiteEvent.sessionId = WebsiteSession.id';
+          : buildClickHouseWebsiteSessionJoin(chFilter.includes('osVersion'));
 
       const chQuery = `
         select ${column} as x, count(*) as y
         from WebsiteEvent
         ${chJoin}
-        where websiteId = {websiteId:String}
-          and createdAt between toDateTime({start:String}, 'UTC') and toDateTime({end:String}, 'UTC')
-          and eventType = {eventType:UInt64}
+        where WebsiteEvent.websiteId = {websiteId:String}
+          and WebsiteEvent.createdAt between toDateTime({start:String}, 'UTC') and toDateTime({end:String}, 'UTC')
+          and WebsiteEvent.eventType = {eventType:UInt64}
           ${chExclude}
           ${chFilter}
         group by ${column}
@@ -772,6 +813,11 @@ export async function getWebsitePageviewMetrics(
     from "WebsiteEvent"
     ${joinSession}
     where "WebsiteEvent"."websiteId" = ${websiteId}
+      ${
+        joinSession !== Prisma.empty
+          ? Prisma.sql`and "WebsiteSession"."websiteId" = ${websiteId}`
+          : Prisma.empty
+      }
       and "WebsiteEvent"."createdAt"
       between ${params.startDate}::timestamptz and ${
         params.endDate
