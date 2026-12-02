@@ -1,5 +1,34 @@
 
 
+## [2.1.1](https://github.com/msgbyte/tianji/compare/v2.1.0...v2.1.1) (2026-12-02)
+
+### Features
+
+* **ai-gateway:** pass through unknown Gemini request body fields ([2ba002f](https://github.com/msgbyte/tianji/commit/2ba002f864c763e5c1180ab7bca0f29f7c951169))
+* disable visitor map range buttons while loading and throttle polling ([f9019be](https://github.com/msgbyte/tianji/commit/f9019be301c92b4c38a35732851725ca3b8ec111))
+
+### Bug Fixes
+
+* **monitor:** avoid double-dimming paused monitor status text ([27eedad](https://github.com/msgbyte/tianji/commit/27eedadf79c73adbdab85b52b1e9a35447d07e99))
+* **security:** add ssrf protection for vm sandbox, lighthouse, and webhooks ([0cd3f25](https://github.com/msgbyte/tianji/commit/0cd3f255a8e00c1981391fc92d1d82a308a350f7))
+* **security:** enforce workspace ownership and sanitize survey filters ([3cb6b61](https://github.com/msgbyte/tianji/commit/3cb6b61ee3b43d75650ae1f89aaffa41751c7609))
+* **security:** harden auth entropy, ws membership, billing webhook, and express routes ([09c72c4](https://github.com/msgbyte/tianji/commit/09c72c4892f9bcd611972f8c5b91f707ef1e753d))
+* **security:** protect stored secrets and tighten read-only rbac ([d9fcb7e](https://github.com/msgbyte/tianji/commit/d9fcb7ec5d7aeda886a5f383a698b56eee071ee9))
+* **survey:** improve response count contrast in survey list and drawer ([7a77552](https://github.com/msgbyte/tianji/commit/7a77552007644caefaa07a29f82a1717d70ec4a2))
+* **ui:** remove low-opacity double-dimming on log and detail placeholders ([a5d63fa](https://github.com/msgbyte/tianji/commit/a5d63fa8fb971005af7d354e3d07029f536c8a0e))
+* **ui:** use muted-foreground token for low-contrast secondary text ([35a1d32](https://github.com/msgbyte/tianji/commit/35a1d321abbd550012bea2af1884e642d96a42df))
+* **website:** compact ranking metrics table spacing and default page size ([1c733f8](https://github.com/msgbyte/tianji/commit/1c733f894dbe438a545ae8509fe9f425c2b9256c))
+* **website:** fill traffic chart panel height in website overview ([9b4fa7f](https://github.com/msgbyte/tianji/commit/9b4fa7f8d18c9c380405567b7f15878421253d9e))
+
+### Document
+
+* **application:** update default batchDelay to 2000ms ([0f486b0](https://github.com/msgbyte/tianji/commit/0f486b0dca18f0e2d30a2d725c2f310cfbb3ffda))
+
+### Others
+
+* optimize website visitorMapHud queries ([4d8288f](https://github.com/msgbyte/tianji/commit/4d8288f1631b2a66408951debce2c6bd3cd25e8b))
+* **sdk:** set default web and application batch window to 2s ([878b85c](https://github.com/msgbyte/tianji/commit/878b85cfd28591e97273084221f4a08a3f736607))
+
 ## [2.1.0](https://github.com/msgbyte/tianji/compare/v2.0.0...v2.1.0) (2026-12-01)
 
 ### Features
