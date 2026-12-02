@@ -56,7 +56,7 @@ initApplication({
 
 You can find the server URL and application ID in the **Usage** dialog of your application in Tianji. Make sure the server URL is reachable from real devices: not `localhost`, and HTTPS unless your app allows cleartext traffic.
 
-Events are sent in batches by default. Use `batchDelay` (default `200` ms) to change the batch window, or `disableBatch: true` to send each event immediately.
+Events are sent in batches by default. Use `batchDelay` (default `2000` ms) to change the batch window, or `disableBatch: true` to send each event immediately.
 
 ## Operating System Version
 
@@ -385,7 +385,7 @@ Initializes the application tracking SDK.
 - `options`: ApplicationTrackingOptions
   - `serverUrl`: Your Tianji server URL (e.g., 'https://tianji.example.com')
   - `applicationId`: Your application identifier
-  - `batchDelay`: (Optional) Batch window in milliseconds, defaults to `200`
+  - `batchDelay`: (Optional) Batch window in milliseconds, defaults to `2000`
   - `disableBatch`: (Optional) Send each event immediately, defaults to `false`
 
 ### `reportApplicationEvent(eventName, eventData?, screenName?, screenParams?)`
