@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { AIRouterLogsStatus } from '@prisma/client';
+import { AIGatewayLogsStatus, AIRouterLogsStatus } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
@@ -12,18 +12,26 @@ const mocks = vi.hoisted(() => {
       username: 'user',
       role: 'user',
     })),
-    getWorkspaceUser: vi.fn(async () => ({ role: 'owner' })),
+    getWorkspaceUser: vi.fn(
+      async (): Promise<{ role: string } | null> => ({ role: 'owner' })
+    ),
     promStartTimer: vi.fn(() => endRequest),
     transaction: vi.fn(),
     prisma: {
       workspaceAuditLog: { create: vi.fn() },
-      aIRouter: { findFirst: vi.fn() },
+      aIRouter: { findFirst: vi.fn(), findMany: vi.fn() },
       aIRouterTier: { findMany: vi.fn(), deleteMany: vi.fn(), create: vi.fn() },
       aIRouterNode: { createMany: vi.fn() },
       aIRouterLogs: {
         findMany: vi.fn(),
       },
       aIGateway: {
+        findMany: vi.fn(),
+      },
+      aIGatewayLogs: {
+        findMany: vi.fn(),
+      },
+      workspacesOnUsers: {
         findMany: vi.fn(),
       },
     },
@@ -395,5 +403,141 @@ describe('aiRouterRouter circuit breaker controls', () => {
       routerId: 'router_status',
     });
     expect(statusesAfterAll.map((s) => s.state)).toEqual(['closed', 'closed']);
+  });
+});
+
+describe('aiRouterRouter.recentFlow', () => {
+  test('returns merged workspace routed and direct AI flow items with workspace scoping', async () => {
+    const workspaceId = createId();
+    const now = new Date('2026-12-02T12:00:00.000Z');
+
+    mocks.prisma.aIRouterLogs.findMany.mockResolvedValue([
+      {
+        id: 'rl_1',
+        routerId: 'router_1',
+        protocol: 'openai-chat',
+        status: AIRouterLogsStatus.Success,
+        finalGatewayId: 'gw_1',
+        finalGatewayLogId: 'gwl_1',
+        attemptGatewayIds: ['gw_1'],
+        attemptGatewayLogIds: ['gwl_1'],
+        attemptCount: 1,
+        duration: 320,
+        createdAt: now,
+      },
+    ]);
+    mocks.prisma.aIGatewayLogs.findMany.mockResolvedValue([
+      {
+        id: 'gwl_1',
+        gatewayId: 'gw_1',
+        modelName: 'gpt-5',
+        modelProvider: 'openai',
+        status: AIGatewayLogsStatus.Success,
+        duration: 300,
+        ttft: 140,
+        inputToken: 50,
+        outputToken: 60,
+        price: '0.005',
+        userId: 'user_1',
+        createdAt: now,
+      },
+    ]);
+    mocks.prisma.aIRouter.findMany.mockResolvedValue([
+      { id: 'router_1', name: 'Primary Router' },
+    ]);
+    mocks.prisma.aIGateway.findMany.mockResolvedValue([
+      { id: 'gw_1', name: 'OpenAI Main' },
+    ]);
+    mocks.prisma.workspacesOnUsers.findMany.mockResolvedValue([
+      { userId: 'user_1', user: { nickname: 'Elena', username: 'elena' } },
+    ]);
+
+    const caller = await createCaller();
+    const result = await caller.recentFlow({ workspaceId, limit: 100 });
+
+    expect(result.workspaceId).toBe(workspaceId);
+    expect(result.limit).toBe(100);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      id: 'router:rl_1',
+      kind: 'routed',
+      userLabel: 'Elena',
+      routerName: 'Primary Router',
+      gatewayName: 'OpenAI Main',
+      createdAt: now.toISOString(),
+    });
+    expect(mocks.prisma.aIGateway.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { workspaceId },
+      })
+    );
+    expect(mocks.prisma.aIGatewayLogs.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          workspaceId,
+          gatewayId: { in: ['gw_1'] },
+          status: { not: AIGatewayLogsStatus.Pending },
+        }),
+      })
+    );
+    expect(mocks.prisma.aIRouterLogs.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { workspaceId },
+      })
+    );
+    expect(mocks.prisma.aIRouter.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { workspaceId, id: { in: ['router_1'] } },
+      })
+    );
+    expect(mocks.prisma.workspacesOnUsers.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { workspaceId, userId: { in: ['user_1'] } },
+      })
+    );
+  });
+
+  test('uses default limit of 100 and allows readOnly workspace members', async () => {
+    const workspaceId = createId();
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'readOnly' });
+    mocks.prisma.aIGateway.findMany.mockResolvedValue([]);
+    mocks.prisma.aIRouterLogs.findMany.mockResolvedValue([]);
+
+    const caller = await createCaller();
+    const result = await caller.recentFlow({ workspaceId });
+
+    expect(result.workspaceId).toBe(workspaceId);
+    expect(result.limit).toBe(100);
+    expect(result.items).toEqual([]);
+    expect(mocks.prisma.aIGatewayLogs.findMany).not.toHaveBeenCalled();
+  });
+
+  test('rejects non-workspace members with FORBIDDEN before querying logs', async () => {
+    const workspaceId = createId();
+    mocks.getWorkspaceUser.mockResolvedValue(null);
+
+    const caller = await createCaller();
+
+    await expect(caller.recentFlow({ workspaceId })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(mocks.prisma.aIGateway.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.aIGatewayLogs.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.aIRouterLogs.findMany).not.toHaveBeenCalled();
+  });
+
+  test('rejects invalid limit inputs via Zod validation', async () => {
+    const workspaceId = createId();
+    const caller = await createCaller();
+
+    for (const invalidLimit of [0, 101, 12.5]) {
+      await expect(
+        caller.recentFlow({ workspaceId, limit: invalidLimit })
+      ).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      });
+    }
+    expect(mocks.prisma.aIGateway.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.aIRouterLogs.findMany).not.toHaveBeenCalled();
   });
 });
