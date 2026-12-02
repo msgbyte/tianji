@@ -69,6 +69,7 @@ import { Route as FeedAddImport } from './routes/feed/add'
 import { Route as ApplicationOverviewImport } from './routes/application/overview'
 import { Route as ApplicationCompareImport } from './routes/application/compare'
 import { Route as ApplicationAddImport } from './routes/application/add'
+import { Route as AiFlowImport } from './routes/ai_/flow'
 import { Route as AiRouterAddImport } from './routes/aiRouter/add'
 import { Route as AiGatewayAddImport } from './routes/aiGateway/add'
 import { Route as WorkerModulesIndexImport } from './routes/worker/modules/index'
@@ -404,6 +405,11 @@ const ApplicationAddRoute = ApplicationAddImport.update({
   getParentRoute: () => ApplicationRoute,
 } as any)
 
+const AiFlowRoute = AiFlowImport.update({
+  path: '/ai/flow',
+  getParentRoute: () => rootRoute,
+} as any)
+
 const AiRouterAddRoute = AiRouterAddImport.update({
   path: '/add',
   getParentRoute: () => AiRouterRoute,
@@ -719,6 +725,10 @@ declare module '@tanstack/react-router' {
     '/aiRouter/add': {
       preLoaderRoute: typeof AiRouterAddImport
       parentRoute: typeof AiRouterImport
+    }
+    '/ai/flow': {
+      preLoaderRoute: typeof AiFlowImport
+      parentRoute: typeof rootRoute
     }
     '/application/add': {
       preLoaderRoute: typeof ApplicationAddImport
@@ -1139,6 +1149,7 @@ export const routeTree = rootRoute.addChildren([
     WorkerModulesIndexRoute,
     WorkerModulesModuleIdIndexRoute,
   ]),
+  AiFlowRoute,
   FeedPlaygroundRoute,
   PSlugRoute,
   StatusSlugRoute,

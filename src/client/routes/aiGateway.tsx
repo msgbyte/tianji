@@ -19,6 +19,7 @@ import { useMemo, useState } from 'react';
 import { AIGatewaySparkline } from '@/components/aiGateway/AIGatewaySparkline';
 import { AIGatewayPricingBtn } from '@/components/aiGateway/AIGatewayPricingBtn';
 import { AIGatewayPricingModal } from '@/components/aiGateway/AIGatewayPricingModal';
+import { AIRouteFlowBtn } from '@/components/aiRouteFlow/AIRouteFlowBtn';
 import { globalEventBus } from '@/utils/event';
 
 export const Route = createFileRoute('/aiGateway')({
@@ -88,6 +89,8 @@ function AIGatewayComponent() {
                 title={t('AI Gateway')}
                 actions={
                   <div className="flex flex-wrap items-center gap-2">
+                    <AIRouteFlowBtn />
+
                     <AIGatewayPricingBtn
                       onClick={() => handleOpenPricing(inDrawer)}
                     />
