@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { OpenApiMetaInfo, router, workspaceProcedure } from '../trpc.js';
+import { TRPCError } from '@trpc/server';
+import {
+  OpenApiMetaInfo,
+  router,
+  workspaceWriteProcedure,
+} from '../trpc.js';
 import {
   calcOpenAIToken,
   modelName,
@@ -28,8 +33,27 @@ import { OpenApiMeta } from 'trpc-to-openapi';
 import { OPENAPI_TAG } from '../../utils/const.js';
 import { prisma } from '../../model/_client.js';
 
+async function requireWorkspaceSurvey(workspaceId: string, surveyId: string) {
+  const survey = await prisma.survey.findFirst({
+    where: {
+      id: surveyId,
+      workspaceId,
+    },
+    select: { id: true },
+  });
+
+  if (!survey) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Survey not found',
+    });
+  }
+
+  return survey;
+}
+
 export const aiRouter = router({
-  ask: workspaceProcedure
+  ask: workspaceWriteProcedure
     .input(
       z.object({
         question: z.string(),
@@ -56,6 +80,10 @@ export const aiRouter = router({
 
       if (!env.openai.enable) {
         return '';
+      }
+
+      if (context?.type === 'survey') {
+        await requireWorkspaceSurvey(workspaceId, context.surveyId);
       }
 
       await checkCredit(workspaceId);
@@ -111,7 +139,7 @@ export const aiRouter = router({
         }),
       });
     }),
-  classifySurvey: workspaceProcedure
+  classifySurvey: workspaceWriteProcedure
     .meta(
       buildAIOpenapi({
         method: 'POST',
@@ -135,9 +163,12 @@ export const aiRouter = router({
       } = input;
       const { language } = ctx;
 
+      await requireWorkspaceSurvey(workspaceId, surveyId);
+
       await prisma.survey.update({
         where: {
           id: surveyId,
+          workspaceId,
         },
         data: {
           recentSuggestionCategory: [...(suggestionCategory || [])],
@@ -158,7 +189,7 @@ export const aiRouter = router({
 
       return 'ok' as const;
     }),
-  translateSurvey: workspaceProcedure
+  translateSurvey: workspaceWriteProcedure
     .meta(
       buildAIOpenapi({
         method: 'POST',
@@ -180,6 +211,8 @@ export const aiRouter = router({
         payloadContentField,
       } = input;
       const { language } = ctx;
+
+      await requireWorkspaceSurvey(workspaceId, surveyId);
 
       await sendBuildSurveyTranslationMessageQueue({
         workspaceId,

@@ -87,6 +87,29 @@ const websiteRetentionSchema = z.object({
   retention: z.array(z.number().nullable()).length(31),
 });
 
+async function requireWorkspaceWebsite(
+  workspaceId: string,
+  websiteId: string
+) {
+  const website = await prisma.website.findFirst({
+    where: {
+      id: websiteId,
+      workspaceId,
+      deletedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!website) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Website not found',
+    });
+  }
+
+  return website;
+}
+
 export const websiteRouter = router({
   onlineCount: workspaceProcedure
     .meta(
@@ -103,7 +126,9 @@ export const websiteRouter = router({
     )
     .output(z.number())
     .query(async ({ input }) => {
-      const websiteId = input.websiteId;
+      const { workspaceId, websiteId } = input;
+
+      await requireWorkspaceWebsite(workspaceId, websiteId);
 
       const count = await getWebsiteOnlineUserCount(websiteId);
 
@@ -198,6 +223,7 @@ export const websiteRouter = router({
     .output(websiteStatsSchema)
     .query(async ({ input }) => {
       const {
+        workspaceId,
         websiteId,
         timezone,
         url,
@@ -219,6 +245,8 @@ export const websiteRouter = router({
         startAt,
         endAt,
       } = input;
+
+      await requireWorkspaceWebsite(workspaceId, websiteId);
 
       const { startDate, endDate, unit } = await parseDateRange({
         websiteId,
@@ -350,7 +378,9 @@ export const websiteRouter = router({
       )
     )
     .query(async ({ input }) => {
-      const { websiteId, startAt, endAt } = input;
+      const { workspaceId, websiteId, startAt, endAt } = input;
+
+      await requireWorkspaceWebsite(workspaceId, websiteId);
 
       const res = await prisma.websiteSession.groupBy({
         by: ['longitude', 'latitude'],
@@ -428,6 +458,7 @@ export const websiteRouter = router({
     .output(z.object({ pageviews: z.any(), sessions: z.any() }))
     .query(async ({ input }) => {
       const {
+        workspaceId,
         websiteId,
         startAt,
         endAt,
@@ -449,6 +480,8 @@ export const websiteRouter = router({
         utm_term,
         utm_content,
       } = input;
+
+      await requireWorkspaceWebsite(workspaceId, websiteId);
 
       const { startDate, endDate, unit } = await parseDateRange({
         websiteId,
@@ -532,6 +565,7 @@ export const websiteRouter = router({
     )
     .query(async ({ input }) => {
       const {
+        workspaceId,
         websiteId,
         type,
         startAt,
@@ -553,6 +587,8 @@ export const websiteRouter = router({
         utm_term,
         utm_content,
       } = input;
+
+      await requireWorkspaceWebsite(workspaceId, websiteId);
 
       const { startDate, endDate } = await parseDateRange({
         websiteId,
@@ -747,6 +783,8 @@ export const websiteRouter = router({
     .mutation(async ({ input }) => {
       const { workspaceId, websiteId, url } = input;
 
+      await requireWorkspaceWebsite(workspaceId, websiteId);
+
       const report = await prisma.websiteLighthouseReport.create({
         data: {
           url,
@@ -791,7 +829,9 @@ export const websiteRouter = router({
       )
     )
     .query(async ({ input }) => {
-      const { websiteId, limit, cursor } = input;
+      const { workspaceId, websiteId, limit, cursor } = input;
+
+      await requireWorkspaceWebsite(workspaceId, websiteId);
 
       const { items, nextCursor } = await fetchDataByCursor(
         prisma.websiteLighthouseReport,
@@ -815,13 +855,13 @@ export const websiteRouter = router({
         nextCursor,
       };
     }),
-  getLighthouseJSON: publicProcedure
+  getLighthouseJSON: workspaceProcedure
     .meta({
       openapi: {
         tags: [OPENAPI_TAG.WEBSITE],
         protect: true,
         method: 'GET',
-        path: '/lighthouse/{lighthouseId}',
+        path: '/workspace/{workspaceId}/website/lighthouse/{lighthouseId}',
         summary: 'Get Lighthouse JSON',
       },
     })
@@ -832,19 +872,29 @@ export const websiteRouter = router({
     )
     .output(z.record(z.string(), z.any()))
     .query(async ({ input }) => {
-      const { lighthouseId } = input;
+      const { workspaceId, lighthouseId } = input;
 
-      const res = await prisma.websiteLighthouseReport.findFirst({
+      const res = await prisma.websiteLighthouseReport.findUnique({
         where: {
           id: lighthouseId,
         },
         select: {
+          websiteId: true,
           result: true,
         },
       });
 
+      if (!res?.websiteId) {
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'Lighthouse report not found',
+        });
+      }
+
+      await requireWorkspaceWebsite(workspaceId, res.websiteId);
+
       try {
-        return JSON.parse(res?.result ?? '{}');
+        return JSON.parse(res.result || '{}');
       } catch (err) {
         return {};
       }

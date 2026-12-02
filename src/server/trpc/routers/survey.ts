@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { TRPCError } from '@trpc/server';
+import { getSession } from '@auth/express';
+import { ROLES } from '@tianji/shared';
 import {
   OpenApiMetaInfo,
   publicProcedure,
@@ -28,6 +31,93 @@ import { getSurveyStats } from '../../model/survey.js';
 import dayjs from 'dayjs';
 import qs from 'qs';
 import { promSurveySubmitCounter } from '../../utils/prometheus/client.js';
+import { jwtVerify } from '../../middleware/auth.js';
+import { authConfig } from '../../model/auth.js';
+import { verifyUserApiKey } from '../../model/user.js';
+import { getWorkspaceUser } from '../../model/workspace.js';
+
+const ALLOWED_SURVEY_RESULT_FILTER_FIELDS = [
+  'sessionId',
+  'browser',
+  'os',
+  'language',
+  'country',
+  'subdivision1',
+  'subdivision2',
+  'city',
+  'aiCategory',
+] as const;
+
+const SURVEY_INTERNAL_FIELDS_ROLES: ROLES[] = [
+  ROLES.owner,
+  ROLES.admin,
+  ROLES.write,
+];
+
+async function requireWorkspaceSurvey(workspaceId: string, surveyId: string) {
+  const survey = await prisma.survey.findFirst({
+    where: {
+      id: surveyId,
+      workspaceId,
+    },
+    select: { id: true },
+  });
+
+  if (!survey) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Survey not found',
+    });
+  }
+
+  return survey;
+}
+
+async function resolveOptionalUserId(ctx: {
+  token: string;
+  req: any;
+}): Promise<string | null> {
+  try {
+    if (ctx.token) {
+      if (ctx.token.startsWith('sk_')) {
+        const user = await verifyUserApiKey(ctx.token);
+        return user?.id ?? null;
+      }
+
+      const payload = jwtVerify(ctx.token);
+      return payload?.id ?? null;
+    }
+
+    if (ctx.req) {
+      const session = await getSession(ctx.req, authConfig);
+      return session?.user?.id ?? null;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+function parseSurveyResultFilter(
+  rawFilter?: string
+): Prisma.SurveyResultWhereInput {
+  if (!rawFilter) {
+    return {};
+  }
+
+  const parsed = qs.parse(rawFilter, { depth: 0 });
+  const safeFilter: Prisma.SurveyResultWhereInput = {};
+
+  for (const field of ALLOWED_SURVEY_RESULT_FILTER_FIELDS) {
+    const value = parsed[field];
+    if (typeof value === 'string' && value.length > 0) {
+      safeFilter[field] = value;
+    }
+  }
+
+  return safeFilter;
+}
 
 export const surveyRouter = router({
   all: workspaceProcedure
@@ -70,7 +160,7 @@ export const surveyRouter = router({
       })
     )
     .output(SurveyModelSchema.nullable())
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const { workspaceId, surveyId } = input;
 
       const res = await prisma.survey.findUnique({
@@ -79,6 +169,34 @@ export const surveyRouter = router({
           id: surveyId,
         },
       });
+
+      if (!res) {
+        return null;
+      }
+
+      const userId = await resolveOptionalUserId(ctx);
+      const workspaceUser = userId
+        ? await getWorkspaceUser(workspaceId, userId)
+        : null;
+
+      if (!workspaceUser) {
+        return {
+          ...res,
+          webhookUrl: '',
+          feedChannelIds: [],
+          feedTemplate: '',
+          recentSuggestionCategory: [],
+        };
+      }
+
+      if (!SURVEY_INTERNAL_FIELDS_ROLES.includes(workspaceUser.role as ROLES)) {
+        return {
+          ...res,
+          webhookUrl: '',
+          feedChannelIds: [],
+          feedTemplate: '',
+        };
+      }
 
       return res;
     }),
@@ -98,7 +216,9 @@ export const surveyRouter = router({
     )
     .output(z.number())
     .query(async ({ input }) => {
-      const { surveyId } = input;
+      const { workspaceId, surveyId } = input;
+
+      await requireWorkspaceSurvey(workspaceId, surveyId);
 
       const count = await prisma.surveyResult.count({
         where: {
@@ -118,9 +238,16 @@ export const surveyRouter = router({
       })
     )
     .output(z.record(z.string(), z.number()))
-    .query(async () => {
+    .query(async ({ input }) => {
+      const { workspaceId } = input;
+
       const res = await prisma.surveyResult.groupBy({
         by: ['surveyId'],
+        where: {
+          survey: {
+            workspaceId,
+          },
+        },
         _count: true,
       });
 
@@ -473,10 +600,14 @@ export const surveyRouter = router({
     )
     .output(buildCursorResponseSchema(SurveyResultModelSchema))
     .query(async ({ input }) => {
-      const { cursor, surveyId, limit } = input;
-      const filter = input.filter ? qs.parse(input.filter) : {};
+      const { workspaceId, cursor, surveyId, limit } = input;
 
-      let where: Prisma.SurveyResultWhereInput = {
+      await requireWorkspaceSurvey(workspaceId, surveyId);
+
+      const safeFilter = parseSurveyResultFilter(input.filter);
+
+      const where: Prisma.SurveyResultWhereInput = {
+        ...safeFilter,
         surveyId,
       };
 
@@ -484,13 +615,6 @@ export const surveyRouter = router({
         where.createdAt = {
           gte: new Date(input.startAt),
           lte: new Date(input.endAt),
-        };
-      }
-
-      if (filter) {
-        where = {
-          ...where,
-          ...filter,
         };
       }
 
@@ -534,11 +658,14 @@ export const surveyRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const {
+        workspaceId,
         surveyId,
         startAt = dayjs().subtract(7, 'week').startOf('day').toDate(),
         endAt = dayjs().endOf('day').toDate(),
       } = input;
       const timezone = ctx.timezone;
+
+      await requireWorkspaceSurvey(workspaceId, surveyId);
 
       const res = await getSurveyStats(
         surveyId,
@@ -578,7 +705,9 @@ export const surveyRouter = router({
       )
     )
     .query(async ({ input }) => {
-      const { surveyId } = input;
+      const { workspaceId, surveyId } = input;
+
+      await requireWorkspaceSurvey(workspaceId, surveyId);
 
       const res = await prisma.surveyResult.groupBy({
         by: ['aiCategory'],

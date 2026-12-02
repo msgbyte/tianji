@@ -33,6 +33,32 @@ const PublicFeedChannelSchema = FeedChannelModelSchema.pick({
   publicShareId: true,
 });
 
+async function requireWorkspaceNotifications(
+  workspaceId: string,
+  notificationIds: string[]
+) {
+  const uniqueIds = Array.from(new Set(notificationIds));
+  if (uniqueIds.length === 0) {
+    return;
+  }
+
+  const count = await prisma.notification.count({
+    where: {
+      workspaceId,
+      id: {
+        in: uniqueIds,
+      },
+    },
+  });
+
+  if (count !== uniqueIds.length) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Notification not found',
+    });
+  }
+}
+
 export const feedRouter = router({
   channels: workspaceProcedure
     .meta(
@@ -161,6 +187,8 @@ export const feedRouter = router({
         notifyFrequency,
         notificationIds,
       } = input;
+
+      await requireWorkspaceNotifications(workspaceId, notificationIds);
 
       const channel = await prisma.feedChannel.update({
         where: {
@@ -374,6 +402,8 @@ export const feedRouter = router({
     )
     .mutation(async ({ input }) => {
       const { name, workspaceId, notifyFrequency, notificationIds } = input;
+
+      await requireWorkspaceNotifications(workspaceId, notificationIds);
 
       const [limit, feedChannelCount] = await Promise.all([
         getWorkspaceTierLimit(workspaceId),

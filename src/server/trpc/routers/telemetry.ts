@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TRPCError } from '@trpc/server';
 import {
   OpenApiMetaInfo,
   router,
@@ -31,6 +32,29 @@ import {
 } from '../../model/telemetry.js';
 import { BaseQueryFilters } from '../../utils/prisma.js';
 import dayjs from 'dayjs';
+
+async function requireWorkspaceTelemetry(
+  workspaceId: string,
+  telemetryId: string
+) {
+  const telemetry = await prisma.telemetry.findFirst({
+    where: {
+      id: telemetryId,
+      workspaceId,
+      deletedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!telemetry) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Telemetry not found',
+    });
+  }
+
+  return telemetry;
+}
 
 export const telemetryRouter = router({
   all: workspaceProcedure
@@ -226,6 +250,7 @@ export const telemetryRouter = router({
     .output(z.object({ pageviews: z.any(), sessions: z.any() }))
     .query(async ({ input }) => {
       const {
+        workspaceId,
         telemetryId,
         startAt,
         endAt,
@@ -235,6 +260,8 @@ export const telemetryRouter = router({
         region,
         city,
       } = input;
+
+      await requireWorkspaceTelemetry(workspaceId, telemetryId);
 
       const startDate = new Date(startAt);
       const endDate = new Date(endAt);
@@ -295,6 +322,7 @@ export const telemetryRouter = router({
     )
     .query(async ({ input }) => {
       const {
+        workspaceId,
         telemetryId,
         type,
         startAt,
@@ -305,6 +333,8 @@ export const telemetryRouter = router({
         region,
         city,
       } = input;
+
+      await requireWorkspaceTelemetry(workspaceId, telemetryId);
 
       const startDate = new Date(startAt);
       const endDate = new Date(endAt);
@@ -376,6 +406,7 @@ export const telemetryRouter = router({
     .output(baseStatsSchema)
     .query(async ({ input }) => {
       const {
+        workspaceId,
         telemetryId,
         timezone,
         url,
@@ -385,6 +416,8 @@ export const telemetryRouter = router({
         startAt,
         endAt,
       } = input;
+
+      await requireWorkspaceTelemetry(workspaceId, telemetryId);
 
       const startDate = new Date(startAt);
       const endDate = new Date(endAt);

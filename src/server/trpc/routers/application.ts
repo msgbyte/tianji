@@ -49,6 +49,29 @@ const applicationCreateSchema = z.object({
   playstoreId: z.string().optional(),
 });
 
+async function requireWorkspaceApplication(
+  workspaceId: string,
+  applicationId: string
+) {
+  const application = await prisma.application.findUnique({
+    where: {
+      id: applicationId,
+      workspaceId,
+      deletedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!application) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Application not found',
+    });
+  }
+
+  return application;
+}
+
 export const applicationRouter = router({
   userFields: workspaceProcedure
     .input(z.object({ applicationId: z.string() }))
@@ -351,7 +374,11 @@ export const applicationRouter = router({
       }).array()
     )
     .query(async ({ input }) => {
-      const { applicationId, storeType, storeId, startAt, endAt } = input;
+      const { workspaceId, applicationId, storeType, storeId, startAt, endAt } =
+        input;
+
+      await requireWorkspaceApplication(workspaceId, applicationId);
+
       const startDate = new Date(startAt);
       const endDate = new Date(endAt);
 
@@ -456,12 +483,15 @@ export const applicationRouter = router({
     )
     .query(async ({ ctx, input }) => {
       const {
+        workspaceId,
         applicationId,
         startAt,
         endAt,
         timezone = ctx.timezone,
         unit,
       } = input;
+
+      await requireWorkspaceApplication(workspaceId, applicationId);
 
       const startDate = new Date(startAt);
       const endDate = new Date(endAt);
@@ -501,7 +531,9 @@ export const applicationRouter = router({
         .array()
     )
     .query(async ({ input }) => {
-      const { applicationId, startAt, endAt, groupBy } = input;
+      const { workspaceId, applicationId, startAt, endAt, groupBy } = input;
+
+      await requireWorkspaceApplication(workspaceId, applicationId);
 
       const startDate = new Date(startAt);
       const endDate = new Date(endAt);

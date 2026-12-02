@@ -35,6 +35,9 @@ const mocks = vi.hoisted(() => {
       feedState: {
         findMany: vi.fn(),
       },
+      notification: {
+        count: vi.fn(),
+      },
     },
   };
 });
@@ -414,5 +417,36 @@ describe('feed write permissions', () => {
     expect(mocks.prisma.feedEvent.update).not.toHaveBeenCalled();
     expect(mocks.prisma.feedEvent.deleteMany).not.toHaveBeenCalled();
     expect(mocks.prisma.workspaceAuditLog.create).not.toHaveBeenCalled();
+  });
+
+  test('rejects connecting notifications from another workspace on createChannel and updateChannelInfo', async () => {
+    const workspaceId = createId();
+    const victimNotificationId = createId();
+    mocks.prisma.notification.count.mockResolvedValue(0);
+
+    const caller = await createCaller();
+
+    await expect(
+      caller.createChannel({
+        workspaceId,
+        name: 'Alerts',
+        notifyFrequency: 'day',
+        notificationIds: [victimNotificationId],
+      })
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    await expect(
+      caller.updateChannelInfo({
+        workspaceId,
+        channelId: 'channel-id',
+        name: 'Alerts',
+        webhookSignature: '',
+        notifyFrequency: 'day',
+        notificationIds: [victimNotificationId],
+      })
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    expect(mocks.prisma.feedChannel.create).not.toHaveBeenCalled();
+    expect(mocks.prisma.feedChannel.update).not.toHaveBeenCalled();
   });
 });
