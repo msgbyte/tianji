@@ -1,0 +1,749 @@
+.tianji-route-flow-hud {
+  --rf-bg: #111113;
+  --rf-surface: rgba(22, 22, 25, 0.9);
+  --rf-surface-panel: rgba(18, 18, 20, 0.88);
+  --rf-surface-active: rgba(34, 34, 38, 0.96);
+  --rf-ink: #fafafa;
+  --rf-ink-secondary: #d4d4d8;
+  --rf-ink-muted: #a1a1aa;
+  --rf-border: rgba(255, 255, 255, 0.13);
+  --rf-border-strong: rgba(255, 255, 255, 0.22);
+  --rf-routed: #38bdf8;
+  --rf-direct: #f59e0b;
+  --rf-fail: #fb7185;
+  --rf-ok: #4ade80;
+  --rf-font-sans: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --rf-font-display: 'Space Grotesk', Inter, system-ui, sans-serif;
+  --rf-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--rf-bg);
+  color: var(--rf-ink);
+  font-family: var(--rf-font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  color-scheme: dark;
+}
+
+.tianji-route-flow-hud *,
+.tianji-route-flow-hud *::before,
+.tianji-route-flow-hud *::after {
+  box-sizing: border-box;
+}
+
+.tianji-route-flow-hud .rf-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+/* Column axis labels */
+.tianji-route-flow-hud .rf-axis-row {
+  position: absolute;
+  top: 134px;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.tianji-route-flow-hud .rf-axis-label {
+  position: absolute;
+  transform: translateX(-50%);
+  font-family: var(--rf-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--rf-ink-muted);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Synchronized node layer */
+.tianji-route-flow-hud .rf-nodes-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.tianji-route-flow-hud .rf-node-btn {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  border-radius: 9px;
+  border: 1px solid var(--rf-border);
+  background: var(--rf-surface);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+  color: var(--rf-ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  transition: opacity 180ms ease, border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+.tianji-route-flow-hud .rf-node-btn:hover {
+  border-color: rgba(255, 255, 255, 0.36);
+  background: var(--rf-surface-active);
+}
+
+.tianji-route-flow-hud .rf-node-btn:focus-visible,
+.tianji-route-flow-hud .rf-core-btn:focus-visible,
+.tianji-route-flow-hud .rf-ctrl-btn:focus-visible,
+.tianji-route-flow-hud .rf-reset-btn:focus-visible,
+.tianji-route-flow-hud .rf-log-btn:focus-visible,
+.tianji-route-flow-hud .rf-back-link:focus-visible {
+  outline: 2px solid #e4e4e7;
+  outline-offset: 2px;
+}
+
+.tianji-route-flow-hud .rf-node-btn.is-dim {
+  opacity: 0.3;
+}
+
+.tianji-route-flow-hud .rf-node-btn.is-aggregate {
+  border-style: dashed;
+}
+
+.tianji-route-flow-hud .rf-node-btn.is-selected {
+  border-color: var(--rf-routed);
+  background: var(--rf-surface-active);
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.24);
+}
+
+.tianji-route-flow-hud .rf-node-user {
+  width: clamp(128px, 11vw, 160px);
+  padding: 7px 10px;
+}
+
+.tianji-route-flow-hud .rf-node-router {
+  width: clamp(144px, 12.5vw, 180px);
+  padding: 8px 11px;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.tianji-route-flow-hud .rf-node-gateway {
+  width: clamp(152px, 13.5vw, 194px);
+  padding: 8px 11px;
+}
+
+.tianji-route-flow-hud .rf-node-gateway.is-selected {
+  border-color: var(--rf-ink);
+  box-shadow: 0 0 22px rgba(255, 255, 255, 0.16);
+}
+
+.tianji-route-flow-hud .rf-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tianji-route-flow-hud .rf-node-name {
+  font-family: var(--rf-font-display);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rf-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.tianji-route-flow-hud .rf-node-user .rf-node-name {
+  font-family: var(--rf-font-mono);
+}
+
+.tianji-route-flow-hud .rf-node-count {
+  flex: 0 0 auto;
+  font-family: var(--rf-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rf-ink);
+}
+
+.tianji-route-flow-hud .rf-node-count.is-routed {
+  color: var(--rf-routed);
+}
+
+.tianji-route-flow-hud .rf-node-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--rf-font-mono);
+  font-size: 10px;
+  color: var(--rf-ink-muted);
+  min-width: 0;
+}
+
+.tianji-route-flow-hud .rf-node-sub > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tianji-route-flow-hud .rf-gw-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tianji-route-flow-hud .rf-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+/* Central Tianji Core Hub */
+.tianji-route-flow-hud .rf-core-btn {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  width: clamp(98px, 8.8vw, 126px);
+  height: clamp(98px, 8.8vw, 126px);
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: radial-gradient(circle at 50% 42%, rgba(36, 36, 40, 0.97), rgba(14, 14, 16, 0.99));
+  box-shadow: 0 0 28px rgba(255, 255, 255, 0.09);
+  color: var(--rf-ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: border-color 180ms ease, box-shadow 260ms ease;
+}
+
+.tianji-route-flow-hud .rf-core-btn:hover {
+  border-color: rgba(255, 255, 255, 0.44);
+}
+
+.tianji-route-flow-hud .rf-core-btn.is-selected {
+  border: 2px solid var(--rf-routed);
+}
+
+.tianji-route-flow-hud .rf-core-btn.is-burst {
+  box-shadow: 0 0 42px rgba(255, 255, 255, 0.16);
+}
+
+.tianji-route-flow-hud .rf-core-btn.is-idle {
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.55);
+}
+
+.tianji-route-flow-hud .rf-core-title {
+  font-family: var(--rf-font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--rf-ink);
+}
+
+.tianji-route-flow-hud .rf-core-badge {
+  font-family: var(--rf-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--rf-ink-secondary);
+}
+
+.tianji-route-flow-hud .rf-direct-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: rgba(20, 20, 22, 0.9);
+  font-family: var(--rf-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+/* 4-Corner HUD Layer */
+.tianji-route-flow-hud .rf-hud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.tianji-route-flow-hud .rf-hud-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.tianji-route-flow-hud .rf-hud-row.is-bottom {
+  align-items: flex-end;
+}
+
+/* Top-Left */
+.tianji-route-flow-hud .rf-tl {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 480px;
+}
+
+.tianji-route-flow-hud .rf-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--rf-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--rf-ink-muted);
+  text-transform: uppercase;
+}
+
+.tianji-route-flow-hud .rf-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--rf-border);
+  background: rgba(22, 22, 25, 0.85);
+  color: var(--rf-ink-secondary);
+  text-decoration: none;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  transition: border-color 150ms ease, color 150ms ease;
+}
+
+.tianji-route-flow-hud .rf-back-link:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  color: var(--rf-ink);
+}
+
+.tianji-route-flow-hud .rf-brand-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rf-ink);
+  font-weight: 600;
+}
+
+.tianji-route-flow-hud .rf-brand-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rf-routed);
+}
+
+.tianji-route-flow-hud .rf-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.tianji-route-flow-hud .rf-title {
+  margin: 0;
+  font-family: var(--rf-font-display);
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--rf-ink);
+}
+
+.tianji-route-flow-hud .rf-kpi-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 2px;
+}
+
+.tianji-route-flow-hud .rf-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tianji-route-flow-hud .rf-kpi b {
+  font-family: var(--rf-font-mono);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--rf-ink);
+}
+
+.tianji-route-flow-hud .rf-kpi b.is-routed {
+  color: var(--rf-routed);
+}
+
+.tianji-route-flow-hud .rf-kpi b.is-direct {
+  color: var(--rf-direct);
+}
+
+.tianji-route-flow-hud .rf-kpi b.is-ok {
+  color: var(--rf-ok);
+}
+
+.tianji-route-flow-hud .rf-kpi span {
+  font-size: 11px;
+  color: var(--rf-ink-muted);
+}
+
+/* Top-Right */
+.tianji-route-flow-hud .rf-tr {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+
+.tianji-route-flow-hud .rf-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tianji-route-flow-hud .rf-ctrl-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(20, 20, 22, 0.9);
+  color: var(--rf-ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--rf-font-mono);
+  font-size: 11px;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.tianji-route-flow-hud .rf-ctrl-btn:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: var(--rf-surface-active);
+}
+
+.tianji-route-flow-hud .rf-ctrl-btn.is-icon {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+@keyframes rfPulseLive {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.84);
+  }
+}
+
+.tianji-route-flow-hud .rf-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rf-ok);
+  animation: rfPulseLive 1.8s ease-in-out infinite;
+}
+
+.tianji-route-flow-hud .rf-live-dot.is-idle {
+  background: #fbbf24;
+}
+
+.tianji-route-flow-hud .rf-live-dot.is-paused {
+  background: var(--rf-ink-muted);
+  animation: none;
+}
+
+.tianji-route-flow-hud .rf-live-dot.is-error {
+  background: var(--rf-fail);
+}
+
+.tianji-route-flow-hud .rf-stream-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--rf-font-mono);
+  font-size: 11px;
+  color: var(--rf-ink-muted);
+}
+
+.tianji-route-flow-hud .rf-stream-rate {
+  color: var(--rf-ink-secondary);
+}
+
+/* Bottom Glass Panels */
+.tianji-route-flow-hud .rf-panel {
+  pointer-events: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--rf-surface-panel);
+  backdrop-filter: blur(12px);
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tianji-route-flow-hud .rf-panel-logs {
+  width: 480px;
+  max-width: 100%;
+}
+
+.tianji-route-flow-hud .rf-panel-inspector {
+  width: 380px;
+  max-width: 100%;
+}
+
+.tianji-route-flow-hud .rf-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tianji-route-flow-hud .rf-panel-eyebrow {
+  font-family: var(--rf-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--rf-ink-muted);
+  text-transform: uppercase;
+}
+
+.tianji-route-flow-hud .rf-panel-tag {
+  font-family: var(--rf-font-mono);
+  font-size: 10px;
+  color: var(--rf-ink-secondary);
+}
+
+.tianji-route-flow-hud .rf-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 114px;
+  overflow-y: auto;
+}
+
+.tianji-route-flow-hud .rf-log-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.tianji-route-flow-hud .rf-log-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+}
+
+.tianji-route-flow-hud .rf-log-btn {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) 86px 56px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rf-ink-secondary);
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--rf-font-mono);
+  font-size: 11px;
+  transition: background 140ms ease;
+}
+
+.tianji-route-flow-hud .rf-log-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tianji-route-flow-hud .rf-log-btn.is-selected {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.tianji-route-flow-hud .rf-ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tianji-route-flow-hud .rf-right {
+  text-align: right;
+}
+
+.tianji-route-flow-hud .rf-reset-btn {
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--rf-ink);
+  font-family: var(--rf-font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.tianji-route-flow-hud .rf-reset-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.tianji-route-flow-hud .rf-inspector-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rf-ink);
+}
+
+.tianji-route-flow-hud .rf-inspector-detail {
+  font-size: 12px;
+  color: var(--rf-ink-secondary);
+  line-height: 1.45;
+}
+
+.tianji-route-flow-hud .rf-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-family: var(--rf-font-mono);
+  font-size: 10px;
+  color: var(--rf-ink-secondary);
+}
+
+.tianji-route-flow-hud .rf-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tianji-route-flow-hud .rf-legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+/* Empty & Error Overlay */
+.tianji-route-flow-hud .rf-empty-callout {
+  position: absolute;
+  left: 50%;
+  top: 67%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  z-index: 4;
+  max-width: 440px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 18, 20, 0.9);
+  backdrop-filter: blur(12px);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tianji-route-flow-hud .rf-empty-callout h2 {
+  margin: 0;
+  font-family: var(--rf-font-display);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--rf-ink);
+}
+
+.tianji-route-flow-hud .rf-empty-callout p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--rf-ink-muted);
+  line-height: 1.5;
+}
+
+.tianji-route-flow-hud .rf-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (max-height: 820px) {
+  .tianji-route-flow-hud .rf-hud-layer {
+    padding: 14px 20px;
+  }
+
+  .tianji-route-flow-hud .rf-tl {
+    gap: 4px;
+  }
+
+  .tianji-route-flow-hud .rf-title {
+    font-size: 20px;
+    line-height: 1.2;
+  }
+
+  .tianji-route-flow-hud .rf-axis-row {
+    top: 120px;
+  }
+
+  .tianji-route-flow-hud .rf-node-user,
+  .tianji-route-flow-hud .rf-node-router,
+  .tianji-route-flow-hud .rf-node-gateway {
+    padding: 5px 9px;
+    gap: 1px;
+  }
+
+  .tianji-route-flow-hud .rf-panel {
+    padding: 9px 12px;
+    gap: 5px;
+  }
+
+  .tianji-route-flow-hud .rf-log-list {
+    max-height: 92px;
+  }
+}
+
+@media (max-width: 960px) {
+  .tianji-route-flow-hud .rf-axis-row {
+    display: none;
+  }
+
+  .tianji-route-flow-hud .rf-hud-layer {
+    padding: 14px 16px;
+  }
+
+  .tianji-route-flow-hud .rf-panel-logs,
+  .tianji-route-flow-hud .rf-panel-inspector {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tianji-route-flow-hud .rf-live-dot {
+    animation: none;
+  }
+
+  .tianji-route-flow-hud .rf-node-btn,
+  .tianji-route-flow-hud .rf-core-btn,
+  .tianji-route-flow-hud .rf-ctrl-btn,
+  .tianji-route-flow-hud .rf-log-btn,
+  .tianji-route-flow-hud .rf-back-link {
+    transition: none;
+  }
+}
