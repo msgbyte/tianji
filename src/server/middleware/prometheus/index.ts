@@ -10,6 +10,7 @@ export function prometheusApiVersion(options: ApiMetricsOpts = {}) {
   const {
     metricsPath,
     defaultMetricsInterval = 10000,
+    eventLoopMonitoringPrecision = 20,
     durationBuckets,
     requestSizeBuckets,
     responseSizeBuckets,
@@ -70,7 +71,7 @@ export function prometheusApiVersion(options: ApiMetricsOpts = {}) {
   );
 
   Prometheus.collectDefaultMetrics({
-    eventLoopMonitoringPrecision: defaultMetricsInterval,
+    eventLoopMonitoringPrecision,
     prefix: `${metricNames.defaultMetricsPrefix}`,
   });
 

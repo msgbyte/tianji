@@ -4,6 +4,7 @@ import Prometheus from 'prom-client';
 export interface ApiMetricsOpts {
   metricsPath?: string;
   defaultMetricsInterval?: number;
+  eventLoopMonitoringPrecision?: number;
   durationBuckets?: number[];
   requestSizeBuckets?: number[];
   responseSizeBuckets?: number[];
