@@ -6,7 +6,10 @@ import {
   workspaceProcedure,
   workspaceWriteProcedure,
 } from '../trpc.js';
+import { TRPCError } from '@trpc/server';
+import { ROLES } from '@tianji/shared';
 import { prisma } from '../../model/_client.js';
+import { getWorkspaceUser } from '../../model/workspace.js';
 import { z } from 'zod';
 import {
   getMonitorData,
@@ -35,6 +38,33 @@ import { nanoid } from 'nanoid';
 import { get } from 'lodash-es';
 import { logger } from '../../utils/logger.js';
 
+const SENSITIVE_MONITOR_KEY_PATTERN =
+  /header|token|password|passwd|secret|apikey|api_key|sessionkey|session_key|auth|credential|cookie|privatekey|private_key|^code$|^script$|^bodyvalue$/i;
+
+function canViewMonitorSecrets(role?: string): boolean {
+  return role === ROLES.owner || role === ROLES.admin || role === ROLES.write;
+}
+
+function redactMonitorPayload(payload: unknown): any {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return payload;
+  }
+
+  return Object.fromEntries(
+    Object.entries(payload as Record<string, unknown>).map(([key, value]) => {
+      if (SENSITIVE_MONITOR_KEY_PATTERN.test(key)) {
+        return [key, value ? '[REDACTED]' : value];
+      }
+
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        return [key, redactMonitorPayload(value)];
+      }
+
+      return [key, value];
+    })
+  );
+}
+
 export const monitorRouter = router({
   all: workspaceProcedure
     .meta(
@@ -45,8 +75,9 @@ export const monitorRouter = router({
       })
     )
     .output(z.array(monitorInfoWithNotificationIdSchema))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const workspaceId = input.workspaceId;
+      const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
       const monitors = await prisma.monitor.findMany({
         where: {
           workspaceId,
@@ -63,7 +94,14 @@ export const monitorRouter = router({
         },
       });
 
-      return monitors as MonitorInfoWithNotificationIds[];
+      if (canViewMonitorSecrets(workspaceUser?.role)) {
+        return monitors as MonitorInfoWithNotificationIds[];
+      }
+
+      return monitors.map((monitor) => ({
+        ...monitor,
+        payload: redactMonitorPayload(monitor.payload),
+      })) as MonitorInfoWithNotificationIds[];
     }),
   get: workspaceProcedure
     .meta(
@@ -79,8 +117,9 @@ export const monitorRouter = router({
       })
     )
     .output(monitorInfoWithNotificationIdSchema.nullable())
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const { monitorId, workspaceId } = input;
+      const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
       const monitor = await prisma.monitor.findUnique({
         where: {
           id: monitorId,
@@ -95,7 +134,14 @@ export const monitorRouter = router({
         },
       });
 
-      return monitor;
+      if (!monitor || canViewMonitorSecrets(workspaceUser?.role)) {
+        return monitor;
+      }
+
+      return {
+        ...monitor,
+        payload: redactMonitorPayload(monitor.payload),
+      };
     }),
   getPublicInfo: publicProcedure
     .meta({
@@ -157,6 +203,23 @@ export const monitorRouter = router({
         upMessageTemplate,
         downMessageTemplate,
       } = input;
+
+      if (notificationIds.length > 0) {
+        const uniqueNotificationIds = Array.from(new Set(notificationIds));
+        const notifications = await prisma.notification.findMany({
+          where: {
+            workspaceId,
+            id: { in: uniqueNotificationIds },
+          },
+          select: { id: true },
+        });
+        if (notifications.length !== uniqueNotificationIds.length) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: 'All notifications must belong to this workspace',
+          });
+        }
+      }
 
       if (id) {
         const existing = await prisma.monitor.findUnique({
@@ -292,9 +355,9 @@ export const monitorRouter = router({
     )
     .output(z.void())
     .mutation(async ({ input }) => {
-      const { monitorId } = input;
+      const { workspaceId, monitorId } = input;
       const runner = monitorManager.getRunner(monitorId);
-      if (!runner) {
+      if (!runner || runner.monitor.workspaceId !== workspaceId) {
         throw new Error('This monitor is not running or not existed.');
       }
 
@@ -308,7 +371,7 @@ export const monitorRouter = router({
         token.paragraph(`Date: ${runner.getCurrentTime()}`),
       ]);
     }),
-  triggerMonitor: workspaceProcedure
+  triggerMonitor: workspaceWriteProcedure
     .meta(
       buildMonitorOpenapi({
         method: 'POST',
@@ -573,7 +636,22 @@ export const monitorRouter = router({
       })
     )
     .query(async ({ input }) => {
-      const { monitorId } = input;
+      const { workspaceId, monitorId } = input;
+      const monitor = await prisma.monitor.findUnique({
+        where: {
+          id: monitorId,
+          workspaceId,
+        },
+        select: { id: true },
+      });
+
+      if (!monitor) {
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'Monitor not found',
+        });
+      }
+
       const now = dayjs();
 
       const [
@@ -756,13 +834,14 @@ export const monitorRouter = router({
     )
     .output(monitorStatusSchema.nullable())
     .query(async ({ input }) => {
-      const { monitorId, statusName } = input;
+      const { workspaceId, monitorId, statusName } = input;
 
-      return prisma.monitorStatus.findUnique({
+      return prisma.monitorStatus.findFirst({
         where: {
-          monitorId_statusName: {
-            monitorId,
-            statusName,
+          monitorId,
+          statusName,
+          monitor: {
+            workspaceId,
           },
         },
       });

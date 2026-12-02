@@ -200,6 +200,41 @@ describe('execWorker', () => {
     expect(JSON.stringify(execution.logs)).not.toContain('runtime-secret');
   });
 
+  test('redacts Secret values from responsePayload before returning and persisting', async () => {
+    vi.mocked(runCodeInIVM).mockResolvedValueOnce({
+      logger: [],
+      result: {
+        token: 'Bearer runtime-secret',
+        nested: ['runtime-secret', { 'runtime-secret': 'value-runtime-secret' }],
+      },
+      usage: 1,
+      cpuTime: 1,
+      memoryUsage: { used_heap_size: 1 } as any,
+    });
+
+    const execution = await execWorker('async function fetch() {}', {
+      scope: {
+        kind: 'worker',
+        workspaceId: 'workspace-a',
+        workerId: 'worker-redact-response',
+      },
+      context: { type: 'manual' },
+      environment: { TOKEN: 'runtime-secret' },
+      secretValues: ['runtime-secret'],
+    });
+
+    expect(execution.responsePayload).toEqual({
+      token: 'Bearer [secret]',
+      nested: ['[secret]', { '[secret]': 'value-[secret]' }],
+    });
+    expect(JSON.stringify(execution.responsePayload)).not.toContain(
+      'runtime-secret'
+    );
+    expect(JSON.stringify(enqueueMock.mock.calls)).not.toContain(
+      'runtime-secret'
+    );
+  });
+
   test('redacts Secret values from sandbox execution errors', async () => {
     vi.mocked(runCodeInIVM).mockResolvedValueOnce({
       logger: [],

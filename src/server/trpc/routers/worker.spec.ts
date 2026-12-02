@@ -740,4 +740,77 @@ describe('worker write role', () => {
     expect(mocks.upsertWorker).not.toHaveBeenCalled();
     expect(mocks.createAuditLog).not.toHaveBeenCalled();
   });
+
+  test('execute rejects readOnly members and allows write members', async () => {
+    const workspaceId = createId();
+    const storedWorker = worker(workspaceId);
+    mocks.findWorker.mockResolvedValue(storedWorker);
+
+    mocks.getWorkspaceUser.mockResolvedValueOnce({ role: 'readOnly' });
+    const caller = await createCaller();
+    await expect(
+      caller.execute({ workspaceId, workerId: storedWorker.id })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(mocks.execStoredWorker).not.toHaveBeenCalled();
+
+    mocks.getWorkspaceUser.mockResolvedValueOnce({ role: 'write' });
+    await caller.execute({ workspaceId, workerId: storedWorker.id });
+    expect(mocks.execStoredWorker).toHaveBeenCalledOnce();
+  });
+
+  test('testCode rejects non-admin users when worker has Secret environment variables', async () => {
+    const workspaceId = createId();
+    const storedWorker = worker(workspaceId);
+    mocks.findWorker.mockResolvedValue({
+      id: storedWorker.id,
+      ownerId: 'another-user',
+      moduleBindings: [],
+    });
+    mocks.resolveWorkerEnvironmentForExecution.mockResolvedValue({
+      environment: { API_SECRET: 'super-secret' },
+      secretValues: ['super-secret'],
+    });
+    const caller = await createCaller();
+
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'write' });
+    await expect(
+      caller.testCode({
+        workspaceId,
+        workerId: storedWorker.id,
+        code: 'return context.env.API_SECRET;',
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(mocks.execWorker).not.toHaveBeenCalled();
+
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'admin' });
+    await caller.testCode({
+      workspaceId,
+      workerId: storedWorker.id,
+      code: 'return context.env.API_SECRET;',
+    });
+    expect(mocks.execWorker).toHaveBeenCalledOnce();
+  });
+
+  test('testCode allows write users when worker has no Secret environment variables', async () => {
+    const workspaceId = createId();
+    const storedWorker = worker(workspaceId);
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'write' });
+    mocks.findWorker.mockResolvedValue({
+      id: storedWorker.id,
+      ownerId: 'another-user',
+      moduleBindings: [],
+    });
+    mocks.resolveWorkerEnvironmentForExecution.mockResolvedValue({
+      environment: { PUBLIC_URL: 'https://example.com' },
+      secretValues: [],
+    });
+    const caller = await createCaller();
+
+    await caller.testCode({
+      workspaceId,
+      workerId: storedWorker.id,
+      code: 'return context.env.PUBLIC_URL;',
+    });
+    expect(mocks.execWorker).toHaveBeenCalledOnce();
+  });
 });

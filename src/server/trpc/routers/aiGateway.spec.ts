@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => {
     testConnection: vi.fn(),
     findWorkspaceMembers: vi.fn(),
     clearGatewayInfoCache: vi.fn(),
+    findNotification: vi.fn(),
+    upsertQuotaAlert: vi.fn(),
   };
 });
 
@@ -62,6 +64,12 @@ vi.mock('../../model/_client.js', () => ({
     },
     workspacesOnUsers: {
       findMany: mocks.findWorkspaceMembers,
+    },
+    notification: {
+      findFirst: mocks.findNotification,
+    },
+    aIGatewayQuotaAlert: {
+      upsert: mocks.upsertQuotaAlert,
     },
   },
 }));
@@ -594,7 +602,12 @@ describe('aiGatewayRouter.testConnection', () => {
 
     expect(mocks.findGateway).toHaveBeenCalledWith({
       where: { id: 'gateway_1', workspaceId },
-      select: { id: true, modelApiKey: true },
+      select: {
+        id: true,
+        modelApiKey: true,
+        customModelBaseUrl: true,
+        allowedUserIds: true,
+      },
     });
     expect(mocks.testConnection).not.toHaveBeenCalled();
   });
@@ -899,6 +912,175 @@ describe('aiGatewayRouter.logDetail', () => {
         logId: 'missing',
       })
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
+describe('AI Gateway stored key exfiltration & quotaAlert workspace ownership', () => {
+  const settings = {
+    name: 'Gateway',
+    customModelBaseUrl: 'https://1.1.1.1/v1',
+    customModelName: null,
+    customModelStrategy: null,
+    customModelInputPrice: null,
+    customModelOutputPrice: null,
+  };
+
+  test('testConnection rejects changing customModelBaseUrl when reusing stored modelApiKey', async () => {
+    const workspaceId = createId();
+    mocks.findGateway.mockResolvedValue({
+      id: 'gateway_1',
+      modelApiKey: 'sk-stored-secret',
+      customModelBaseUrl: 'https://1.1.1.1/v1',
+      allowedUserIds: [],
+    });
+    const caller = await createCaller();
+
+    await expect(
+      caller.testConnection({
+        workspaceId,
+        gatewayId: 'gateway_1',
+        customModelBaseUrl: 'https://8.8.8.8/v1',
+        customModelName: null,
+      })
+    ).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: 'Model API Key is required when changing custom model base URL',
+    });
+
+    expect(mocks.testConnection).not.toHaveBeenCalled();
+  });
+
+  test('testConnection rejects non-admin caller outside allowedUserIds when reusing stored modelApiKey', async () => {
+    const workspaceId = createId();
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'write' });
+    mocks.findGateway.mockResolvedValue({
+      id: 'gateway_1',
+      modelApiKey: 'sk-stored-secret',
+      customModelBaseUrl: 'https://1.1.1.1/v1',
+      allowedUserIds: ['other-user'],
+    });
+    const caller = await createCaller();
+
+    await expect(
+      caller.testConnection({
+        workspaceId,
+        gatewayId: 'gateway_1',
+        customModelBaseUrl: 'https://1.1.1.1/v1',
+        customModelName: null,
+      })
+    ).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+
+    expect(mocks.testConnection).not.toHaveBeenCalled();
+  });
+
+  test('update rejects changing customModelBaseUrl without modelApiKey when a key is stored', async () => {
+    const workspaceId = createId();
+    mocks.findGateway.mockResolvedValue({
+      modelApiKey: 'sk-stored-secret',
+      customModelBaseUrl: 'https://1.1.1.1/v1',
+    });
+    const caller = await createCaller();
+
+    await expect(
+      caller.update({
+        ...settings,
+        workspaceId,
+        gatewayId: 'gateway_1',
+        customModelBaseUrl: 'https://8.8.8.8/v1',
+      })
+    ).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: 'Model API Key is required when changing custom model base URL',
+    });
+
+    expect(mocks.updateGateway).not.toHaveBeenCalled();
+  });
+
+  test('update allows changing customModelBaseUrl when a new modelApiKey is provided', async () => {
+    const workspaceId = createId();
+    const updatedGateway = {
+      ...settings,
+      id: 'gateway_1',
+      workspaceId,
+      modelApiKey: 'sk-new-key',
+      customModelBaseUrl: 'https://8.8.8.8/v1',
+      zeroDataRetention: false,
+      allowedUserIds: [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    mocks.updateGateway.mockResolvedValue(updatedGateway);
+    const caller = await createCaller();
+
+    const result = await caller.update({
+      ...settings,
+      workspaceId,
+      gatewayId: 'gateway_1',
+      modelApiKey: 'sk-new-key',
+      customModelBaseUrl: 'https://8.8.8.8/v1',
+    });
+
+    expect(result).toMatchObject({ id: 'gateway_1', hasModelApiKey: true });
+    expect(mocks.updateGateway).toHaveBeenCalledOnce();
+  });
+
+  test('quotaAlert.upsert verifies gatewayId and notificationId belong to workspace', async () => {
+    const workspaceId = createId();
+    const caller = await createCaller();
+
+    mocks.findGateway.mockResolvedValueOnce(null);
+    await expect(
+      caller.quotaAlert.upsert({
+        workspaceId,
+        gatewayId: 'other_gateway',
+        dailyQuota: 10,
+        enabled: true,
+        notificationId: null,
+      })
+    ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'AI Gateway not found' });
+    expect(mocks.upsertQuotaAlert).not.toHaveBeenCalled();
+
+    mocks.findGateway.mockResolvedValueOnce({ id: 'gateway_1' });
+    mocks.findNotification.mockResolvedValueOnce(null);
+    await expect(
+      caller.quotaAlert.upsert({
+        workspaceId,
+        gatewayId: 'gateway_1',
+        dailyQuota: 10,
+        enabled: true,
+        notificationId: 'other_notification',
+      })
+    ).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: 'Notification not found in this workspace',
+    });
+    expect(mocks.upsertQuotaAlert).not.toHaveBeenCalled();
+
+    mocks.findGateway.mockResolvedValueOnce({ id: 'gateway_1' });
+    mocks.findNotification.mockResolvedValueOnce({ id: 'notif_1' });
+    mocks.upsertQuotaAlert.mockResolvedValueOnce({
+      id: 'alert_1',
+      dailyQuota: 10,
+      enabled: true,
+      notificationId: 'notif_1',
+    });
+
+    const result = await caller.quotaAlert.upsert({
+      workspaceId,
+      gatewayId: 'gateway_1',
+      dailyQuota: 10,
+      enabled: true,
+      notificationId: 'notif_1',
+    });
+
+    expect(result).toEqual({
+      id: 'alert_1',
+      dailyQuota: 10,
+      enabled: true,
+      notificationId: 'notif_1',
+    });
   });
 });
 

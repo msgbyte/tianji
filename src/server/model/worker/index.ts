@@ -60,6 +60,10 @@ function redactWorkerLogString(value: string, secretValues: string[]) {
 }
 
 function redactWorkerLogValue(value: any, secretValues: string[]): any {
+  if (secretValues.length === 0) {
+    return value;
+  }
+
   if (typeof value === 'string') {
     return redactWorkerLogString(value, secretValues);
   }
@@ -492,7 +496,7 @@ export async function execWorker(
       memoryUsed: used_heap_size,
       cpuTime,
       requestPayload: shouldStoreRequestPayload ? requestPayload : null,
-      responsePayload: result,
+      responsePayload: redactWorkerLogValue(result, secretsToRedact),
       error: error
         ? redactWorkerLogString(String(error), secretsToRedact)
         : undefined,

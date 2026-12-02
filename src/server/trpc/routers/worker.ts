@@ -2,6 +2,7 @@ import {
   router,
   workspaceAdminProcedure,
   workspaceProcedure,
+  workspaceWriteProcedure,
   OpenApiMetaInfo,
 } from '../trpc.js';
 import { prisma } from '../../model/_client.js';
@@ -438,7 +439,7 @@ export const workerRouter = router({
     }),
 
   // Execute worker
-  execute: workspaceProcedure
+  execute: workspaceWriteProcedure
     .input(
       z.object({
         workerId: z.cuid2(),
@@ -839,6 +840,17 @@ export const workerRouter = router({
           workerId,
           environmentVariables
         );
+
+      if (workerId && secretValues.length > 0) {
+        const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
+        if (!isWorkspaceAdmin(workspaceUser?.role)) {
+          throw new TRPCError({
+            code: 'FORBIDDEN',
+            message:
+              'Only workspace administrators can test code with worker secrets',
+          });
+        }
+      }
       const resolvedModuleBindings =
         moduleBindings ??
         (await resolveWorkerModuleBindingsFromCode(

@@ -104,6 +104,11 @@ const aiGatewayModelPricingCostSchema = z
   })
   .passthrough();
 
+function normalizeBaseUrl(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
 async function validateCustomBaseUrl(value: string | null) {
   // The gateway form uses an empty string to clear an optional base URL.
   if (!value) return;
@@ -332,6 +337,28 @@ export const aiGatewayRouter = router({
       });
       await validateCustomBaseUrl(customModelBaseUrl);
 
+      if (modelApiKey === undefined) {
+        const existing = await prisma.aIGateway.findFirst({
+          where: { id: gatewayId, workspaceId },
+          select: {
+            modelApiKey: true,
+            customModelBaseUrl: true,
+          },
+        });
+
+        if (
+          existing?.modelApiKey &&
+          normalizeBaseUrl(customModelBaseUrl) !==
+            normalizeBaseUrl(existing.customModelBaseUrl)
+        ) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message:
+              'Model API Key is required when changing custom model base URL',
+          });
+        }
+      }
+
       const aiGateway = await prisma.aIGateway.update({
         where: {
           id: gatewayId,
@@ -374,7 +401,7 @@ export const aiGatewayRouter = router({
         durationMs: z.number().nonnegative(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const {
         workspaceId,
         gatewayId,
@@ -384,7 +411,12 @@ export const aiGatewayRouter = router({
       } = input;
       const gateway = await prisma.aIGateway.findFirst({
         where: { id: gatewayId, workspaceId },
-        select: { id: true, modelApiKey: true },
+        select: {
+          id: true,
+          modelApiKey: true,
+          customModelBaseUrl: true,
+          allowedUserIds: true,
+        },
       });
 
       if (!gateway) {
@@ -392,6 +424,36 @@ export const aiGatewayRouter = router({
           code: 'NOT_FOUND',
           message: 'AI Gateway not found',
         });
+      }
+
+      if (modelApiKey === undefined) {
+        if (
+          Array.isArray(gateway.allowedUserIds) &&
+          gateway.allowedUserIds.length > 0 &&
+          !gateway.allowedUserIds.includes(ctx.user.id)
+        ) {
+          const workspaceUser = await getWorkspaceUser(
+            workspaceId,
+            ctx.user.id
+          );
+          if (!isWorkspaceAdmin(workspaceUser?.role)) {
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: 'You do not have permission to use this AI Gateway',
+            });
+          }
+        }
+
+        if (
+          normalizeBaseUrl(customModelBaseUrl) !==
+          normalizeBaseUrl(gateway.customModelBaseUrl)
+        ) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message:
+              'Model API Key is required when changing custom model base URL',
+          });
+        }
       }
 
       const apiKey =
@@ -845,6 +907,38 @@ export const aiGatewayRouter = router({
       .mutation(async ({ input }) => {
         const { workspaceId, gatewayId, dailyQuota, enabled, notificationId } =
           input;
+
+        const gateway = await prisma.aIGateway.findFirst({
+          where: {
+            id: gatewayId,
+            workspaceId,
+          },
+          select: { id: true },
+        });
+
+        if (!gateway) {
+          throw new TRPCError({
+            code: 'NOT_FOUND',
+            message: 'AI Gateway not found',
+          });
+        }
+
+        if (notificationId) {
+          const notification = await prisma.notification.findFirst({
+            where: {
+              id: notificationId,
+              workspaceId,
+            },
+            select: { id: true },
+          });
+
+          if (!notification) {
+            throw new TRPCError({
+              code: 'BAD_REQUEST',
+              message: 'Notification not found in this workspace',
+            });
+          }
+        }
 
         const quotaAlert = await prisma.aIGatewayQuotaAlert.upsert({
           where: {
