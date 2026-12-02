@@ -43,6 +43,7 @@ interface VisitorMapHudProps {
   data: VisitorMapHudData;
   range: VisitorMapRange;
   onRangeChange: (range: VisitorMapRange) => void;
+  isRangeLoading?: boolean;
   live: boolean;
   onLiveToggle: () => void;
   shareUrl?: string;
@@ -99,7 +100,15 @@ function getGeoJsonSource(
 }
 
 export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
-  ({ data, range, onRangeChange, live, onLiveToggle, shareUrl }) => {
+  ({
+    data,
+    range,
+    onRangeChange,
+    isRangeLoading = false,
+    live,
+    onLiveToggle,
+    shareUrl,
+  }) => {
     const { t } = useTranslation();
     const appTheme = useTheme();
     const countryMap = useCountryMap() as Record<string, string>;
@@ -1197,6 +1206,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
                 className="vm-rhythm-ranges"
                 role="group"
                 aria-label={t('Time Range')}
+                aria-busy={isRangeLoading || undefined}
               >
                 {RANGE_OPTIONS.map((opt) => (
                   <button
@@ -1204,7 +1214,12 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
                     type="button"
                     className="vm-range-btn"
                     aria-pressed={range === opt}
-                    onClick={() => onRangeChange(opt)}
+                    disabled={isRangeLoading}
+                    onClick={() => {
+                      if (!isRangeLoading && opt !== range) {
+                        onRangeChange(opt);
+                      }
+                    }}
                   >
                     {opt.toUpperCase()}
                   </button>

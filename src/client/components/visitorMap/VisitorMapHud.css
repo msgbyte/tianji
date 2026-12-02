@@ -697,13 +697,23 @@
   cursor: pointer;
 }
 
-.tianji-visitor-hud .vm-range-btn:hover {
+.tianji-visitor-hud .vm-range-btn:hover:not(:disabled) {
   color: var(--vm-ink);
 }
 
 .tianji-visitor-hud .vm-range-btn[aria-pressed='true'] {
   color: var(--vm-ink);
   border-bottom-color: var(--vm-ink-muted);
+}
+
+.tianji-visitor-hud .vm-range-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tianji-visitor-hud .vm-range-btn[aria-pressed='true']:disabled {
+  opacity: 0.7;
+  cursor: wait;
 }
 
 .tianji-visitor-hud .vm-rhythm-svg {

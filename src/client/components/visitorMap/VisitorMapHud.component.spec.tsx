@@ -389,4 +389,30 @@ describe('VisitorMapHud', () => {
 
     unmount();
   });
+
+  test('disables time range buttons while a range query is loading', () => {
+    const onRangeChange = vi.fn();
+
+    render(
+      <VisitorMapHud
+        data={sampleWebsiteData}
+        range="7d"
+        onRangeChange={onRangeChange}
+        isRangeLoading={true}
+        live={true}
+        onLiveToggle={vi.fn()}
+      />
+    );
+
+    const rangeGroup = screen.getByRole('group', { name: 'Time Range' });
+    expect(rangeGroup).toHaveAttribute('aria-busy', 'true');
+
+    for (const label of ['LIVE', '24H', '7D', '30D']) {
+      const btn = screen.getByRole('button', { name: label });
+      expect(btn).toBeDisabled();
+      fireEvent.click(btn);
+    }
+
+    expect(onRangeChange).not.toHaveBeenCalled();
+  });
 });

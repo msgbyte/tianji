@@ -35,7 +35,7 @@ export const ApplicationVisitorMapHud: React.FC<ApplicationVisitorMapHudProps> =
     const [live, setLive] = useState(true);
     const timezone = useMemo(() => getUserTimezone(), []);
 
-    const { data, isLoading, isError, error } =
+    const { data, isLoading, isFetching, isPlaceholderData, isError, error } =
       trpc.application.visitorMapHud.useQuery(
         {
           workspaceId,
@@ -50,6 +50,10 @@ export const ApplicationVisitorMapHud: React.FC<ApplicationVisitorMapHudProps> =
         }
       );
 
+    const isRangeLoading = Boolean(
+      isFetching && (isPlaceholderData || (data && data.range !== range))
+    );
+
     const shareUrl = useMemo(() => {
       if (typeof window === 'undefined') {
         return `/application/visitor-map/${applicationId}?range=${range}`;
@@ -59,14 +63,20 @@ export const ApplicationVisitorMapHud: React.FC<ApplicationVisitorMapHudProps> =
       return url.toString();
     }, [applicationId, range]);
 
-    const handleRangeChange = useCallback((nextRange: VisitorMapRange) => {
-      setRange(nextRange);
-      if (typeof window !== 'undefined') {
-        const url = new URL(window.location.href);
-        url.searchParams.set('range', nextRange);
-        window.history.replaceState(null, '', url.toString());
-      }
-    }, []);
+    const handleRangeChange = useCallback(
+      (nextRange: VisitorMapRange) => {
+        if (isRangeLoading || nextRange === range) {
+          return;
+        }
+        setRange(nextRange);
+        if (typeof window !== 'undefined') {
+          const url = new URL(window.location.href);
+          url.searchParams.set('range', nextRange);
+          window.history.replaceState(null, '', url.toString());
+        }
+      },
+      [isRangeLoading, range]
+    );
 
     if (isLoading && !data) {
       return (
@@ -89,6 +99,7 @@ export const ApplicationVisitorMapHud: React.FC<ApplicationVisitorMapHudProps> =
         data={data}
         range={range}
         onRangeChange={handleRangeChange}
+        isRangeLoading={isRangeLoading}
         live={live}
         onLiveToggle={() => setLive((prev) => !prev)}
         shareUrl={shareUrl}

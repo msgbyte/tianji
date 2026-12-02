@@ -14,8 +14,16 @@ vi.mock('@loadable/component', () => ({
   default: () => {
     return function MockLoadableVisitorMapHud(props: {
       data: VisitorMapHudData;
+      isRangeLoading?: boolean;
     }) {
-      return <div data-testid="visitor-map-hud">{props.data.title}</div>;
+      return (
+        <div
+          data-testid="visitor-map-hud"
+          data-range-loading={String(Boolean(props.isRangeLoading))}
+        >
+          {props.data.title}
+        </div>
+      );
     };
   },
 }));
@@ -166,5 +174,38 @@ describe('VisitorMapHud route wrappers', () => {
     expect(
       screen.getByText('An unexpected error has occurred')
     ).toBeInTheDocument();
+  });
+
+  test('passes isRangeLoading only during range transitions, not background refreshes', () => {
+    trpcMocks.websiteUseQuery.mockReturnValue({
+      data: sampleWebsiteHud,
+      isLoading: false,
+      isFetching: true,
+      isPlaceholderData: true,
+      isError: false,
+      error: null,
+    });
+
+    render(<WebsiteVisitorMapHud websiteId="web-1" />);
+    expect(screen.getByTestId('visitor-map-hud')).toHaveAttribute(
+      'data-range-loading',
+      'true'
+    );
+    cleanup();
+
+    trpcMocks.websiteUseQuery.mockReturnValue({
+      data: sampleWebsiteHud,
+      isLoading: false,
+      isFetching: true,
+      isPlaceholderData: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<WebsiteVisitorMapHud websiteId="web-1" />);
+    expect(screen.getByTestId('visitor-map-hud')).toHaveAttribute(
+      'data-range-loading',
+      'false'
+    );
   });
 });

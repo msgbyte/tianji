@@ -24,6 +24,20 @@ function parseInitialRange(): VisitorMapRange {
   return 'live';
 }
 
+const REFETCH_INTERVAL_BY_RANGE: Record<VisitorMapRange, number> = {
+  live: 15_000,
+  '24h': 60_000,
+  '7d': 120_000,
+  '30d': 120_000,
+};
+
+const STALE_TIME_BY_RANGE: Record<VisitorMapRange, number> = {
+  live: 5_000,
+  '24h': 30_000,
+  '7d': 60_000,
+  '30d': 60_000,
+};
+
 interface WebsiteVisitorMapHudProps {
   websiteId: string;
 }
@@ -35,7 +49,7 @@ export const WebsiteVisitorMapHud: React.FC<WebsiteVisitorMapHudProps> =
     const [live, setLive] = useState(true);
     const timezone = useMemo(() => getUserTimezone(), []);
 
-    const { data, isLoading, isError, error } =
+    const { data, isLoading, isFetching, isPlaceholderData, isError, error } =
       trpc.website.visitorMapHud.useQuery(
         {
           workspaceId,
@@ -45,10 +59,15 @@ export const WebsiteVisitorMapHud: React.FC<WebsiteVisitorMapHudProps> =
         },
         {
           enabled: Boolean(workspaceId && websiteId),
-          refetchInterval: live ? 15_000 : false,
+          refetchInterval: live ? REFETCH_INTERVAL_BY_RANGE[range] : false,
+          staleTime: STALE_TIME_BY_RANGE[range],
           placeholderData: keepPreviousData,
         }
       );
+
+    const isRangeLoading = Boolean(
+      isFetching && (isPlaceholderData || (data && data.range !== range))
+    );
 
     const shareUrl = useMemo(() => {
       if (typeof window === 'undefined') {
@@ -59,14 +78,20 @@ export const WebsiteVisitorMapHud: React.FC<WebsiteVisitorMapHudProps> =
       return url.toString();
     }, [websiteId, range]);
 
-    const handleRangeChange = useCallback((nextRange: VisitorMapRange) => {
-      setRange(nextRange);
-      if (typeof window !== 'undefined') {
-        const url = new URL(window.location.href);
-        url.searchParams.set('range', nextRange);
-        window.history.replaceState(null, '', url.toString());
-      }
-    }, []);
+    const handleRangeChange = useCallback(
+      (nextRange: VisitorMapRange) => {
+        if (isRangeLoading || nextRange === range) {
+          return;
+        }
+        setRange(nextRange);
+        if (typeof window !== 'undefined') {
+          const url = new URL(window.location.href);
+          url.searchParams.set('range', nextRange);
+          window.history.replaceState(null, '', url.toString());
+        }
+      },
+      [isRangeLoading, range]
+    );
 
     if (isLoading && !data) {
       return (
@@ -89,6 +114,7 @@ export const WebsiteVisitorMapHud: React.FC<WebsiteVisitorMapHudProps> =
         data={data}
         range={range}
         onRangeChange={handleRangeChange}
+        isRangeLoading={isRangeLoading}
         live={live}
         onLiveToggle={() => setLive((prev) => !prev)}
         shareUrl={shareUrl}
