@@ -1,6 +1,7 @@
 import axios, { AxiosRequestConfig } from 'axios';
 import EventEmitter from 'events';
 import ivm, { Context } from 'isolated-vm';
+import { types } from 'node:util';
 import { env } from '../env.js';
 import { sanitizeAxiosRequestConfig } from '../ssrf.js';
 
@@ -123,10 +124,154 @@ function copyData<T extends ivm.Transferable | Record<string, any> | any[]>(
   return isTransferable(data) ? data : copyObject(data);
 }
 
+const MAX_DIRECT_COPY_DEPTH = 64;
+
+function isDirectCopyPrimitive(value: unknown): boolean {
+  if (value === null) {
+    return true;
+  }
+
+  const valueType = typeof value;
+  return (
+    valueType === 'string' ||
+    valueType === 'number' ||
+    valueType === 'boolean' ||
+    valueType === 'undefined'
+  );
+}
+
+function canDirectExternalCopyValue(
+  value: unknown,
+  depth: number,
+  active: Set<object>,
+  verified: Set<object>
+): boolean {
+  if (depth > MAX_DIRECT_COPY_DEPTH) {
+    return false;
+  }
+
+  if (value === null || typeof value !== 'object') {
+    return isDirectCopyPrimitive(value);
+  }
+
+  if (verified.has(value)) {
+    return true;
+  }
+
+  if (active.has(value) || types.isProxy(value)) {
+    return false;
+  }
+
+  active.add(value);
+  let isValid = false;
+  try {
+    const prototype = Object.getPrototypeOf(value);
+
+    if (Array.isArray(value)) {
+      if (prototype !== Array.prototype) {
+        return false;
+      }
+
+      // Reject sparse arrays and arrays with enumerable expando properties
+      // (which ExternalCopy preserves, unlike copyObject's array.map).
+      if (Object.keys(value).length !== value.length) {
+        return false;
+      }
+
+      for (let index = 0; index < value.length; index += 1) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, index);
+        if (!descriptor || !descriptor.enumerable || !('value' in descriptor)) {
+          return false;
+        }
+
+        if (
+          !canDirectExternalCopyValue(
+            descriptor.value,
+            depth + 1,
+            active,
+            verified
+          )
+        ) {
+          return false;
+        }
+      }
+
+      isValid = true;
+      return true;
+    }
+
+    if (prototype !== Object.prototype && prototype !== null) {
+      return false;
+    }
+
+    if (Symbol.iterator in value) {
+      return false;
+    }
+
+    const record = value as Record<string, unknown>;
+    for (const key in record) {
+      if (!Object.prototype.hasOwnProperty.call(record, key)) {
+        continue;
+      }
+
+      const descriptor = Object.getOwnPropertyDescriptor(record, key);
+      if (!descriptor || !descriptor.enumerable || !('value' in descriptor)) {
+        return false;
+      }
+
+      if (
+        !canDirectExternalCopyValue(
+          descriptor.value,
+          depth + 1,
+          active,
+          verified
+        )
+      ) {
+        return false;
+      }
+    }
+
+    isValid = true;
+    return true;
+  } finally {
+    active.delete(value);
+    if (isValid) {
+      verified.add(value);
+    }
+  }
+}
+
+export function canDirectExternalCopy(value: unknown, depth = 0): boolean {
+  if (depth > MAX_DIRECT_COPY_DEPTH) {
+    return false;
+  }
+
+  if (value === null || typeof value !== 'object') {
+    return isDirectCopyPrimitive(value);
+  }
+
+  return canDirectExternalCopyValue(
+    value,
+    depth,
+    new Set<object>(),
+    new Set<object>()
+  );
+}
+
 function makeTransferable(data: any) {
-  return isTransferable(data)
-    ? data
-    : new ivm.ExternalCopy(copyObject(data)).copyInto();
+  if (isTransferable(data)) {
+    return data;
+  }
+
+  if (canDirectExternalCopy(data)) {
+    try {
+      return new ivm.ExternalCopy(data).copyInto();
+    } catch {
+      // Fall back to copyObject if an edge-case value cannot be structured-cloned directly.
+    }
+  }
+
+  return new ivm.ExternalCopy(copyObject(data)).copyInto();
 }
 
 interface SandboxGlobals {
