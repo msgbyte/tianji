@@ -36,10 +36,9 @@ function PageComponent() {
     pathname === Route.fullPath || pathname === `${Route.fullPath}/`;
   const hasWritePermission = useHasWritePermission();
 
-  const items = data.map((item) => ({
+  const resources = data.map((item) => ({
     id: item.id,
     title: item.name,
-    content: <SurveyResultCount surveyId={item.id} />,
     href: `/survey/${item.id}`,
   }));
 
@@ -52,54 +51,75 @@ function PageComponent() {
   return (
     <Layout
       listAsPage={isCollection}
-      resources={items}
-      renderList={(inDrawer) => (
-        <CommonWrapper
-          headerPosition={inDrawer ? 'bottom' : 'top'}
-          header={
-            <CommonHeader
-              desc={
-                isCollection && !inDrawer
-                  ? t('Collect feedback and understand your customers.')
-                  : undefined
-              }
-              title={t('Survey')}
-              actions={
-                <>
-                  {hasWritePermission && (
-                    <Button
-                      className={cn(pathname === '/survey/add' && '!bg-muted')}
-                      variant="outline"
-                      Icon={LuPlus}
-                      onClick={handleClickAdd}
-                    >
-                      {t('Add')}
-                    </Button>
-                  )}
-                </>
-              }
+      resources={resources}
+      renderList={(inDrawer) => {
+        const isTable = isCollection && !inDrawer;
+        const items = resources.map((item) => ({
+          ...item,
+          content: (
+            <SurveyResultCount
+              surveyId={item.id}
+              className={isTable ? 'text-foreground' : undefined}
             />
-          }
-        >
-          <CommonList
-            variant={isCollection && !inDrawer ? 'table' : 'list'}
-            onCreate={hasWritePermission ? handleClickAdd : undefined}
-            contentLabel={t('Responses')}
-            hasSearch={true}
-            items={items}
-            direction="horizontal"
-            isLoading={isLoading}
-            emptyDescription={t(
-              'Not have any survey yet, create a survey to collect user feedback about your user service.'
-            )}
-          />
-        </CommonWrapper>
-      )}
+          ),
+        }));
+
+        return (
+          <CommonWrapper
+            headerPosition={inDrawer ? 'bottom' : 'top'}
+            header={
+              <CommonHeader
+                desc={
+                  isTable
+                    ? t('Collect feedback and understand your customers.')
+                    : undefined
+                }
+                title={t('Survey')}
+                actions={
+                  <>
+                    {hasWritePermission && (
+                      <Button
+                        className={cn(
+                          pathname === '/survey/add' && '!bg-muted'
+                        )}
+                        variant="outline"
+                        Icon={LuPlus}
+                        onClick={handleClickAdd}
+                      >
+                        {t('Add')}
+                      </Button>
+                    )}
+                  </>
+                }
+              />
+            }
+          >
+            <CommonList
+              variant={isTable ? 'table' : 'list'}
+              onCreate={hasWritePermission ? handleClickAdd : undefined}
+              contentLabel={t('Responses')}
+              hasSearch={true}
+              items={items}
+              direction="horizontal"
+              isLoading={isLoading}
+              emptyDescription={t(
+                'Not have any survey yet, create a survey to collect user feedback about your user service.'
+              )}
+            />
+          </CommonWrapper>
+        );
+      }}
     />
   );
 }
 
-function SurveyResultCount({ surveyId }: { surveyId: string }) {
+function SurveyResultCount({
+  surveyId,
+  className,
+}: {
+  surveyId: string;
+  className?: string;
+}) {
   const workspaceId = useCurrentWorkspaceId();
   const { data: count } = trpc.survey.count.useQuery(
     {
@@ -118,7 +138,7 @@ function SurveyResultCount({ surveyId }: { surveyId: string }) {
   if (!count || count <= 0) return null;
 
   return (
-    <span className="opacity-60" title={String(count)}>
+    <span className={cn('tabular-nums', className)} title={String(count)}>
       {formatNumber(count)}
     </span>
   );

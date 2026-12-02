@@ -331,7 +331,7 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
 
                       {typeof item.number === 'number' && (
                         <span
-                          className="opacity-60"
+                          className="text-muted-foreground tabular-nums"
                           title={String(item.number)}
                         >
                           {formatNumber(item.number)}
