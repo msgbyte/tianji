@@ -34,6 +34,12 @@ import {
   aiGatewayOutputSchema,
   serializeAIGateway,
 } from '../../model/aiGateway/serialize.js';
+import {
+  AI_ROUTE_FLOW_DEFAULT_LIMIT,
+  AI_ROUTE_FLOW_MAX_LIMIT,
+  aiRouteFlowOutputSchema,
+  getWorkspaceRecentAIRouteFlow,
+} from '../../model/aiRouteFlow.js';
 
 const aiRouterCreateSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -559,6 +565,34 @@ export const aiRouterRouter = router({
         items: items.map(serializeAIRouterLogModel),
         nextCursor,
       };
+    }),
+
+  recentFlow: workspaceProcedure
+    .meta({
+      openapi: {
+        method: 'GET',
+        path: '/workspace/{workspaceId}/aiRouter/recent-flow',
+        tags: [OPENAPI_TAG.AI_ROUTER],
+        protect: true,
+        summary: 'Get recent workspace AI route flow events',
+      },
+    })
+    .input(
+      z.object({
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(AI_ROUTE_FLOW_MAX_LIMIT)
+          .default(AI_ROUTE_FLOW_DEFAULT_LIMIT),
+      })
+    )
+    .output(aiRouteFlowOutputSchema)
+    .query(async ({ input }) => {
+      return getWorkspaceRecentAIRouteFlow({
+        workspaceId: input.workspaceId,
+        limit: input.limit,
+      });
     }),
 });
 
