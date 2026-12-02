@@ -1,5 +1,24 @@
 
 
+## [2.1.2](https://github.com/msgbyte/tianji/compare/v2.1.1...v2.1.2) (2026-12-02)
+
+### Features
+
+* **ai-route-flow:** add fullscreen optical route flow HUD and ribbon canvas ([4360aab](https://github.com/msgbyte/tianji/commit/4360aabe97ee1772b3b33eb9d1abed1a49ce1fac))
+* **ai-route-flow:** add workspace recent AI route flow polling API ([369edb7](https://github.com/msgbyte/tianji/commit/369edb763c871206343f4517da2ff16d63609f50))
+* **ai-route-flow:** wire standalone flow route and Alpha-mode entry buttons ([9be46d4](https://github.com/msgbyte/tianji/commit/9be46d47a020ab95a3de2033a3e409ef80bf4653))
+
+### Bug Fixes
+
+* **prometheus:** decouple eventLoopMonitoringPrecision from metrics interval ([1804868](https://github.com/msgbyte/tianji/commit/18048682462cd1032af6189d559904124f57b153))
+* **website:** scope ClickHouse WebsiteSession joins and qualify event columns ([0223c5a](https://github.com/msgbyte/tianji/commit/0223c5aba9250e33209a1052b645833a4734c59b))
+
+### Others
+
+* **visitor-map:** route website HUD queries to ClickHouse and harden fallbacks ([a57b156](https://github.com/msgbyte/tianji/commit/a57b156e74a27e454e6123a3382cbbdf4a4310f1))
+* **vm:** fast-path plain JSON ExternalCopy and cache esbuild transforms ([a5afda0](https://github.com/msgbyte/tianji/commit/a5afda04d968de4ec47b05ff7ccacc83620e2337))
+* **worker:** batch http executions, cache env/modules, and scope rawBody ([33390de](https://github.com/msgbyte/tianji/commit/33390de184a2514ac3fda5833675f813d5d987e8))
+
 ## [2.1.1](https://github.com/msgbyte/tianji/compare/v2.1.0...v2.1.1) (2026-12-02)
 
 ### Features
