@@ -138,9 +138,11 @@ function PageComponent() {
     >
       <ScrollArea className="h-full overflow-hidden p-4">
         {isLoading ? (
-          <div className="p-4 text-sm text-zinc-500">{t('Loading...')}</div>
+          <div className="text-muted-foreground p-4 text-sm">
+            {t('Loading...')}
+          </div>
         ) : connections.length === 0 ? (
-          <div className="m-2 rounded-md border border-dashed border-zinc-200 p-8 text-center text-sm text-zinc-500 dark:border-zinc-800">
+          <div className="text-muted-foreground m-2 rounded-md border border-dashed border-zinc-200 p-8 text-center text-sm dark:border-zinc-800">
             {t('No data')}
           </div>
         ) : (

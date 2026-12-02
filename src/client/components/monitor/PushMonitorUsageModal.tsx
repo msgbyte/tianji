@@ -81,7 +81,7 @@ export const PushMonitorUsageModal: React.FC<PushMonitorUsageModalProps> =
             </div>
           </div>
 
-          <div className="border-t pt-3 text-xs text-gray-500">
+          <div className="text-muted-foreground border-t pt-3 text-xs">
             <p>
               {t(
                 '💡 Tip: Choose the programming language that best fits your application stack. The monitor will trigger an alert if no heartbeat is received within the configured timeout period.'

@@ -100,7 +100,11 @@ const FormLabel = React.forwardRef<
       {...props}
     >
       {props.children}
-      {props.optional && <span className="text-xs opacity-40 ml-1">{t('Optional')}</span>}
+      {props.optional && (
+        <span className="text-muted-foreground ml-1 text-xs">
+          {t('Optional')}
+        </span>
+      )}
     </Label>
   )
 })

@@ -175,9 +175,9 @@ function PageComponent() {
 
           {insightType !== 'survey' && (
             <div className="ml-4 flex items-center gap-1">
-              <span className="text-xs text-gray-500">{t('Grid')}</span>
+              <span className="text-muted-foreground text-xs">{t('Grid')}</span>
               <Switch checked={jsonMode} onCheckedChange={setJsonMode} />
-              <span className="text-xs text-gray-500">JSON</span>
+              <span className="text-muted-foreground text-xs">JSON</span>
             </div>
           )}
         </div>

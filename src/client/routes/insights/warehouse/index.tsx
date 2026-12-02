@@ -371,7 +371,7 @@ function PageComponent() {
               <ScrollArea className="flex-1">
                 <div className="space-y-3 p-4">
                   {chartBlocks.length === 0 ? (
-                    <div className="flex h-[280px] flex-col items-center justify-center rounded-md border-zinc-200 text-center text-sm text-zinc-500 dark:border-zinc-800">
+                    <div className="text-muted-foreground flex h-[280px] flex-col items-center justify-center rounded-md border-zinc-200 text-center text-sm dark:border-zinc-800">
                       <div className="mb-1 text-sm font-medium text-zinc-700 dark:text-zinc-200">
                         {t('No charts yet')}
                       </div>

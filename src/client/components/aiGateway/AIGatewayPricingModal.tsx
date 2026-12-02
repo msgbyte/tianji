@@ -195,7 +195,7 @@ export const AIGatewayPricingModal: React.FC<AIGatewayPricingModalProps> = ({
             {data && (
               <div className="space-y-6">
                 {data.providers.length === 0 ? (
-                  <div className="flex h-32 items-center justify-center text-gray-500">
+                  <div className="text-muted-foreground flex h-32 items-center justify-center">
                     {t('No models found matching your search criteria')}
                   </div>
                 ) : (

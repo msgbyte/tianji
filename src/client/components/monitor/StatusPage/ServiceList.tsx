@@ -289,7 +289,7 @@ export const MonitorStatusPageServiceList: React.FC<MonitorStatusPageServiceList
         />
 
         {Array.isArray(props.value) && props.value.length === 0 && (
-          <p className="text-xs opacity-50">
+          <p className="text-muted-foreground text-xs">
             {t('No any group has been created, click button to create one')}
           </p>
         )}

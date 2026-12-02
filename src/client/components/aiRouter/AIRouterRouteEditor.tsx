@@ -1078,7 +1078,7 @@ function OptionalLabel({
   return (
     <label className="text-sm font-medium" htmlFor={htmlFor}>
       {children}
-      <span className="ml-1 text-xs opacity-40">{t('Optional')}</span>
+      <span className="text-muted-foreground ml-1 text-xs">{t('Optional')}</span>
     </label>
   );
 }

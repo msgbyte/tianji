@@ -81,7 +81,7 @@ export const MetricsBlock: React.FC<MetricsBlockProps> = React.memo((props) => {
               {item.label ?? item.name}
             </span>
             {typeof item.count === 'number' && item.count > 0 && (
-              <span className="text-xs opacity-40">
+              <span className="text-muted-foreground text-xs tabular-nums">
                 ({formatNumber(item.count)})
               </span>
             )}
@@ -131,7 +131,9 @@ export const MetricsBlock: React.FC<MetricsBlockProps> = React.memo((props) => {
         <DropdownSelect
           label={selectedMathMethodLabel}
           dropdownHeader={
-            <div className="mb-2 px-1 text-xs opacity-40">{t('Measuring')}</div>
+            <div className="text-muted-foreground mb-2 px-1 text-xs">
+              {t('Measuring')}
+            </div>
           }
           list={mathMethod}
           value={props.info?.math}

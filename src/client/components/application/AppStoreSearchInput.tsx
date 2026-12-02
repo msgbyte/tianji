@@ -125,13 +125,15 @@ export const AppStoreSearchInput: React.FC<AppStoreSearchInputProps> = ({
                       </Avatar>
                       <div className="flex flex-col">
                         <div className="font-medium">{app.title}</div>
-                        <div className="text-xs text-zinc-500">{app.appId}</div>
+                        <div className="text-muted-foreground text-xs">
+                          {app.appId}
+                        </div>
                       </div>
                     </div>
                   ))}
                 </div>
               ) : keyword.length > 0 ? (
-                <div className="text-center text-zinc-500">
+                <div className="text-muted-foreground text-center">
                   {t('No results found')}
                 </div>
               ) : null}

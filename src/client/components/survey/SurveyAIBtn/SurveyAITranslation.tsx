@@ -83,7 +83,7 @@ export const SurveyAITranslation: React.FC<SurveyAITranslationProps> =
 
     return (
       <div className="grid gap-2 py-3">
-        <div className="text-xs opacity-50">
+        <div className="text-muted-foreground text-xs">
           {t('Step 1: Please select content field')}
         </div>
 
@@ -100,12 +100,12 @@ export const SurveyAITranslation: React.FC<SurveyAITranslationProps> =
           </SelectContent>
         </Select>
 
-        <div className="text-xs opacity-50">
+        <div className="text-muted-foreground text-xs">
           {t('Step 2: Please select analysis range')}
         </div>
         <DatePicker className="w-full" value={date} onChange={setDate} />
 
-        <div className="text-xs opacity-50">
+        <div className="text-muted-foreground text-xs">
           {t('Step 3: Select run strategy')}
         </div>
         <div className="flex flex-col items-start space-x-2">
@@ -136,7 +136,7 @@ export const SurveyAITranslation: React.FC<SurveyAITranslationProps> =
           </div>
         </div>
 
-        <div className="text-xs opacity-50">{t('Step 5: Run!')}</div>
+        <div className="text-muted-foreground text-xs">{t('Step 5: Run!')}</div>
         <Button loading={loading} onClick={handleStart}>
           {t('Run')}
         </Button>

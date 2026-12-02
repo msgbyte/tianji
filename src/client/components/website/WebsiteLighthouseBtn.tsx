@@ -163,7 +163,7 @@ export const WebsiteLighthouseBtn: React.FC<WebsiteLighthouseBtnProps> =
 
                     <div className="flex-1 overflow-hidden">
                       <div className="text-base">{report.url}</div>
-                      <div className="text-sm opacity-50">
+                      <div className="text-muted-foreground text-sm">
                         {formatDate(report.createdAt)}
                       </div>
                     </div>
