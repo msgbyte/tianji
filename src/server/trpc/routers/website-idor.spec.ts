@@ -19,8 +19,6 @@ const mocks = vi.hoisted(() => {
     getWorkspaceWebsiteSession: vi.fn(),
     getWebsiteSessionMetrics: vi.fn(),
     getWebsitePageviewMetrics: vi.fn(),
-    fetchDataByCursor: vi.fn(async () => ({ items: [], nextCursor: undefined })),
-    sendBuildLighthouseMessageQueue: vi.fn(),
     prisma: {
       workspaceAuditLog: {
         create: vi.fn(),
@@ -30,10 +28,6 @@ const mocks = vi.hoisted(() => {
       },
       websiteSession: {
         groupBy: vi.fn(),
-      },
-      websiteLighthouseReport: {
-        create: vi.fn(),
-        findUnique: vi.fn(),
       },
     },
   };
@@ -82,12 +76,7 @@ vi.mock('../../model/website/index.js', () => ({
 }));
 
 vi.mock('../../utils/prisma.js', () => ({
-  fetchDataByCursor: mocks.fetchDataByCursor,
   POSTGRESQL_DATE_FORMATS: {},
-}));
-
-vi.mock('../../mq/producer.js', () => ({
-  sendBuildLighthouseMessageQueue: mocks.sendBuildLighthouseMessageQueue,
 }));
 
 async function createCaller(token = 'jwt-token') {
@@ -107,7 +96,7 @@ beforeEach(() => {
 });
 
 describe('websiteRouter cross-workspace IDOR protection', () => {
-  test('rejects cross-workspace websiteId across analytics and lighthouse procedures', async () => {
+  test('rejects cross-workspace websiteId across analytics procedures', async () => {
     const workspaceId = createId();
     const victimWebsiteId = createId();
     mocks.prisma.website.findFirst.mockResolvedValue(null);
@@ -155,57 +144,10 @@ describe('websiteRouter cross-workspace IDOR protection', () => {
       })
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
-    await expect(
-      caller.generateLighthouseReport({
-        workspaceId,
-        websiteId: victimWebsiteId,
-        url: 'https://example.com',
-      })
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
-
-    await expect(
-      caller.getLighthouseReport({
-        workspaceId,
-        websiteId: victimWebsiteId,
-      })
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
-
     expect(mocks.getWebsiteOnlineUserCount).not.toHaveBeenCalled();
     expect(mocks.getWorkspaceWebsiteStats).not.toHaveBeenCalled();
     expect(mocks.prisma.websiteSession.groupBy).not.toHaveBeenCalled();
     expect(mocks.getWorkspaceWebsitePageview).not.toHaveBeenCalled();
     expect(mocks.getWebsiteSessionMetrics).not.toHaveBeenCalled();
-    expect(mocks.prisma.websiteLighthouseReport.create).not.toHaveBeenCalled();
-    expect(mocks.sendBuildLighthouseMessageQueue).not.toHaveBeenCalled();
-    expect(mocks.fetchDataByCursor).not.toHaveBeenCalled();
-  });
-
-  test('getLighthouseJSON requires workspace auth and report ownership', async () => {
-    const workspaceId = createId();
-    const lighthouseId = createId();
-    const victimWebsiteId = createId();
-
-    const unauthCaller = await createCaller('');
-    await expect(
-      unauthCaller.getLighthouseJSON({ workspaceId, lighthouseId })
-    ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-
-    mocks.prisma.websiteLighthouseReport.findUnique.mockResolvedValue({
-      websiteId: victimWebsiteId,
-      result: JSON.stringify({ score: 90 }),
-    });
-    mocks.prisma.website.findFirst.mockResolvedValue(null);
-
-    const caller = await createCaller();
-    await expect(
-      caller.getLighthouseJSON({ workspaceId, lighthouseId })
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
-
-    mocks.prisma.website.findFirst.mockResolvedValue({ id: victimWebsiteId });
-    const result = await caller.getLighthouseJSON({
-      workspaceId,
-      lighthouseId,
-    });
-    expect(result).toEqual({ score: 90 });
   });
 });

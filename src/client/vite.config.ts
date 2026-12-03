@@ -57,9 +57,6 @@ export default defineConfig({
       '/open': {
         target: 'http://localhost:12345',
       },
-      '/lh': {
-        target: 'http://localhost:12345',
-      },
       '/api/insights/': {
         target: 'http://localhost:12345',
       },

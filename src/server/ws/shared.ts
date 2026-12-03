@@ -17,7 +17,6 @@ export interface SubscribeEventMap {
   onReceiveFeedEvent: SubscribeEventFn<Serialize<FeedEvent>>;
   onReceiveFeedState: SubscribeEventFn<Serialize<FeedState>>;
   onReceivePlaygroundWebhookRequest: SubscribeEventFn<PlaygroundWebhookRequestPayload>;
-  onLighthouseWorkCompleted: SubscribeEventFn<{ websiteId: string }>;
   onSurveyClassifyWorkCompleted: SubscribeEventFn<{
     surveyId: string;
     analysisCount: number;
@@ -39,7 +38,6 @@ export const SUBSCRIBE_EVENT_NAMES = [
   'onReceiveFeedEvent',
   'onReceiveFeedState',
   'onReceivePlaygroundWebhookRequest',
-  'onLighthouseWorkCompleted',
   'onSurveyClassifyWorkCompleted',
   'onSurveyTranslationWorkCompleted',
 ] as const satisfies readonly (keyof SubscribeEventMap)[];

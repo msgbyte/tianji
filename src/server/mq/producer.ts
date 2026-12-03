@@ -14,19 +14,6 @@ sock.bind(zmqUrl).then(() => {
   logger.info('Producer bound to:', zmqUrl);
 });
 
-export async function sendBuildLighthouseMessageQueue(
-  workspaceId: string,
-  websiteId: string,
-  reportId: string,
-  url: string
-) {
-  promMQProduceCounter.inc({ type: 'lighthouse' });
-  await sock.send([
-    'lighthouse',
-    JSON.stringify({ workspaceId, websiteId, reportId, url }),
-  ]);
-}
-
 export async function sendBuildSurveyClassifyMessageQueue(
   options: z.infer<typeof classifySurveyMQSchema>
 ) {

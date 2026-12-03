@@ -38,14 +38,9 @@ import {
 } from '../../model/_schema/filter.js';
 import dayjs from 'dayjs';
 import {
-  fetchDataByCursor,
   POSTGRESQL_DATE_FORMATS,
   WebsiteQueryFilters,
 } from '../../utils/prisma.js';
-import { WebsiteLighthouseReportStatus } from '@prisma/client';
-import { WebsiteLighthouseReportModelSchema } from '../../prisma/zod/websitelighthousereport.js';
-import { buildCursorResponseSchema } from '../../utils/schema.js';
-import { sendBuildLighthouseMessageQueue } from '../../mq/producer.js';
 import { getWorkspaceTierLimit } from '../../model/billing/limit.js';
 import { TRPCError } from '@trpc/server';
 import { createId } from '@paralleldrive/cuid2';
@@ -764,140 +759,6 @@ export const websiteRouter = router({
       await delWebsiteCache(websiteId);
 
       return websiteInfo;
-    }),
-  generateLighthouseReport: workspaceWriteProcedure
-    .meta(
-      buildWebsiteOpenapi({
-        method: 'POST',
-        path: '/generateLighthouseReport',
-        summary: 'Generate Lighthouse report',
-      })
-    )
-    .input(
-      z.object({
-        websiteId: z.string().cuid2(),
-        url: z.string().url(),
-      })
-    )
-    .output(z.string())
-    .mutation(async ({ input }) => {
-      const { workspaceId, websiteId, url } = input;
-
-      await requireWorkspaceWebsite(workspaceId, websiteId);
-
-      const report = await prisma.websiteLighthouseReport.create({
-        data: {
-          url,
-          websiteId,
-          status: WebsiteLighthouseReportStatus.Pending,
-          result: '',
-        },
-      });
-
-      await sendBuildLighthouseMessageQueue(
-        workspaceId,
-        websiteId,
-        report.id,
-        url
-      );
-
-      return 'success';
-    }),
-  getLighthouseReport: workspaceProcedure
-    .meta(
-      buildWebsiteOpenapi({
-        method: 'GET',
-        path: '/getLighthouseReport',
-        summary: 'Get Lighthouse report',
-      })
-    )
-    .input(
-      z.object({
-        websiteId: z.string().cuid2(),
-        limit: z.number().min(1).max(100).default(10),
-        cursor: z.string().optional(),
-      })
-    )
-    .output(
-      buildCursorResponseSchema(
-        WebsiteLighthouseReportModelSchema.pick({
-          id: true,
-          status: true,
-          url: true,
-          createdAt: true,
-        })
-      )
-    )
-    .query(async ({ input }) => {
-      const { workspaceId, websiteId, limit, cursor } = input;
-
-      await requireWorkspaceWebsite(workspaceId, websiteId);
-
-      const { items, nextCursor } = await fetchDataByCursor(
-        prisma.websiteLighthouseReport,
-        {
-          where: {
-            websiteId,
-          },
-          select: {
-            id: true,
-            status: true,
-            url: true,
-            createdAt: true,
-          },
-          limit,
-          cursor,
-        }
-      );
-
-      return {
-        items,
-        nextCursor,
-      };
-    }),
-  getLighthouseJSON: workspaceProcedure
-    .meta({
-      openapi: {
-        tags: [OPENAPI_TAG.WEBSITE],
-        protect: true,
-        method: 'GET',
-        path: '/workspace/{workspaceId}/website/lighthouse/{lighthouseId}',
-        summary: 'Get Lighthouse JSON',
-      },
-    })
-    .input(
-      z.object({
-        lighthouseId: z.string().cuid2(),
-      })
-    )
-    .output(z.record(z.string(), z.any()))
-    .query(async ({ input }) => {
-      const { workspaceId, lighthouseId } = input;
-
-      const res = await prisma.websiteLighthouseReport.findUnique({
-        where: {
-          id: lighthouseId,
-        },
-        select: {
-          websiteId: true,
-          result: true,
-        },
-      });
-
-      if (!res?.websiteId) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: 'Lighthouse report not found',
-        });
-      }
-
-      await requireWorkspaceWebsite(workspaceId, res.websiteId);
-
-      try {
-        return JSON.parse(res.result || '{}');
-      } catch (err) {
-        return {};
-      }
     }),
 
   // public

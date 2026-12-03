@@ -10,11 +10,10 @@ vi.mock('@i18next-toolkit/react', () => ({
 }));
 
 describe('WebsiteActionsMenu', () => {
-  test('groups daily stats, retention, Lighthouse, sharing, and settings under More', async () => {
+  test('groups daily stats, retention, sharing, and settings under More', async () => {
     const user = userEvent.setup();
     const onRetention = vi.fn();
     const onDailyStats = vi.fn();
-    const onLighthouse = vi.fn();
     const onShare = vi.fn();
     const onSettings = vi.fn();
 
@@ -22,7 +21,6 @@ describe('WebsiteActionsMenu', () => {
       <WebsiteActionsMenu
         onDailyStats={onDailyStats}
         onRetention={onRetention}
-        onLighthouse={onLighthouse}
         onShare={onShare}
         onSettings={onSettings}
       />
@@ -39,12 +37,6 @@ describe('WebsiteActionsMenu', () => {
     expect(onDailyStats).toHaveBeenCalledOnce();
 
     await user.click(screen.getByRole('button', { name: 'More' }));
-    await user.click(
-      screen.getByRole('menuitem', { name: 'Website Lighthouse Reports' })
-    );
-    expect(onLighthouse).toHaveBeenCalledOnce();
-
-    await user.click(screen.getByRole('button', { name: 'More' }));
     await user.click(screen.getByRole('menuitem', { name: 'Share' }));
     expect(onShare).toHaveBeenCalledOnce();
 
@@ -58,11 +50,7 @@ describe('WebsiteActionsMenu', () => {
 
     render(
       <TooltipProvider>
-        <WebsiteActionsMenu
-          onDailyStats={vi.fn()}
-          onRetention={vi.fn()}
-          onLighthouse={vi.fn()}
-        />
+        <WebsiteActionsMenu onDailyStats={vi.fn()} onRetention={vi.fn()} />
       </TooltipProvider>
     );
 

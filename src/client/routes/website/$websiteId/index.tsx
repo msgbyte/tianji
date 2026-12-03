@@ -15,7 +15,6 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { WebsiteActionsMenu } from '@/components/website/WebsiteActionsMenu';
 import { WebsiteCodeBtn } from '@/components/website/WebsiteCodeBtn';
-import { WebsiteLighthouseBtn } from '@/components/website/WebsiteLighthouseBtn';
 import { WebsiteMetricsTable } from '@/components/website/WebsiteMetricsTable';
 import { WebsiteOverview } from '@/components/website/WebsiteOverview';
 import { WebsiteRetention } from '@/components/website/WebsiteRetention';
@@ -55,7 +54,6 @@ function PageComponent() {
   const hasWritePermission = useHasWritePermission();
   const [retentionOpen, setRetentionOpen] = useState(false);
   const [dailyStatsOpen, setDailyStatsOpen] = useState(false);
-  const [lighthouseOpen, setLighthouseOpen] = useState(false);
   const [osMetric, setOSMetric] = useState<'os' | 'osVersion'>('os');
   const resetInsightsStore = useInsightsStore((state) => state.reset);
   const setInsightTarget = useInsightsStore((state) => state.setInsightTarget);
@@ -122,19 +120,11 @@ function PageComponent() {
                 onOpenChange={setDailyStatsOpen}
               />
 
-              <WebsiteLighthouseBtn
-                websiteId={website.id}
-                open={lighthouseOpen}
-                onOpenChange={setLighthouseOpen}
-                showTrigger={false}
-              />
-
               <WebsiteCodeBtn websiteId={website.id} />
 
               <WebsiteActionsMenu
                 onDailyStats={() => setDailyStatsOpen(true)}
                 onRetention={() => setRetentionOpen(true)}
-                onLighthouse={() => setLighthouseOpen(true)}
                 onSettings={
                   hasWritePermission
                     ? () =>

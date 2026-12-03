@@ -171,7 +171,6 @@ export const env = {
       ? Number(process.env.SANDBOX_TIMEOUT)
       : 5000, // unit: ms
   },
-  puppeteerExecutablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
   amapToken: process.env.AMAP_TOKEN,
   mapboxToken: process.env.MAPBOX_TOKEN,
   alphaMode: checkEnvTrusty(process.env.ALPHA_MODE),

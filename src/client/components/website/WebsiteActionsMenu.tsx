@@ -6,7 +6,6 @@ import {
   LuShare2,
   LuSettings,
 } from 'react-icons/lu';
-import { TbBuildingLighthouse } from 'react-icons/tb';
 import { Button } from '@/components/ui/button';
 import { SimpleTooltip } from '@/components/ui/tooltip';
 import {
@@ -19,7 +18,6 @@ import {
 interface WebsiteActionsMenuProps {
   onDailyStats: () => void;
   onRetention: () => void;
-  onLighthouse: () => void;
   onShare?: () => void;
   onSettings?: () => void;
 }
@@ -46,10 +44,6 @@ export function WebsiteActionsMenu(props: WebsiteActionsMenuProps) {
         <DropdownMenuItem onSelect={props.onRetention}>
           <LuChartLine className="mr-2" />
           {t('Visitor retention')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={props.onLighthouse}>
-          <TbBuildingLighthouse className="mr-2" />
-          {t('Website Lighthouse Reports')}
         </DropdownMenuItem>
         {props.onShare ? (
           <DropdownMenuItem onSelect={props.onShare}>

@@ -38,7 +38,6 @@ It's good to specialize in one thing, if we are experts in related abilities we 
 - [x] waitlist
 - [x] survey
   - [ ] survey page
-- [x] lighthouse report
 - [x] hooks
 - [x] helm install support
   - [x] allow install from public

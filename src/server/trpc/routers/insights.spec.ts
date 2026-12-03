@@ -42,9 +42,6 @@ vi.mock('../../model/workspace.js', () => ({
 vi.mock('../../utils/prometheus/client.js', () => ({
   promTrpcRequest: { startTimer: mocks.promStartTimer },
 }));
-vi.mock('../../mq/producer.js', () => ({
-  sendBuildLighthouseMessageQueue: vi.fn(),
-}));
 vi.mock('../../clickhouse/index.js', () => ({
   clickhouse: {
     query: mocks.clickhouseQuery,

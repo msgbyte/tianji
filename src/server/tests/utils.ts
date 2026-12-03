@@ -7,7 +7,6 @@ import { createUser } from '../model/user.js';
 import { nanoid } from 'nanoid';
 
 vi.mock('../mq/producer.js', () => ({
-  sendBuildLighthouseMessageQueue: vi.fn(),
   sendBuildSurveyClassifyMessageQueue: vi.fn(),
   sendBuildSurveyTranslationMessageQueue: vi.fn(),
 }));
