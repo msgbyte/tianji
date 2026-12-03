@@ -16,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useSettingsStore } from '@/store/settings';
 import { useCurrentWorkspaceId } from '@/store/user';
 import { useTranslation } from '@i18next-toolkit/react';
 import { Link } from '@tanstack/react-router';
@@ -42,6 +43,7 @@ export const AIRouterLogTable: React.FC<AIRouterLogTableProps> = React.memo(
   ({ gateways = [], routerId }) => {
     const { t } = useTranslation();
     const workspaceId = useCurrentWorkspaceId();
+    const alpha = useSettingsStore((s) => s.alphaMode);
     const [selectedGatewayLog, setSelectedGatewayLog] =
       useState<SelectedGatewayLog | null>(null);
     const {
@@ -131,16 +133,34 @@ export const AIRouterLogTable: React.FC<AIRouterLogTableProps> = React.memo(
                   </TableCell>
                 </TableRow>
               ) : (
-                items.map((item) => (
-                  <AIRouterLogRow
-                    key={item.id}
-                    item={item}
-                    gatewayName={gatewayNameById.get(
-                      item.finalGatewayId ?? ''
-                    )}
-                    onGatewayLogSelect={setSelectedGatewayLog}
-                  />
-                ))
+                data?.pages.map((page, index) => {
+                  const rows = (links: RouterRequests = []) =>
+                    page.items.map((item) => (
+                      <AIRouterLogRow
+                        key={item.id}
+                        item={item}
+                        gatewayName={gatewayNameById.get(
+                          item.finalGatewayId ?? ''
+                        )}
+                        businessRequest={links.find(
+                          (link) => link.routerLogId === item.id
+                        )}
+                        onGatewayLogSelect={setSelectedGatewayLog}
+                      />
+                    ));
+                  return alpha ? (
+                    <RouterRequestLinks
+                      key={index}
+                      workspaceId={workspaceId}
+                      routerId={routerId}
+                      logIds={page.items.map((item) => item.id)}
+                    >
+                      {rows}
+                    </RouterRequestLinks>
+                  ) : (
+                    rows()
+                  );
+                })
               )}
             </TableBody>
           </Table>
@@ -189,13 +209,34 @@ export const AIRouterLogTable: React.FC<AIRouterLogTableProps> = React.memo(
 
 AIRouterLogTable.displayName = 'AIRouterLogTable';
 
+type RouterRequests = AppRouterOutput['aiModel']['routerRequests'];
+function RouterRequestLinks({
+  workspaceId,
+  routerId,
+  logIds,
+  children,
+}: {
+  workspaceId: string;
+  routerId: string;
+  logIds: string[];
+  children: (links?: RouterRequests) => React.ReactNode;
+}) {
+  const { data } = trpc.aiModel.routerRequests.useQuery(
+    { workspaceId, routerId, logIds },
+    { enabled: !!logIds.length }
+  );
+  return <>{children(data)}</>;
+}
+
 function AIRouterLogRow({
   item,
   gatewayName,
+  businessRequest,
   onGatewayLogSelect,
 }: {
   item: AIRouterLogItem;
   gatewayName?: string;
+  businessRequest?: RouterRequests[number];
   onGatewayLogSelect: (log: SelectedGatewayLog) => void;
 }) {
   const finalGatewayName = gatewayName ?? item.finalGatewayId;
@@ -216,6 +257,17 @@ function AIRouterLogRow({
         <span className="rounded border px-1.5 py-0.5 text-xs">
           {item.status}
         </span>
+        {businessRequest && (
+          <Link
+            className="text-primary block underline"
+            to="/aiGateway/models/$modelId"
+            params={{ modelId: businessRequest.modelId }}
+            search={{ requestId: businessRequest.id }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {businessRequest.modelId}
+          </Link>
+        )}
       </TableCell>
       <TableCell className="font-mono text-xs">{item.protocol}</TableCell>
       <TableCell className="text-right">{item.attemptCount}</TableCell>
