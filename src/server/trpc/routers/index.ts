@@ -14,6 +14,7 @@ import { feedRouter } from './feed/index.js';
 import { aiRouter } from './ai.js';
 import { insightsRouter } from './insights/index.js';
 import { applicationRouter } from './application.js';
+import { aiModelRouter } from './aiModel.js';
 import { aiGatewayRouter } from './aiGateway.js';
 import { aiRouterRouter } from './aiRouter.js';
 import { workerRouter } from './worker.js';
@@ -26,6 +27,7 @@ export const appRouter = router({
   artifact: artifactRouter,
   ai: aiRouter,
   aiGateway: aiGatewayRouter,
+  aiModel: aiModelRouter,
   aiRouter: aiRouterRouter,
   global: globalRouter,
   user: userRouter,
