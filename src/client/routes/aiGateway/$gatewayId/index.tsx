@@ -57,12 +57,11 @@ function PageComponent() {
   });
 
   const handleDeleteGateway = useEvent(async () => {
-    message.success(t('Delete Success'));
-
     await deleteMutation.mutateAsync({
       workspaceId,
       gatewayId,
     });
+    message.success(t('Delete Success'));
 
     await trpcUtils.aiGateway.all.refetch({ workspaceId });
 

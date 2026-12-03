@@ -1,6 +1,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, render, screen } from '@testing-library/react';
+import { message } from 'antd';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { Route } from '../../routes/aiGateway/$gatewayId/index';
 
@@ -130,6 +131,24 @@ describe('AI Gateway detail route actions', () => {
     render(<Component />);
     expect(mocks.actionsMenuProps.current.canEdit).toBe(true);
     expect(mocks.actionsMenuProps.current.canDelete).toBe(false);
+  });
+
+  test('stays on the gateway without confirming deletion when it is in use', async () => {
+    const success = vi.spyOn(message, 'success');
+    try {
+      mocks.deleteGateway.mockRejectedValueOnce(new Error('Gateway in use'));
+      const Component = (Route as any).component;
+      render(<Component />);
+
+      await expect(mocks.actionsMenuProps.current.onDelete()).rejects.toThrow(
+        'Gateway in use'
+      );
+      expect(success).not.toHaveBeenCalled();
+      expect(mocks.refetchGateways).not.toHaveBeenCalled();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    } finally {
+      success.mockRestore();
+    }
   });
 
   test('keeps the actions menu available to read-only members', () => {
