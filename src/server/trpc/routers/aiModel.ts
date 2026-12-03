@@ -9,6 +9,9 @@ import {
 } from '../../model/aiModel.js';
 import {
   AI_ROUTER_PROVIDER_VALUES,
+  getAIRouterNodeCircuitStatuses,
+  normalizeAIRouterCircuitCooldownMs,
+  resetAIRouterCircuitBreaker,
 } from '../../model/aiRouter.js';
 import {
   router,
@@ -45,6 +48,29 @@ const selection = {
 } as const;
 const badRequest = (message: string) =>
   new TRPCError({ code: 'BAD_REQUEST', message });
+
+async function getModelCircuitNodes(
+  key: { workspaceId: string; modelId: string },
+  userId: string
+) {
+  const binding = await prisma.aIModel.findUnique({
+    where: { workspaceId_modelId: key },
+    include: bindingInclude,
+  });
+  if (!binding) throw new TRPCError({ code: 'NOT_FOUND' });
+  const tierOrders = new Map(binding.router?.tiers.map((t) => [t.id, t.order]));
+  return resolveBusinessTiers(binding, userId).flatMap((tier) =>
+    tier.nodes.map((node) => ({
+      id: node.id,
+      circuitCooldownMs: node.circuitCooldownMs,
+      gatewayId: node.gatewayId,
+      provider: node.target.provider,
+      upstreamModel: node.target.upstreamModel,
+      tierOrder: tierOrders.get(tier.id) ?? null,
+      nodeOrder: node.order,
+    }))
+  );
+}
 
 async function saveBinding(
   input: z.infer<typeof editor> & { workspaceId: string },
@@ -171,6 +197,36 @@ export const aiModelRouter = router({
   update: workspaceWriteProcedure
     .input(editor)
     .mutation(({ input, ctx }) => saveBinding(input, ctx.user.id, false)),
+  circuitStatus: workspaceProcedure
+    .input(identity)
+    .query(async ({ input, ctx }) => {
+      const nodes = await getModelCircuitNodes(input, ctx.user.id);
+      const statuses = await getAIRouterNodeCircuitStatuses(nodes);
+      return statuses.map((status, index) => {
+        const { id, circuitCooldownMs, ...deployment } = nodes[index];
+        return {
+          ...deployment,
+          nodeId: id,
+          enabled: normalizeAIRouterCircuitCooldownMs(circuitCooldownMs) > 0,
+          state: status.state,
+          consecutiveFailures: status.consecutiveFailures,
+          remainingCooldownMs: status.remainingCooldownMs,
+          probeInFlight: status.probeInFlight,
+        };
+      });
+    }),
+  resetCircuit: workspaceWriteProcedure
+    .input(identity.extend({ nodeId: z.string().min(1) }))
+    .mutation(async ({ input: { nodeId, ...key }, ctx }) => {
+      const nodes = await getModelCircuitNodes(key, ctx.user.id);
+      if (!nodes.some((node) => node.id === nodeId)) {
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'Model node not found.',
+        });
+      }
+      return { resetCount: await resetAIRouterCircuitBreaker({ nodeId }) };
+    }),
   remove: workspaceAdminProcedure.input(identity).mutation(({ input }) =>
     prisma.aIModel.delete({
       where: { workspaceId_modelId: input },
