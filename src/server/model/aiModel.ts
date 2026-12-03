@@ -7,6 +7,9 @@ import {
   type AIRouterRuntimeAttemptRunner,
   type AIRouterAttemptNode,
 } from './aiRouter.js';
+import { sendNotification } from './notification/index.js';
+import { token } from './notification/token/index.js';
+import { logger } from '../utils/logger.js';
 
 export const bindingInclude = {
   targets: { include: { gateway: { include: { providerConnection: true } } } },
@@ -104,6 +107,82 @@ export function utcDayStart(date = new Date()) {
   );
 }
 
+export async function checkBusinessThreshold(
+  workspaceId: string,
+  modelId: string,
+  day: Date
+) {
+  const key = { workspaceId, modelId };
+  const model = await prisma.aIModel.findUnique({
+    where: { workspaceId_modelId: key },
+    select: {
+      dailyThreshold: true,
+      notificationId: true,
+      lastAlertDay: true,
+      dailyAlerts: { where: { day }, select: { day: true } },
+    },
+  });
+  if (
+    !model?.dailyThreshold ||
+    !model.notificationId ||
+    model.lastAlertDay?.getTime() === +day ||
+    model.dailyAlerts.length
+  )
+    return;
+  const { _sum } = await prisma.aIModelAttempt.aggregate({
+    where: {
+      request: {
+        ...key,
+        createdAt: { gte: day, lt: new Date(+day + 86_400_000) },
+      },
+    },
+    _sum: { price: true },
+  });
+  if (!_sum.price || _sum.price.lt(model.dailyThreshold)) return;
+  const channel = await prisma.notification.findFirst({
+    where: { workspaceId, id: model.notificationId },
+  });
+  if (!channel) return;
+  try {
+    await prisma.aIModel.update({
+      where: {
+        workspaceId_modelId: key,
+        notificationId: channel.id,
+        dailyThreshold: model.dailyThreshold,
+      },
+      data: { dailyAlerts: { create: { day } } },
+      select: { modelId: true },
+    });
+  } catch (error) {
+    // Another settlement claimed this day, or the alert configuration changed.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      (error.code === 'P2002' || error.code === 'P2025')
+    )
+      return;
+    throw error;
+  }
+  const date = day.toISOString().slice(0, 10);
+  try {
+    await sendNotification(
+      channel,
+      'AI model daily cost threshold reached',
+      [
+        token.paragraph(modelId),
+        token.text(
+          `Known spend: $${_sum.price} / $${model.dailyThreshold} (${date} UTC)`
+        ),
+      ],
+      { workspaceId, modelId, day: date, cost: _sum.price.toString() }
+    );
+  } catch (error) {
+    await prisma.aIModelDailyAlert.deleteMany({
+      where: { ...key, day },
+    });
+    throw error;
+  }
+}
+
 export function businessAttemptRunner(
   binding: Binding,
   tiers: ReturnType<typeof resolveBusinessTiers>,
@@ -138,6 +217,18 @@ export function businessAttemptRunner(
             userId,
             recordUsage: async (data) => {
               await prisma.aIModelAttempt.update({ where, data });
+              if (binding.dailyThreshold && data.price?.gt(0)) {
+                await checkBusinessThreshold(
+                  binding.workspaceId,
+                  binding.modelId,
+                  utcDayStart(request.createdAt)
+                ).catch((error) =>
+                  logger.error(
+                    '[ai-model] threshold notification failed',
+                    error
+                  )
+                );
+              }
             },
           },
         });

@@ -18,6 +18,8 @@ import {
 import { prisma } from '../model/_client.js';
 import { generateUserApiKey } from '../model/user.js';
 import { drainAIGatewayRequests } from '../model/aiGateway/shutdown.js';
+import { sendNotification } from '../model/notification/index.js';
+import { checkBusinessThreshold, utcDayStart } from '../model/aiModel.js';
 import { router } from '../trpc/trpc.js';
 import { aiModelRouter as management } from '../trpc/routers/aiModel.js';
 import { aiGatewayRouter as gateways } from '../trpc/routers/aiGateway.js';
@@ -26,6 +28,9 @@ import { aiModelRouter } from './aiModel.js';
 import { aiGatewayRouter } from './aiGateway.js';
 import { aiRouterRouter } from './aiRouter.js';
 
+vi.mock('../model/notification/index.js', () => ({
+  sendNotification: vi.fn(),
+}));
 const procedures = router({
   aiModel: management,
   aiGateway: gateways,
@@ -84,6 +89,8 @@ describe.skipIf(!localDatabase)(
         targets,
         published: true,
         routerId: route,
+        dailyThreshold: null,
+        notificationId: null,
       };
     }
     function reply(model: string, cost?: string | number) {
@@ -578,6 +585,33 @@ describe.skipIf(!localDatabase)(
       });
     });
 
+    test('alerts once for concurrent requests and keeps serving after crossing the threshold', async () => {
+      const channel = await prisma.notification.create({
+        data: {
+          workspaceId: first,
+          name: 'Local test',
+          type: 'webhook',
+          payload: {},
+        },
+      });
+      await caller().aiModel.create({
+        ...bind(first, 'alert', [target(primary, 'up-a')]),
+        dailyThreshold: 0.01,
+        notificationId: channel.id,
+      });
+      upstream.mockImplementation((_conn, model) => reply(model, 0.02));
+      expect(
+        (await Promise.all([chat(first, 'alert'), chat(first, 'alert')])).map(
+          (r) => r.status
+        )
+      ).toEqual([200, 200]);
+      await drainAIGatewayRequests();
+      expect(sendNotification).toHaveBeenCalledTimes(1);
+      expect(
+        await caller().aiModel.usage({ workspaceId: first, modelId: 'alert' })
+      ).toMatchObject({ knownSpend: '0.04', attempts: 2 });
+    });
+
     test.each(['', null])(
       'edits the base URL of a legacy gateway with an absent key (%j)',
       async (modelApiKey) => {
@@ -687,6 +721,78 @@ describe.skipIf(!localDatabase)(
           .filter((log) => log.id !== attempt.gatewayLogId)
           .map((log) => log.price.toString())
       ).toEqual(['0.765']);
+    });
+
+    test('deduplicates late cost alerts by the UTC date of the request and retries only the failed day', async () => {
+      const modelId = 'late-receipts';
+      const key = { workspaceId: first, modelId };
+      const today = utcDayStart();
+      const yesterday = new Date(+today - 86_400_000);
+      const channel = await prisma.notification.create({
+        data: {
+          workspaceId: first,
+          name: 'Late receipts',
+          type: 'webhook',
+          payload: {},
+        },
+      });
+      await caller().aiModel.create({
+        ...bind(first, modelId, [target(primary, 'upstream')]),
+        dailyThreshold: 1,
+        notificationId: channel.id,
+      });
+      async function receipt(createdAt: Date, price: number) {
+        await prisma.aIModelRequest.create({
+          data: {
+            ...key,
+            stream: true,
+            createdAt,
+            attempts: {
+              create: {
+                position: 1,
+                gatewayId: primary,
+                provider: 'openai',
+                upstreamModel: 'upstream',
+                fallback: false,
+                price,
+              },
+            },
+          },
+        });
+      }
+      const notify = vi.mocked(sendNotification);
+      notify.mockClear();
+      const legacyDay = new Date(+yesterday - 86_400_000);
+      await prisma.aIModel.update({
+        where: { workspaceId_modelId: key },
+        data: { lastAlertDay: legacyDay },
+      });
+      await receipt(legacyDay, 2);
+      await receipt(today, 2);
+      await receipt(new Date(+today - 1), 0.5);
+      await checkBusinessThreshold(first, modelId, today);
+      await checkBusinessThreshold(first, modelId, yesterday);
+      expect(notify).toHaveBeenCalledTimes(1);
+      await receipt(new Date(+today - 1), 0.75);
+      notify.mockRejectedValueOnce(new Error('Delivery failed'));
+      await expect(
+        checkBusinessThreshold(first, modelId, yesterday)
+      ).rejects.toThrow('Delivery failed');
+      await Promise.all(
+        [yesterday, yesterday, today, legacyDay].map((day) =>
+          checkBusinessThreshold(first, modelId, day)
+        )
+      );
+      const lateAlert = {
+        ...key,
+        day: yesterday.toISOString().slice(0, 10),
+        cost: '1.25',
+      };
+      expect(notify.mock.calls.map((call) => call[3])).toEqual([
+        { ...key, day: today.toISOString().slice(0, 10), cost: '2' },
+        lateAlert,
+        lateAlert,
+      ]);
     });
 
     test('legacy gateway and router requests use their original paths without business attribution', async () => {

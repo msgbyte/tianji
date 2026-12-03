@@ -34,6 +34,8 @@ const editor = identity.extend({
       })
     )
     .max(100),
+  dailyThreshold: z.number().positive().max(1e12).nullable(),
+  notificationId: z.string().nullable(),
 });
 const selection = {
   modelId: true,
@@ -67,6 +69,17 @@ async function saveBinding(
         }))
       ) {
         throw badRequest('Select a router from this workspace.');
+      }
+      if (
+        Boolean(fields.notificationId) !== Boolean(fields.dailyThreshold) ||
+        (fields.notificationId &&
+          !(await tx.notification.count({
+            where: { workspaceId, id: fields.notificationId },
+          })))
+      ) {
+        throw badRequest(
+          'A daily threshold requires a notification channel in this workspace.'
+        );
       }
       const data = { ...fields, targets: { createMany: { data: targets } } };
       const binding = create
@@ -128,6 +141,8 @@ export const aiModelRouter = router({
       where: { workspaceId_modelId: input },
       select: {
         ...selection,
+        dailyThreshold: true,
+        notificationId: true,
         targets: {
           select: {
             gatewayId: true,
@@ -143,7 +158,12 @@ export const aiModelRouter = router({
         },
       },
     });
-    return model;
+    return (
+      model && {
+        ...model,
+        dailyThreshold: model.dailyThreshold?.toString() ?? null,
+      }
+    );
   }),
   create: workspaceWriteProcedure
     .input(editor)
