@@ -197,7 +197,7 @@ async function renderCommonList(
 }
 
 describe('CommonList scroll layout', () => {
-  it('places beforeContent, guidance banner, search bar, and table inside the single scroll container in table mode', async () => {
+  it('places beforeContent, search bar, and table inside the single scroll container in table mode', async () => {
     const { container } = await renderCommonList({
       variant: 'table',
       hasSearch: true,
@@ -211,9 +211,6 @@ describe('CommonList scroll layout', () => {
     expect(Array.from(listRoot.children)).toEqual([scrollArea]);
 
     const beforeContent = screen.getByTestId('table-before-content');
-    const guidance = screen.getByRole('heading', {
-      name: 'Select a resource to get started',
-    });
     const sectionHeading = screen.getByRole('heading', {
       name: /All resources/,
     });
@@ -222,8 +219,12 @@ describe('CommonList scroll layout', () => {
     });
     const table = screen.getByRole('table');
 
+    expect(
+      screen.queryByRole('heading', {
+        name: 'Select a resource to get started',
+      })
+    ).not.toBeInTheDocument();
     expect(scrollArea.contains(beforeContent)).toBe(true);
-    expect(scrollArea.contains(guidance)).toBe(true);
     expect(scrollArea.contains(sectionHeading)).toBe(true);
     expect(scrollArea.contains(searchInput)).toBe(true);
     expect(scrollArea.contains(table)).toBe(true);

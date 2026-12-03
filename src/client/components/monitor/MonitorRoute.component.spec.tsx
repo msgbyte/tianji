@@ -123,7 +123,7 @@ async function renderMonitorRoute(initialPath = '/monitor') {
 }
 
 describe('Monitor collection and drawer layout', () => {
-  it('places metrics, tabs, guidance banner, search, and table inside one scroll container on /monitor', async () => {
+  it('places metrics, tabs, search, and table inside one scroll container on /monitor', async () => {
     const { router } = await renderMonitorRoute('/monitor');
 
     const collection = screen.getByTestId('monitor-collection');
@@ -139,19 +139,20 @@ describe('Monitor collection and drawer layout', () => {
 
     const metrics = collection.querySelector('.dashboard-metrics')!;
     const tablist = within(collection).getByRole('tablist');
-    const guidance = within(collection).getByRole('heading', {
-      name: 'Select a resource to get started',
-    });
     const searchInput = within(collection).getByRole('textbox', {
       name: 'Search resources',
     });
     const table = within(collection).getByRole('table');
 
+    expect(
+      within(collection).queryByRole('heading', {
+        name: 'Select a resource to get started',
+      })
+    ).not.toBeInTheDocument();
     expect(metrics).toBeInTheDocument();
     expect(metrics).not.toHaveClass('shrink-0');
     expect(scrollArea.contains(metrics)).toBe(true);
     expect(scrollArea.contains(tablist)).toBe(true);
-    expect(scrollArea.contains(guidance)).toBe(true);
     expect(scrollArea.contains(searchInput)).toBe(true);
     expect(scrollArea.contains(table)).toBe(true);
 

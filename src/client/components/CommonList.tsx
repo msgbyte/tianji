@@ -101,24 +101,6 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
         {isTable ? (
           <div className="min-w-0">
             {props.beforeContent}
-            {!props.isLoading && props.items.length > 0 && (
-              <div className="bg-muted/30 mb-5 flex items-start gap-3 rounded-lg border p-4">
-                <LuLayers
-                  className="text-muted-foreground mt-0.5 h-5 w-5 shrink-0"
-                  aria-hidden
-                />
-                <div>
-                  <h2 className="text-sm font-medium">
-                    {t('Select a resource to get started')}
-                  </h2>
-                  <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
-                    {t(
-                      'Choose an item below to view its details. Use the selector at the top left to switch resources at any time.'
-                    )}
-                  </p>
-                </div>
-              </div>
-            )}
             {props.hasSearch && props.items.length > 0 && (
               <div className="resource-section-heading !mt-0">
                 <h2>
