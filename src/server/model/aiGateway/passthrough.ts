@@ -9,17 +9,20 @@ import {
 
 export function buildAIGatewayPassthroughHandler(options: {
   path: string;
+  provider?: 'openai' | 'openrouter';
   baseUrl?: string;
   header?: (req: Request) => Record<string, string>;
 }): RequestHandler {
   return async (req, res, next) => {
-    const { gatewayInfo, modelApiKey } = await resolveAIGatewayModelApiKey({
+    const { gatewayInfo, modelApiKey, boundBaseUrl } = await resolveAIGatewayModelApiKey({
+      provider: options.provider ?? 'custom',
       workspaceId: req.params.workspaceId,
       gatewayId: req.params.gatewayId,
       requestApiKey: (req.headers.authorization ?? '').replace('Bearer ', ''),
     });
     if (req.aborted || res.destroyed) return;
-    const baseUrl = options.baseUrl ?? gatewayInfo.customModelBaseUrl;
+    const baseUrl =
+      boundBaseUrl ?? options.baseUrl ?? gatewayInfo.customModelBaseUrl;
     if (!baseUrl) {
       res.status(400).json({ message: 'Custom model base URL is required.' });
       return;

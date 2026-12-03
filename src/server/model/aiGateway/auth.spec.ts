@@ -20,6 +20,7 @@ vi.mock('../../cache/index.js', async (importOriginal) => ({
 }));
 
 const args = {
+  provider: 'openai',
   workspaceId: 'workspace',
   gatewayId: 'gateway',
   requestApiKey: 'caller-secret-key',
@@ -42,6 +43,51 @@ beforeEach(() => {
 });
 
 describe('gateway credentials', () => {
+  test('releases a bound key only for its configured provider and base URL', async () => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      id: args.gatewayId,
+      workspaceId: args.workspaceId,
+      modelApiKey: 'fixture-provider-key',
+      providerConnection: { provider: 'deepseek' },
+      customModelBaseUrl: null,
+    } as any);
+
+    await expect(resolveAIGatewayModelApiKey(args)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      resolveAIGatewayModelApiKey({ ...args, provider: 'deepseek' })
+    ).resolves.toMatchObject({
+      boundBaseUrl: 'https://api.deepseek.com',
+      modelApiKey: 'fixture-provider-key',
+    });
+    expect(prisma.aIGateway.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: { providerConnection: { select: { provider: true } } },
+      })
+    );
+  });
+
+  test.each([
+    { provider: 'custom', customModelBaseUrl: null },
+    { provider: 'deepseek', customModelBaseUrl: 'https://custom.example' },
+    { provider: 'unknown', customModelBaseUrl: null },
+  ])(
+    'fails closed for an invalid stored $provider destination',
+    async ({ provider, customModelBaseUrl }) => {
+      vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+        id: args.gatewayId,
+        workspaceId: args.workspaceId,
+        modelApiKey: 'fixture-provider-key',
+        providerConnection: { provider },
+        customModelBaseUrl,
+      } as any);
+      await expect(
+        resolveAIGatewayModelApiKey({ ...args, provider })
+      ).rejects.toMatchObject({ status: 403 });
+    }
+  );
+
   test('requires workspace membership before releasing a stored upstream key', async () => {
     vi.mocked(prisma.workspacesOnUsers.findFirst).mockResolvedValue(null);
     await expect(resolveAIGatewayModelApiKey(args)).rejects.toMatchObject({

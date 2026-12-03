@@ -1,4 +1,11 @@
-import { parseAIGatewayUrl, lookupAIGatewayAddress } from '../utils/aiGatewayUrl.js';
+import {
+  getBoundGatewayBaseUrl,
+  providerBaseUrls,
+} from '../model/aiGateway/provider.js';
+import {
+  parseAIGatewayUrl,
+  lookupAIGatewayAddress,
+} from '../utils/aiGatewayUrl.js';
 import { Server as SocketIOServer } from 'socket.io';
 import { Server as HTTPServer, type IncomingMessage } from 'http';
 import { createAdapter } from '@socket.io/redis-adapter';
@@ -41,7 +48,6 @@ import {
 } from '../model/aiRouter.js';
 import { promAIGatewayRequestCounter } from '../utils/prometheus/client.js';
 
-const OPENAI_RESPONSES_WEBSOCKET_BASE_URL = 'https://api.openai.com/v1';
 const OPENAI_RESPONSES_WEBSOCKET_BETA = 'responses_websockets=2026-02-06';
 const RESPONSES_WEBSOCKET_MAX_PAYLOAD = 1024 * 1024;
 
@@ -241,7 +247,7 @@ function buildAIRouterResponsesTarget(args: {
     upstreamUrl: resolveResponsesWebSocketUrl(
       modelProvider,
       gateway.customModelBaseUrl,
-      args.openAIBaseUrl
+      getBoundGatewayBaseUrl(gateway, modelProvider) ?? args.openAIBaseUrl
     ),
     useCustomBaseUrl:
       modelProvider === 'custom' && Boolean(gateway.customModelBaseUrl),
@@ -497,7 +503,7 @@ function bridgeAIGatewayResponsesWebSocket(
 
 export function initAIGatewayResponsesWebSocket(
   httpServer: HTTPServer,
-  openAIBaseUrl = OPENAI_RESPONSES_WEBSOCKET_BASE_URL
+  openAIBaseUrl = providerBaseUrls.openai
 ) {
   const wss = new WebSocketServer({
     noServer: true,
@@ -543,6 +549,7 @@ export function initAIGatewayResponsesWebSocket(
             workspaceId: path.workspaceId,
             gatewayId: path.gatewayId,
             requestApiKey,
+            provider: path.provider,
           });
         } catch (error) {
           const status =
@@ -571,7 +578,7 @@ export function initAIGatewayResponsesWebSocket(
           upstreamUrl = resolveResponsesWebSocketUrl(
             path.provider,
             resolved.gatewayInfo?.customModelBaseUrl,
-            openAIBaseUrl
+            resolved.boundBaseUrl ?? openAIBaseUrl
           );
         } catch (error) {
           throw Object.assign(

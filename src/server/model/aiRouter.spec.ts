@@ -48,6 +48,26 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+test('excludes nodes that would send a stored provider key to another destination', () => {
+  const gateway = {
+    modelApiKey: 'fixture-key',
+    providerConnection: { provider: 'deepseek' },
+  };
+  const node = { gateway, enabled: true, order: 0 };
+  expect(
+    isAIRouterNodeEligibleForProtocol(
+      { ...node, provider: 'openai' },
+      'openai-chat'
+    )
+  ).toBe(false);
+  expect(
+    isAIRouterNodeEligibleForProtocol(
+      { ...node, provider: 'deepseek' },
+      'openai-chat'
+    )
+  ).toBe(true);
+});
+
 describe('AI Router protocol helpers', () => {
   test('exports stable protocol identifiers', () => {
     expect(AI_ROUTER_PROTOCOLS).toEqual({

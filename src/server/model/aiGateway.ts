@@ -1,3 +1,8 @@
+import {
+  AIGatewayAuthError,
+  getBoundGatewayBaseUrl,
+} from './aiGateway/provider.js';
+export { AIGatewayAuthError } from './aiGateway/provider.js';
 import { CustomGatewayOpenAI, fetchAIGatewayUrl } from '../utils/aiGatewayUrl.js';
 import { buildQueryWithCache } from '../cache/index.js';
 import { prisma } from './_client.js';
@@ -189,9 +194,10 @@ export function writeAIGatewayAnthropicStreamError(
 
 export const { get: getGatewayInfoCache, del: clearGatewayInfoCache } =
   buildQueryWithCache(
-    'aiGatewayInfo',
+    'aiGatewayInfoWithProvider',
     async (workspaceId: string, gatewayId: string) => {
       const gatewayInfo = await prisma.aIGateway.findUnique({
+        include: { providerConnection: { select: { provider: true } } },
         where: {
           workspaceId,
           id: gatewayId,
@@ -821,17 +827,6 @@ const directExpressStreamTransport = {
   writeAnthropicStreamError: writeAIGatewayAnthropicStreamError,
 };
 
-export class AIGatewayAuthError extends Error {
-  readonly status: number;
-  readonly isGatewayAuthError = true;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = 'AIGatewayAuthError';
-    this.status = status;
-  }
-}
-
 export function isAIGatewayAuthError(
   error: unknown
 ): error is AIGatewayAuthError {
@@ -864,6 +859,7 @@ export async function resolveAIGatewayModelApiKey(args: {
   workspaceId: string;
   gatewayId: string;
   requestApiKey: string;
+  provider: string;
 }) {
   if (!args.requestApiKey) {
     throw new AIGatewayAuthError(401, 'API key is required.');
@@ -877,6 +873,7 @@ export async function resolveAIGatewayModelApiKey(args: {
   }
   let modelApiKey = args.requestApiKey;
   let userId: string | null = null;
+  let boundBaseUrl: string | undefined;
   const hasAllowedUsers = (gatewayInfo.allowedUserIds?.length ?? 0) > 0;
 
   if (gatewayInfo?.modelApiKey) {
@@ -899,6 +896,7 @@ export async function resolveAIGatewayModelApiKey(args: {
       throw new AIGatewayAuthError(403, 'Gateway access denied.');
     }
     userId = user.id;
+    boundBaseUrl = getBoundGatewayBaseUrl(gatewayInfo, args.provider);
     modelApiKey = gatewayInfo.modelApiKey;
   } else if (hasAllowedUsers) {
     throw new AIGatewayAuthError(403, 'Gateway access denied.');
@@ -907,6 +905,7 @@ export async function resolveAIGatewayModelApiKey(args: {
   return {
     gatewayInfo,
     modelApiKey,
+    boundBaseUrl,
     userId,
   };
 }
@@ -1038,24 +1037,24 @@ export async function executeOpenAIChatGatewayAttempt(
     })
     .parse(req.params);
   const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
-  const { gatewayInfo, modelApiKey, userId } =
+  const modelProvider =
+    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
+  const { gatewayInfo, modelApiKey, userId, boundBaseUrl } =
     await resolveAIGatewayModelApiKey({
       workspaceId,
       gatewayId,
       requestApiKey: apiKey,
+      provider: modelProvider,
     });
 
-  // Use custom settings from gateway if available
   const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
-  const baseUrl = customBaseUrl || options.baseUrl;
+  const baseUrl = boundBaseUrl || customBaseUrl || options.baseUrl;
   const modelName =
     options.isCustomRoute && gatewayInfo?.customModelName
       ? gatewayInfo?.customModelName
       : payload.model;
 
   const start = Date.now();
-  const modelProvider =
-    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
 
   const logP = trackAIGatewayPendingLog(
     req,
@@ -1076,7 +1075,7 @@ export async function executeOpenAIChatGatewayAttempt(
   let imagesPrepared = false;
   const abortImages = () => imageController?.abort(sink.signal?.reason);
   try {
-    const Client = customBaseUrl ? CustomGatewayOpenAI : OpenAI;
+    const Client = boundBaseUrl || customBaseUrl ? CustomGatewayOpenAI : OpenAI;
     const openai = new Client({
       apiKey: modelApiKey,
       baseURL: baseUrl,
@@ -1530,23 +1529,24 @@ export async function executeOpenAIResponsesGatewayAttempt(
     })
     .parse(req.params);
   const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
-  const { gatewayInfo, modelApiKey, userId } =
+  const modelProvider =
+    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
+  const { gatewayInfo, modelApiKey, userId, boundBaseUrl } =
     await resolveAIGatewayModelApiKey({
       workspaceId,
       gatewayId,
       requestApiKey: apiKey,
+      provider: modelProvider,
     });
 
   const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
-  const baseUrl = customBaseUrl || options.baseUrl;
+  const baseUrl = boundBaseUrl || customBaseUrl || options.baseUrl;
   const modelName =
     options.isCustomRoute && gatewayInfo?.customModelName
       ? gatewayInfo?.customModelName
       : payload.model;
 
   const start = Date.now();
-  const modelProvider =
-    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
 
   const logP = trackAIGatewayPendingLog(
     req,
@@ -1562,7 +1562,7 @@ export async function executeOpenAIResponsesGatewayAttempt(
   );
 
   try {
-    const Client = customBaseUrl ? CustomGatewayOpenAI : OpenAI;
+    const Client = boundBaseUrl || customBaseUrl ? CustomGatewayOpenAI : OpenAI;
     const openai = new Client({
       apiKey: modelApiKey,
       baseURL: baseUrl,
@@ -1829,6 +1829,7 @@ export function buildOpenAIResponsesHandler(
 }
 
 interface ModelsHandlerOptions {
+  modelProvider?: string;
   baseUrl?: string;
   isCustomRoute?: boolean;
   header?: (req: Request) => Record<string, string>;
@@ -1850,17 +1851,20 @@ export function buildOpenAIModelsHandler(
       .parse(req.params);
 
     const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
-    const { gatewayInfo, modelApiKey } = await resolveAIGatewayModelApiKey({
+    const modelProvider = options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
+    const { gatewayInfo, modelApiKey, boundBaseUrl } = await resolveAIGatewayModelApiKey({
       workspaceId,
       gatewayId,
       requestApiKey: apiKey,
+      provider: modelProvider,
     });
 
     const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
-    const baseUrl = customBaseUrl || options.baseUrl;
+    const baseUrl = boundBaseUrl || customBaseUrl || options.baseUrl;
 
     try {
-      const Client = customBaseUrl ? CustomGatewayOpenAI : OpenAI;
+      const Client =
+        boundBaseUrl || customBaseUrl ? CustomGatewayOpenAI : OpenAI;
       const openai = new Client({
         apiKey: modelApiKey,
         baseURL: baseUrl,
@@ -1907,14 +1911,16 @@ export function buildAnthropicModelsHandler(
     const apiKey =
       (req.headers['x-api-key'] as string) ??
       (req.headers.authorization ?? '').replace('Bearer ', '');
-    const { gatewayInfo, modelApiKey } = await resolveAIGatewayModelApiKey({
+    const modelProvider = options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'anthropic');
+    const { gatewayInfo, modelApiKey, boundBaseUrl } = await resolveAIGatewayModelApiKey({
       workspaceId,
       gatewayId,
       requestApiKey: apiKey,
+      provider: modelProvider,
     });
 
     const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
-    const baseUrl = customBaseUrl || options.baseUrl;
+    const baseUrl = boundBaseUrl || customBaseUrl || options.baseUrl;
 
     try {
       const queryString = new URLSearchParams(
@@ -1940,7 +1946,8 @@ export function buildAnthropicModelsHandler(
         headers['anthropic-beta'] = String(betaHeader);
       }
 
-      const fetchImpl = customBaseUrl ? fetchAIGatewayUrl : fetch;
+      const fetchImpl =
+        boundBaseUrl || customBaseUrl ? fetchAIGatewayUrl : fetch;
       const upstreamResponse = await fetchImpl(upstreamUrl, {
         method: 'GET',
         headers,
@@ -2003,23 +2010,24 @@ export async function executeAnthropicGatewayAttempt(
   const apiKey =
     (req.headers['x-api-key'] as string) ??
     (req.headers.authorization ?? '').replace('Bearer ', '');
-  const { gatewayInfo, modelApiKey, userId } =
+  const modelProvider =
+    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'anthropic');
+  const { gatewayInfo, modelApiKey, userId, boundBaseUrl } =
     await resolveAIGatewayModelApiKey({
       workspaceId,
       gatewayId,
       requestApiKey: apiKey,
+      provider: modelProvider,
     });
 
   const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
-  const baseUrl = customBaseUrl || options.baseUrl;
+  const baseUrl = boundBaseUrl || customBaseUrl || options.baseUrl;
   const modelName =
     options.isCustomRoute && gatewayInfo?.customModelName
       ? gatewayInfo?.customModelName
       : payload.model;
 
   const start = Date.now();
-  const modelProvider =
-    options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'anthropic');
 
   const logP = trackAIGatewayPendingLog(
     req,
@@ -2042,7 +2050,9 @@ export async function executeAnthropicGatewayAttempt(
     promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
 
     const upstreamUrl = `${baseUrl}/messages`;
-    const fetchImpl = options.fetch ?? (customBaseUrl ? fetchAIGatewayUrl : fetch);
+    const fetchImpl =
+      options.fetch ??
+      (boundBaseUrl || customBaseUrl ? fetchAIGatewayUrl : fetch);
     const anthropicVersion =
       (req.headers['anthropic-version'] as string) || DEFAULT_ANTHROPIC_VERSION;
 
@@ -2074,6 +2084,7 @@ export async function executeAnthropicGatewayAttempt(
 
     const upstreamResponse = await fetchImpl(upstreamUrl, {
       method: 'POST',
+      ...(boundBaseUrl && { redirect: 'error' }),
       headers,
       body: JSON.stringify(requestPayload),
       ...(sink.signal && { signal: sink.signal }),

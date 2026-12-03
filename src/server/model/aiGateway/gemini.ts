@@ -961,12 +961,13 @@ export const geminiHandler = trackAIGatewayHandler(async (req, res) => {
       workspaceId: req.params.workspaceId,
       gatewayId: req.params.gatewayId,
       requestApiKey: parsed.requestKey,
+      provider: 'custom',
     });
     gateway = resolved.gatewayInfo;
     upstreamKey = resolved.modelApiKey;
 
     const resolvedBase = resolveBaseUrl(
-      gateway.customModelBaseUrl,
+      resolved.boundBaseUrl ?? gateway.customModelBaseUrl,
       parsed.version
     );
     upstreamFormat = resolvedBase.upstreamFormat;

@@ -1,3 +1,4 @@
+import { providerBaseUrls } from '../model/aiGateway/provider.js';
 import { Router } from 'express';
 import {
   buildOpenAIHandler,
@@ -18,7 +19,8 @@ for (const action of ['generations', 'edits', 'variations'] as const) {
     `/:workspaceId/:gatewayId/openai/v1/images/${action}`,
     buildAIGatewayPassthroughHandler({
       path: `/v1/images/${action}`,
-      baseUrl: 'https://api.openai.com',
+      provider: 'openai',
+      baseUrl: providerBaseUrls.openai,
     })
   );
   aiGatewayImageRouter.post(
@@ -30,7 +32,8 @@ for (const action of ['generations', 'edits', 'variations'] as const) {
 aiGatewayRouter.post(
   '/:workspaceId/:gatewayId/openrouter/api/alpha/decisions',
   buildAIGatewayPassthroughHandler({
-    baseUrl: 'https://openrouter.ai',
+    provider: 'openrouter',
+    baseUrl: providerBaseUrls.openrouter,
     path: '/api/alpha/decisions',
     header: buildOpenRouterHeaders,
   })
@@ -58,7 +61,7 @@ aiGatewayRouter.post(
 aiGatewayRouter.post(
   '/:workspaceId/:gatewayId/deepseek/v1/chat/completions',
   buildOpenAIHandler({
-    baseUrl: 'https://api.deepseek.com',
+    baseUrl: providerBaseUrls.deepseek,
     modelProvider: 'deepseek',
   })
 );
@@ -66,7 +69,7 @@ aiGatewayRouter.post(
 aiGatewayRouter.post(
   '/:workspaceId/:gatewayId/anthropic/v1/chat/completions',
   buildOpenAIHandler({
-    baseUrl: 'https://api.anthropic.com/v1/',
+    baseUrl: providerBaseUrls.anthropic,
     modelProvider: 'anthropic',
   })
 );
@@ -74,7 +77,7 @@ aiGatewayRouter.post(
 aiGatewayRouter.post(
   '/:workspaceId/:gatewayId/openrouter/v1/chat/completions',
   buildOpenAIHandler({
-    baseUrl: 'https://openrouter.ai/api/v1',
+    baseUrl: providerBaseUrls.openrouter,
     modelProvider: 'openrouter',
     header: buildOpenRouterHeaders,
   })
@@ -98,7 +101,7 @@ aiGatewayRouter.post(
 aiGatewayRouter.post(
   '/:workspaceId/:gatewayId/anthropic/v1/messages',
   buildAnthropicHandler({
-    baseUrl: 'https://api.anthropic.com/v1',
+    baseUrl: providerBaseUrls.anthropic,
     modelProvider: 'anthropic',
   })
 );
@@ -106,7 +109,7 @@ aiGatewayRouter.post(
 aiGatewayRouter.post(
   '/:workspaceId/:gatewayId/openrouter/v1/messages',
   buildAnthropicHandler({
-    baseUrl: 'https://openrouter.ai/api/v1',
+    baseUrl: providerBaseUrls.openrouter,
     modelProvider: 'openrouter',
     header: buildOpenRouterHeaders,
   })
@@ -129,14 +132,16 @@ aiGatewayRouter.get(
 aiGatewayRouter.get(
   '/:workspaceId/:gatewayId/deepseek/v1/models',
   buildOpenAIModelsHandler({
-    baseUrl: 'https://api.deepseek.com',
+    modelProvider: 'deepseek',
+    baseUrl: providerBaseUrls.deepseek,
   })
 );
 
 aiGatewayRouter.get(
   '/:workspaceId/:gatewayId/openrouter/v1/models',
   buildOpenAIModelsHandler({
-    baseUrl: 'https://openrouter.ai/api/v1',
+    modelProvider: 'openrouter',
+    baseUrl: providerBaseUrls.openrouter,
     header: buildOpenRouterHeaders,
   })
 );
@@ -151,7 +156,7 @@ aiGatewayRouter.get(
 aiGatewayRouter.get(
   '/:workspaceId/:gatewayId/anthropic/v1/models',
   buildAnthropicModelsHandler({
-    baseUrl: 'https://api.anthropic.com/v1',
+    baseUrl: providerBaseUrls.anthropic,
   })
 );
 //#endregion
@@ -172,7 +177,7 @@ aiGatewayRouter.post(
 aiGatewayRouter.post(
   '/v1/:workspaceId/:gatewayId/deepseek/chat/completions',
   buildOpenAIHandler({
-    baseUrl: 'https://api.deepseek.com',
+    baseUrl: providerBaseUrls.deepseek,
     modelProvider: 'deepseek',
   })
 );
@@ -180,7 +185,7 @@ aiGatewayRouter.post(
 aiGatewayRouter.post(
   '/v1/:workspaceId/:gatewayId/anthropic/chat/completions',
   buildOpenAIHandler({
-    baseUrl: 'https://api.anthropic.com/v1/',
+    baseUrl: providerBaseUrls.anthropic,
     modelProvider: 'anthropic',
   })
 );
@@ -188,7 +193,7 @@ aiGatewayRouter.post(
 aiGatewayRouter.post(
   '/v1/:workspaceId/:gatewayId/openrouter/chat/completions',
   buildOpenAIHandler({
-    baseUrl: 'https://openrouter.ai/api/v1',
+    baseUrl: providerBaseUrls.openrouter,
     modelProvider: 'openrouter',
     header: buildOpenRouterHeaders,
   })

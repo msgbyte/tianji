@@ -110,6 +110,13 @@ function post(
     .send(payload);
 }
 
+test('rejects a built-in provider credential on the custom image route before connecting', async () => {
+  gateway.providerConnection = { provider: 'deepseek' };
+  const response = await post();
+  expect(response.status).toBe(403);
+  expect(received).toHaveLength(0);
+});
+
 test.each(['generations', 'edits', 'variations'])(
   'forwards %s JSON unchanged without gateway logs',
   async (action) => {

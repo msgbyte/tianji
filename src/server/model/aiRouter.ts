@@ -1,3 +1,5 @@
+import { getBoundGatewayBaseUrl, isGatewayProviderAllowed, providerBaseUrls, type GatewayProviderBinding } from './aiGateway/provider.js';
+export { AI_ROUTER_PROVIDER_VALUES, isAIRouterProvider, type AIRouterProvider } from './aiGateway/provider.js';
 import { CustomGatewayOpenAI, fetchAIGatewayUrl } from '../utils/aiGatewayUrl.js';
 import { AIRouterLogsStatus, type AIGatewayLogs, type Prisma } from '@prisma/client';
 import { type Request, type RequestHandler, type Response } from 'express';
@@ -116,16 +118,6 @@ export function isAIRouterMetadataEnabled(
 export type AIRouterProtocol =
   (typeof AI_ROUTER_PROTOCOLS)[keyof typeof AI_ROUTER_PROTOCOLS];
 
-export const AI_ROUTER_PROVIDER_VALUES = [
-  'openai',
-  'deepseek',
-  'anthropic',
-  'openrouter',
-  'custom',
-] as const;
-
-export type AIRouterProvider = (typeof AI_ROUTER_PROVIDER_VALUES)[number];
-
 const openAIChatProviders = new Set([
   'openai',
   'deepseek',
@@ -142,18 +134,14 @@ const anthropicMessagesProviders = new Set([
 const aiRouterProtocolValues = new Set<string>(
   Object.values(AI_ROUTER_PROTOCOLS)
 );
-const aiRouterProviderValues = new Set<string>(AI_ROUTER_PROVIDER_VALUES);
+const nodeGatewayInclude = {
+  gateway: { include: { providerConnection: { select: { provider: true } } } },
+} as const;
 
 export function isAIRouterProtocol(
   protocol: string
 ): protocol is AIRouterProtocol {
   return aiRouterProtocolValues.has(protocol);
-}
-
-export function isAIRouterProvider(
-  provider: string
-): provider is AIRouterProvider {
-  return aiRouterProviderValues.has(provider);
 }
 
 export function getAIRouterProtocolForPath(
@@ -193,12 +181,11 @@ export function applyAIRouterModelOverride<T extends { model?: unknown }>(
   };
 }
 
-export interface AIRouterGatewayEligibility {
+export interface AIRouterGatewayEligibility extends GatewayProviderBinding {
   zeroDataRetention?: boolean;
   id?: string;
   modelApiKey?: string | null;
   allowedUserIds?: string[] | null;
-  customModelBaseUrl?: string | null;
   customModelName?: string | null;
   customModelStrategy?: unknown;
   customModelInputPrice?: Prisma.Decimal | number | string | null;
@@ -223,6 +210,9 @@ export function isAIRouterNodeEligibleForProtocol(
     isAIRouterProtocol(protocol) &&
     Boolean(node.enabled) &&
     Boolean(node.gateway?.modelApiKey?.trim()) &&
+    Boolean(
+      node.gateway && isGatewayProviderAllowed(node.gateway, modelProvider)
+    ) &&
     isAIRouterLegacyGatewayProtocolAllowed(node, protocol) &&
     Boolean(
       resolveAIRouterGatewayHandlerConfig({
@@ -435,7 +425,7 @@ export function resolveAIRouterGatewayHandlerConfig(args: {
       return {
         builder: 'openai-chat',
         options: {
-          baseUrl: 'https://api.deepseek.com',
+          baseUrl: providerBaseUrls.deepseek,
           modelProvider: 'deepseek',
         },
       };
@@ -445,7 +435,7 @@ export function resolveAIRouterGatewayHandlerConfig(args: {
       return {
         builder: 'openai-chat',
         options: {
-          baseUrl: 'https://api.anthropic.com/v1/',
+          baseUrl: providerBaseUrls.anthropic + '/',
           modelProvider: 'anthropic',
         },
       };
@@ -455,7 +445,7 @@ export function resolveAIRouterGatewayHandlerConfig(args: {
       return {
         builder: 'openai-chat',
         options: {
-          baseUrl: 'https://openrouter.ai/api/v1',
+          baseUrl: providerBaseUrls.openrouter,
           modelProvider: 'openrouter',
           header: buildOpenRouterHeaders,
         },
@@ -497,7 +487,7 @@ export function resolveAIRouterGatewayHandlerConfig(args: {
       return {
         builder: 'anthropic-messages',
         options: {
-          baseUrl: 'https://api.anthropic.com/v1',
+          baseUrl: providerBaseUrls.anthropic,
           modelProvider: 'anthropic',
         },
       };
@@ -507,7 +497,7 @@ export function resolveAIRouterGatewayHandlerConfig(args: {
       return {
         builder: 'anthropic-messages',
         options: {
-          baseUrl: 'https://openrouter.ai/api/v1',
+          baseUrl: providerBaseUrls.openrouter,
           modelProvider: 'openrouter',
           header: buildOpenRouterHeaders,
         },
@@ -757,9 +747,7 @@ export async function runAIRouterAttempts<
           tiers: {
             include: {
               nodes: {
-                include: {
-                  gateway: true,
-                },
+                include: nodeGatewayInclude,
                 orderBy: {
                   order: 'asc',
                 },
@@ -1081,9 +1069,7 @@ export async function runAIRouterModelsDiscovery<
           tiers: {
             include: {
               nodes: {
-                include: {
-                  gateway: true,
-                },
+                include: nodeGatewayInclude,
                 orderBy: {
                   order: 'asc',
                 },
@@ -1203,7 +1189,7 @@ export async function resolveAIRouterResponsesWebSocketCandidates(args: {
       tiers: {
         include: {
           nodes: {
-            include: { gateway: true },
+            include: nodeGatewayInclude,
             orderBy: { order: 'asc' },
           },
         },
@@ -1522,12 +1508,14 @@ async function listAIRouterNodeModels(args: {
 
   const gatewayApiKey = args.node.gateway?.modelApiKey?.trim();
   const modelApiKey = gatewayApiKey || args.requestApiKey;
+  let boundBaseUrl: string | undefined;
 
-  if (gatewayApiKey) {
+  if (gatewayApiKey && args.node.gateway) {
     const user = await args.verifyRequestApiKey();
     if (!isAIGatewayUserAllowed(args.node.gateway, user.id)) {
       throw new AIGatewayAuthError(403, 'Gateway access denied.');
     }
+    boundBaseUrl = getBoundGatewayBaseUrl(args.node.gateway, modelProvider);
   } else if ((args.node.gateway?.allowedUserIds?.length ?? 0) > 0) {
     throw new AIGatewayAuthError(403, 'Gateway access denied.');
   }
@@ -1541,6 +1529,7 @@ async function listAIRouterNodeModels(args: {
       node: args.node,
       modelProvider,
       modelApiKey,
+      boundBaseUrl,
     });
   }
 
@@ -1549,6 +1538,7 @@ async function listAIRouterNodeModels(args: {
     node: args.node,
     modelProvider,
     modelApiKey,
+    boundBaseUrl,
   });
 }
 
@@ -1557,9 +1547,15 @@ async function listAIRouterOpenAIModels(args: {
   node: AIRouterAttemptNode;
   modelProvider: string;
   modelApiKey: string;
+  boundBaseUrl?: string;
 }): Promise<unknown[]> {
-  const baseURL = resolveAIRouterOpenAIModelsBaseUrl(args.node, args.modelProvider);
-  const Client = args.modelProvider === 'custom' && baseURL ? CustomGatewayOpenAI : OpenAI;
+  const baseURL =
+    args.boundBaseUrl ??
+    resolveAIRouterOpenAIModelsBaseUrl(args.node, args.modelProvider);
+  const Client =
+    args.boundBaseUrl || (args.modelProvider === 'custom' && baseURL)
+      ? CustomGatewayOpenAI
+      : OpenAI;
   const openai = new Client({
     apiKey: args.modelApiKey,
     baseURL,
@@ -1578,15 +1574,18 @@ async function listAIRouterAnthropicModels(args: {
   node: AIRouterAttemptNode;
   modelProvider: string;
   modelApiKey: string;
+  boundBaseUrl?: string;
 }): Promise<unknown[]> {
-  const baseUrl = resolveAIRouterAnthropicModelsBaseUrl(
-    args.node,
-    args.modelProvider
-  );
+  const baseUrl =
+    args.boundBaseUrl ??
+    resolveAIRouterAnthropicModelsBaseUrl(args.node, args.modelProvider);
   const queryString = new URLSearchParams(
     args.req.query as Record<string, string>
   ).toString();
-  const fetchImpl = args.modelProvider === 'anthropic' ? fetch : fetchAIGatewayUrl;
+  const fetchImpl =
+    args.boundBaseUrl || args.modelProvider !== 'anthropic'
+      ? fetchAIGatewayUrl
+      : fetch;
   const upstreamResponse = await fetchImpl(
     `${baseUrl}/models${queryString ? `?${queryString}` : ''}`,
     {
@@ -1617,11 +1616,11 @@ function resolveAIRouterOpenAIModelsBaseUrl(
   modelProvider: string
 ) {
   if (modelProvider === 'deepseek') {
-    return 'https://api.deepseek.com';
+    return providerBaseUrls.deepseek;
   }
 
   if (modelProvider === 'openrouter') {
-    return 'https://openrouter.ai/api/v1';
+    return providerBaseUrls.openrouter;
   }
 
   if (modelProvider === 'custom') {
@@ -1636,7 +1635,7 @@ function resolveAIRouterAnthropicModelsBaseUrl(
   modelProvider: string
 ) {
   if (modelProvider === 'anthropic') {
-    return 'https://api.anthropic.com/v1';
+    return providerBaseUrls.anthropic;
   }
 
   const baseUrl = node.gateway?.customModelBaseUrl?.trim();
