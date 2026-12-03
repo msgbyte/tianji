@@ -1,7 +1,7 @@
 import * as z from "zod"
 import * as imports from "./schemas/index.js"
 import { Decimal } from "decimal.js"
-import { CompleteAIGatewayLogs, RelatedAIGatewayLogsModelSchema, CompleteAIGatewayQuotaAlert, RelatedAIGatewayQuotaAlertModelSchema, CompleteAIRouterNode, RelatedAIRouterNodeModelSchema, CompleteWorkspace, RelatedWorkspaceModelSchema } from "./index.js"
+import { CompleteAIGatewayLogs, RelatedAIGatewayLogsModelSchema, CompleteAIGatewayQuotaAlert, RelatedAIGatewayQuotaAlertModelSchema, CompleteAIRouterNode, RelatedAIRouterNodeModelSchema, CompleteAIProviderConnection, RelatedAIProviderConnectionModelSchema, CompleteAIModelTarget, RelatedAIModelTargetModelSchema, CompleteWorkspace, RelatedWorkspaceModelSchema } from "./index.js"
 
 // Helper schema for JSON fields
 type Literal = boolean | number | string
@@ -46,6 +46,8 @@ export interface CompleteAIGateway extends z.infer<typeof AIGatewayModelSchema> 
   aiGatewayLogs: CompleteAIGatewayLogs[]
   aiGatewayQuotaAlerts: CompleteAIGatewayQuotaAlert[]
   aiRouterNodes: CompleteAIRouterNode[]
+  providerConnection?: CompleteAIProviderConnection | null
+  modelTargets: CompleteAIModelTarget[]
   workspace: CompleteWorkspace
 }
 
@@ -58,5 +60,7 @@ export const RelatedAIGatewayModelSchema: z.ZodSchema<CompleteAIGateway> = z.laz
   aiGatewayLogs: RelatedAIGatewayLogsModelSchema.array(),
   aiGatewayQuotaAlerts: RelatedAIGatewayQuotaAlertModelSchema.array(),
   aiRouterNodes: RelatedAIRouterNodeModelSchema.array(),
+  providerConnection: RelatedAIProviderConnectionModelSchema.nullish(),
+  modelTargets: RelatedAIModelTargetModelSchema.array(),
   workspace: RelatedWorkspaceModelSchema,
 }))

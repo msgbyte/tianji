@@ -1,6 +1,6 @@
 import * as z from "zod"
 import * as imports from "./schemas/index.js"
-import { CompleteWorkspace, RelatedWorkspaceModelSchema, CompleteAIRouterTier, RelatedAIRouterTierModelSchema, CompleteAIRouterNode, RelatedAIRouterNodeModelSchema, CompleteAIRouterLogs, RelatedAIRouterLogsModelSchema } from "./index.js"
+import { CompleteWorkspace, RelatedWorkspaceModelSchema, CompleteAIRouterTier, RelatedAIRouterTierModelSchema, CompleteAIRouterNode, RelatedAIRouterNodeModelSchema, CompleteAIRouterLogs, RelatedAIRouterLogsModelSchema, CompleteAIModel, RelatedAIModelModelSchema } from "./index.js"
 
 export const AIRouterModelSchema = z.object({
   id: z.string(),
@@ -16,6 +16,7 @@ export interface CompleteAIRouter extends z.infer<typeof AIRouterModelSchema> {
   tiers: CompleteAIRouterTier[]
   nodes: CompleteAIRouterNode[]
   logs: CompleteAIRouterLogs[]
+  models: CompleteAIModel[]
 }
 
 /**
@@ -28,4 +29,5 @@ export const RelatedAIRouterModelSchema: z.ZodSchema<CompleteAIRouter> = z.lazy(
   tiers: RelatedAIRouterTierModelSchema.array(),
   nodes: RelatedAIRouterNodeModelSchema.array(),
   logs: RelatedAIRouterLogsModelSchema.array(),
+  models: RelatedAIModelModelSchema.array(),
 }))

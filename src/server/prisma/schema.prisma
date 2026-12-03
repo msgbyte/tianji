@@ -132,6 +132,9 @@ model Workspace {
   warehouseCohorts       WarehouseCohorts[]
   warehouseDatabase      WarehouseDatabase[]
   warehouseDatabaseTable WarehouseDatabaseTable[]
+  aiModels               AIModel[]
+  aiModelTargets         AIModelTarget[]
+  aiModelRequests        AIModelRequest[]
   aiGateways             AIGateway[]
   aiRouters              AIRouter[]
   aiRouterTiers          AIRouterTier[]
@@ -1019,7 +1022,99 @@ model AIGateway {
   aiGatewayLogs        AIGatewayLogs[]
   aiGatewayQuotaAlerts AIGatewayQuotaAlert[]
   aiRouterNodes        AIRouterNode[]
+  providerConnection   AIProviderConnection?
+  modelTargets         AIModelTarget[]
   workspace            Workspace             @relation(fields: [workspaceId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+}
+
+model AIProviderConnection {
+  gatewayId String @id @db.VarChar(30)
+  provider  String
+  gateway   AIGateway @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
+}
+
+model AIModel {
+  workspaceId    String @db.VarChar(30)
+  modelId        String @db.VarChar(100)
+  name           String
+  published      Boolean @default(false)
+  routerId       String? @db.VarChar(30)
+  dailyThreshold Decimal? @db.Decimal(30, 13)
+  notificationId String? @db.VarChar(30)
+  lastAlertDay   DateTime? @db.Date
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  router         AIRouter? @relation(fields: [workspaceId, routerId], references: [workspaceId, id], onDelete: NoAction)
+  targets        AIModelTarget[]
+  dailyAlerts    AIModelDailyAlert[]
+
+  @@id([workspaceId, modelId])
+  @@index([routerId])
+}
+
+model AIModelDailyAlert {
+  workspaceId String   @db.VarChar(30)
+  modelId     String   @db.VarChar(100)
+  day         DateTime @db.Date
+  model       AIModel  @relation(fields: [workspaceId, modelId], references: [workspaceId, modelId], onDelete: Cascade)
+
+  @@id([workspaceId, modelId, day])
+}
+
+model AIModelTarget {
+  workspaceId   String @db.VarChar(30)
+  modelId       String @db.VarChar(100)
+  gatewayId     String @db.VarChar(30)
+  provider      String
+  upstreamModel String
+  fallback      Boolean @default(false)
+  // Remove bindings in the workspace deletion before checking individual gateway references.
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  model         AIModel @relation(fields: [workspaceId, modelId], references: [workspaceId, modelId], onDelete: Cascade)
+  gateway       AIGateway @relation(fields: [gatewayId], references: [id], onDelete: NoAction)
+
+  @@id([workspaceId, modelId, gatewayId, provider, upstreamModel])
+  @@index([gatewayId])
+}
+
+// Keep business receipts when a binding or upstream resource is removed.
+model AIModelRequest {
+  id          String @id @default(cuid()) @db.VarChar(30)
+  workspaceId String @db.VarChar(30)
+  modelId     String @db.VarChar(100)
+  routerId    String? @db.VarChar(30)
+  routerLogId String? @db.VarChar(30)
+  status      String @default("Pending")
+  duration    Int?
+  stream      Boolean
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  attempts    AIModelAttempt[]
+
+  @@index([workspaceId, modelId, createdAt])
+  @@index([workspaceId, routerLogId])
+}
+
+model AIModelAttempt {
+  id            String @id @default(cuid()) @db.VarChar(30)
+  requestId     String @db.VarChar(30)
+  position      Int
+  gatewayId     String @db.VarChar(30)
+  gatewayLogId  String? @db.VarChar(30)
+  provider      String
+  upstreamModel String
+  actualModel   String?
+  fallback      Boolean
+  status        String @default("Pending")
+  statusCode    Int?
+  duration      Int?
+  inputToken    Int?
+  outputToken   Int?
+  price         Decimal? @db.Decimal(30, 13)
+  priceSource   String?
+  request       AIModelRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, position])
 }
 
 model AIRouter {
@@ -1034,6 +1129,7 @@ model AIRouter {
   tiers     AIRouterTier[]
   nodes     AIRouterNode[]
   logs      AIRouterLogs[]
+  models    AIModel[]
 
   @@unique([workspaceId, id])
   @@index([workspaceId])
