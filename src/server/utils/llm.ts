@@ -42,6 +42,25 @@ export function getLLMCostDecimal(
   }
 }
 
+export function regularInputTokens(
+  total: number,
+  includesCache: boolean,
+  readAtCacheRate: number,
+  writeAtCacheRate: number
+) {
+  return includesCache
+    ? Math.max(0, total - readAtCacheRate - writeAtCacheRate)
+    : total;
+}
+
+type TokenRates = {
+  input?: number;
+  output?: number;
+  cache_read?: number;
+  cache_write?: number;
+};
+type TierRates = TokenRates & { tier: { type: string; size: number } };
+
 /**
  * Get LLM cost using v2 configuration with provider support
  * @param provider - The provider name (e.g., 'deepseek', 'xai', 'openai')
@@ -50,15 +69,16 @@ export function getLLMCostDecimal(
  * @param outputToken - Number of output tokens
  * @returns Prisma.Decimal representing the total cost
  */
-export function getLLMCostDecimalV2(
+export function lookupLLMCostDecimalV2(
   provider: string,
   model: string,
   inputToken: number,
   outputToken: number,
   cacheReadInputToken?: number,
-  cacheWriteInputToken?: number
-): Prisma.Decimal {
-  const input = new Prisma.Decimal(inputToken);
+  cacheWriteInputToken?: number,
+  inputTokenIncludesCache = false,
+  contextTokens?: number
+): Prisma.Decimal | null {
   const output = new Prisma.Decimal(outputToken);
 
   // Get provider data
@@ -66,22 +86,41 @@ export function getLLMCostDecimalV2(
     contextWindowsV2[provider as keyof typeof contextWindowsV2];
 
   if (!providerData || !providerData.models) {
-    return new Prisma.Decimal(0);
+    return null;
   }
 
   // Get model data from provider
   const modelData = providerData.models[
     model as keyof typeof providerData.models
-  ] as any;
+  ] as { cost?: TokenRates & { tiers?: TierRates[] } } | undefined;
 
   if (!modelData || !modelData.cost) {
-    return new Prisma.Decimal(0);
+    return null;
   }
 
-  const cost = modelData.cost;
+  let cost: TokenRates = modelData.cost;
+  if (contextTokens !== undefined && modelData.cost.tiers?.length) {
+    let matched: TierRates | undefined;
+    for (const rate of modelData.cost.tiers) {
+      if (
+        rate.tier.type === 'context' &&
+        contextTokens > rate.tier.size &&
+        (!matched || rate.tier.size > matched.tier.size)
+      ) {
+        matched = rate;
+      }
+    }
+    if (matched) cost = { ...cost, ...matched };
+  }
 
   if (typeof cost.input === 'number' && typeof cost.output === 'number') {
-    let totalCost = input
+    const ordinaryInput = regularInputTokens(
+      inputToken,
+      inputTokenIncludesCache,
+      typeof cost.cache_read === 'number' ? (cacheReadInputToken ?? 0) : 0,
+      typeof cost.cache_write === 'number' ? (cacheWriteInputToken ?? 0) : 0
+    );
+    let totalCost = new Prisma.Decimal(ordinaryInput)
       .mul(cost.input)
       .div(1_000_000)
       .add(output.mul(cost.output).div(1_000_000));
@@ -104,8 +143,14 @@ export function getLLMCostDecimalV2(
 
     return totalCost;
   } else {
-    return new Prisma.Decimal(0);
+    return null;
   }
+}
+
+export function getLLMCostDecimalV2(
+  ...args: Parameters<typeof lookupLLMCostDecimalV2>
+) {
+  return lookupLLMCostDecimalV2(...args) ?? new Prisma.Decimal(0);
 }
 
 /**
@@ -159,6 +204,7 @@ export interface OpenRouterPricing {
   web_search: string;
   internal_reasoning: string;
   input_cache_read?: string;
+  input_cache_write?: string;
   discount: number;
 }
 
@@ -231,7 +277,7 @@ function fetchOpenrouterEndpoints(model: string): Promise<OpenRouterResponse> {
 
   return promise;
 }
-export async function getOpenRouterPrice(
+async function lookupOpenRouterPricing(
   model: string,
   openrouterProviderName: string
 ) {
@@ -241,27 +287,40 @@ export async function getOpenRouterPrice(
     (endpoint) => endpoint.provider_name === openrouterProviderName
   );
 
-  if (!endpoint) {
-    return { input: new Prisma.Decimal(0), output: new Prisma.Decimal(0) };
-  }
+  return endpoint?.pricing;
+}
 
+export async function getOpenRouterPrice(
+  ...args: Parameters<typeof lookupOpenRouterPricing>
+) {
+  const rates = await lookupOpenRouterPricing(...args);
   return {
-    input: new Prisma.Decimal(endpoint.pricing.prompt),
-    output: new Prisma.Decimal(endpoint.pricing.completion),
+    input: new Prisma.Decimal(rates?.prompt ?? 0),
+    output: new Prisma.Decimal(rates?.completion ?? 0),
   };
 }
 
-export async function getOpenRouterCostDecimal(
+export async function lookupOpenRouterCostDecimal(
   model: string,
-  openrouterProviderName: string,
-  inputToken: number,
-  outputToken: number
+  provider: string,
+  inputTokens: number,
+  outputTokens: number,
+  cache?: { read: number; write: number; included: boolean }
 ) {
-  const { input, output } = await getOpenRouterPrice(
-    model,
-    openrouterProviderName
-  );
+  const rates = await lookupOpenRouterPricing(model, provider);
+  if (!rates) return null;
+  const read = rates.input_cache_read != null ? (cache?.read ?? 0) : 0;
+  const write = rates.input_cache_write != null ? (cache?.write ?? 0) : 0;
+  return new Prisma.Decimal(rates.prompt)
+    .mul(regularInputTokens(inputTokens, cache?.included ?? false, read, write))
+    .add(new Prisma.Decimal(rates.completion).mul(outputTokens))
+    .add(read ? new Prisma.Decimal(rates.input_cache_read!).mul(read) : 0)
+    .add(write ? new Prisma.Decimal(rates.input_cache_write!).mul(write) : 0);
+}
 
-  return input.mul(inputToken).add(output.mul(outputToken));
+export async function getOpenRouterCostDecimal(
+  ...args: Parameters<typeof lookupOpenRouterCostDecimal>
+) {
+  return (await lookupOpenRouterCostDecimal(...args)) ?? new Prisma.Decimal(0);
 }
 // endregion
