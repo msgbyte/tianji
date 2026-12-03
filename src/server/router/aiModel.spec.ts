@@ -776,6 +776,48 @@ describe.skipIf(!localDatabase)(
       ).toEqual(['0.765']);
     });
 
+    test('keeps models and targets when deleting a router that they use', async () => {
+      const api = caller();
+      const { id } = await api.aiRouter.create({
+        workspaceId: first,
+        name: 'Shared route',
+      });
+      const selection = { workspaceId: first, routerId: id };
+      await api.aiRouter.replaceTiers({
+        ...selection,
+        tiers: [{ order: 0, nodes: [{ order: 0, gatewayId: primary }] }],
+      });
+      const modelIds = ['deletion-a', 'deletion-b'];
+      for (const modelId of modelIds) {
+        await api.aiModel.create({
+          ...bind(first, modelId, [target(primary, 'upstream')], id),
+          published: modelId === 'deletion-a',
+        });
+      }
+      await expect(api.aiRouter.delete(selection)).rejects.toMatchObject({
+        code: 'CONFLICT',
+        message: expect.stringContaining(modelIds.join(', ')),
+      });
+      await expect(
+        prisma.aIRouter.delete({ where: { id } })
+      ).rejects.toMatchObject({ code: 'P2003' });
+      for (const modelId of modelIds) {
+        expect(
+          await api.aiModel.info({ workspaceId: first, modelId })
+        ).toMatchObject({
+          routerId: id,
+          published: modelId === 'deletion-a',
+          targets: [target(primary, 'upstream')],
+        });
+        await api.aiModel.update(
+          bind(first, modelId, [target(primary, 'upstream')])
+        );
+      }
+      await expect(api.aiRouter.delete(selection)).resolves.toMatchObject({
+        id,
+      });
+    });
+
     test('deduplicates late cost alerts by the UTC date of the request and retries only the failed day', async () => {
       const modelId = 'late-receipts';
       const key = { workspaceId: first, modelId };
