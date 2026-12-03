@@ -326,6 +326,12 @@ function createClosedStatus(nodeId: string): AIRouterCircuitStatus {
   };
 }
 
+function belongsToCircuitGroup(nodeId: string, routerId: string): boolean {
+  // Older router indexes can contain workspace:model:node entries as well as raw node IDs.
+  const separator = nodeId.lastIndexOf(':');
+  return separator < 0 || nodeId.slice(0, separator) === routerId;
+}
+
 function parseNullableNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === '' || value === false) {
     return null;
@@ -776,7 +782,10 @@ export class AIRouterCircuitBreaker {
     let resetCount = 0;
 
     for (const [nodeId, entry] of this.memoryEntries.entries()) {
-      if (entry.routerId === routerId) {
+      if (
+        entry.routerId === routerId &&
+        belongsToCircuitGroup(nodeId, routerId)
+      ) {
         this.memoryEntries.delete(nodeId);
         resetCount += 1;
       }
@@ -1157,7 +1166,9 @@ export class AIRouterCircuitBreaker {
     return this.runWithStorage(
       async (client) => {
         const routerKey = this.getRouterKey(routerId);
-        const nodeIds = await client.smembers(routerKey);
+        const nodeIds = (await client.smembers(routerKey)).filter((id) =>
+          belongsToCircuitGroup(id, routerId)
+        );
         let resetCount = 0;
 
         if (nodeIds.length > 0) {

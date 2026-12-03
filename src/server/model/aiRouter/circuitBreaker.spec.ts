@@ -448,6 +448,19 @@ describe.each([
       }),
   },
 ])('AIRouterCircuitBreaker ($backend)', ({ createBreaker }) => {
+  test('preserves business model circuits in older mixed router indexes', async () => {
+    const breaker = createBreaker();
+    const legacy = { id: 'node', routerId: 'router', circuitFailureThreshold: 1 };
+    const business = { ...legacy, id: 'workspace:model:node' };
+    await breaker.recordFailure(legacy);
+    await breaker.recordFailure(business);
+
+    expect(await breaker.resetRouter(legacy.routerId)).toBe(1);
+    expect((await breaker.getStatus(legacy)).state).toBe('closed');
+    expect((await breaker.getStatus(business)).state).toBe('open');
+    expect(await breaker.resetNode(business.id)).toBe(true);
+  });
+
   test('opens after consecutive failures reach threshold and resets on success', async () => {
     const breaker = createBreaker();
     const node = {
