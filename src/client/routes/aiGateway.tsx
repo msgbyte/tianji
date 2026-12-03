@@ -1,4 +1,5 @@
 import { trpc } from '@/api/trpc';
+import { AlphaContainer } from '@/components/AlphaContainer';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonList, CommonListItem } from '@/components/CommonList';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -90,6 +91,18 @@ function AIGatewayComponent() {
                 actions={
                   <div className="flex flex-wrap items-center gap-2">
                     <AIRouteFlowBtn />
+                    <AlphaContainer>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          if (inDrawer)
+                            globalEventBus.emit('commonListSelected');
+                          navigate({ to: '/aiGateway/models' });
+                        }}
+                      >
+                        {t('Models')}
+                      </Button>
+                    </AlphaContainer>
 
                     <AIGatewayPricingBtn
                       onClick={() => handleOpenPricing(inDrawer)}

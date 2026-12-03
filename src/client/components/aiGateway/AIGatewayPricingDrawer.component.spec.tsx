@@ -1,11 +1,19 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { globalEventBus } from '@/utils/event';
 import { ResourceSelector } from '@/components/layout/Menu';
 import type { LayoutProps } from '@/components/layout/types';
 import { AIGatewayPricingBtn } from './AIGatewayPricingBtn';
 import { Route } from '../../routes/aiGateway';
+import { Route as ModelsRoute } from '../../routes/aiGateway/models';
+import { useSettingsStore } from '@/store/settings';
 
 const mocks = vi.hoisted(() => ({
   pathname: '/aiGateway/gateway_1',
@@ -20,6 +28,10 @@ vi.mock('@tanstack/react-router', () => ({
     ...options,
     fullPath: path,
   }),
+  Navigate: ({ to }: { to: string }) => (
+    <span data-testid="redirect">{to}</span>
+  ),
+  Outlet: () => <div>Model management</div>,
   Link: ({ children, to, ...props }: any) => (
     <a href={to} {...props}>
       {children}
@@ -93,6 +105,7 @@ vi.mock('@/components/layout', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useSettingsStore.setState({ alphaMode: false });
   mocks.pathname = '/aiGateway/gateway_1';
   mocks.mobile = false;
   mocks.hasWritePermission = true;
@@ -194,4 +207,31 @@ describe('AI Gateway pricing modal portal behavior', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
   });
+});
+
+test('gates the Models entry and open model pages with the personal Alpha setting', () => {
+  mocks.pathname = '/aiGateway';
+  const Gateway = (Route as any).component;
+  const Models = (ModelsRoute as any).component;
+  render(
+    <>
+      <Gateway />
+      <Models />
+    </>
+  );
+  expect(screen.queryByRole('button', { name: 'Models' })).toBeNull();
+  expect(screen.queryByText('Model management')).toBeNull();
+  expect(screen.getByTestId('redirect')).toHaveTextContent('/aiGateway');
+
+  act(() => useSettingsStore.setState({ alphaMode: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Models' }));
+  expect(mocks.navigate).toHaveBeenCalledWith({ to: '/aiGateway/models' });
+  expect(screen.getByText('Model management')).toBeInTheDocument();
+
+  act(() => useSettingsStore.setState({ alphaMode: false }));
+  expect(screen.queryByText('Model management')).toBeNull();
+  expect(screen.getByTestId('redirect')).toHaveTextContent('/aiGateway');
+  expect(
+    screen.getByRole('button', { name: 'View Model Pricing' })
+  ).toBeInTheDocument();
 });

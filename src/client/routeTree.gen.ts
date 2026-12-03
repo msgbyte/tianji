@@ -71,6 +71,7 @@ import { Route as ApplicationCompareImport } from './routes/application/compare'
 import { Route as ApplicationAddImport } from './routes/application/add'
 import { Route as AiFlowImport } from './routes/ai_/flow'
 import { Route as AiRouterAddImport } from './routes/aiRouter/add'
+import { Route as AiGatewayModelsImport } from './routes/aiGateway/models'
 import { Route as AiGatewayAddImport } from './routes/aiGateway/add'
 import { Route as WorkerModulesIndexImport } from './routes/worker/modules/index'
 import { Route as WorkerWorkerIdIndexImport } from './routes/worker/$workerId/index'
@@ -85,6 +86,7 @@ import { Route as FeedChannelIdIndexImport } from './routes/feed/$channelId/inde
 import { Route as ArtifactsArtifactIdIndexImport } from './routes/artifacts/$artifactId/index'
 import { Route as ApplicationApplicationIdIndexImport } from './routes/application/$applicationId/index'
 import { Route as AiRouterRouterIdIndexImport } from './routes/aiRouter/$routerId/index'
+import { Route as AiGatewayModelsIndexImport } from './routes/aiGateway/models/index'
 import { Route as AiGatewayGatewayIdIndexImport } from './routes/aiGateway/$gatewayId/index'
 import { Route as WorkerWorkerIdEditorImport } from './routes/worker_/$workerId/editor'
 import { Route as WorkerModulesAddImport } from './routes/worker/modules/add'
@@ -105,6 +107,7 @@ import { Route as ApplicationVisitorMapApplicationIdImport } from './routes/appl
 import { Route as ApplicationApplicationIdEditImport } from './routes/application/$applicationId/edit'
 import { Route as AiRouterRouterIdEditImport } from './routes/aiRouter/$routerId/edit'
 import { Route as AiGatewayGatewayIdObserverImport } from './routes/aiGateway_/$gatewayId/observer'
+import { Route as AiGatewayModelsModelIdImport } from './routes/aiGateway/models/$modelId'
 import { Route as AiGatewayGatewayIdEditImport } from './routes/aiGateway/$gatewayId/edit'
 import { Route as WorkerModulesModuleIdIndexImport } from './routes/worker/modules/$moduleId/index'
 import { Route as InsightsWarehouseConnectionsIndexImport } from './routes/insights/warehouse/connections/index'
@@ -415,6 +418,11 @@ const AiRouterAddRoute = AiRouterAddImport.update({
   getParentRoute: () => AiRouterRoute,
 } as any)
 
+const AiGatewayModelsRoute = AiGatewayModelsImport.update({
+  path: '/models',
+  getParentRoute: () => AiGatewayRoute,
+} as any)
+
 const AiGatewayAddRoute = AiGatewayAddImport.update({
   path: '/add',
   getParentRoute: () => AiGatewayRoute,
@@ -484,6 +492,11 @@ const ApplicationApplicationIdIndexRoute =
 const AiRouterRouterIdIndexRoute = AiRouterRouterIdIndexImport.update({
   path: '/$routerId/',
   getParentRoute: () => AiRouterRoute,
+} as any)
+
+const AiGatewayModelsIndexRoute = AiGatewayModelsIndexImport.update({
+  path: '/',
+  getParentRoute: () => AiGatewayModelsRoute,
 } as any)
 
 const AiGatewayGatewayIdIndexRoute = AiGatewayGatewayIdIndexImport.update({
@@ -591,6 +604,11 @@ const AiGatewayGatewayIdObserverRoute = AiGatewayGatewayIdObserverImport.update(
     getParentRoute: () => rootRoute,
   } as any,
 )
+
+const AiGatewayModelsModelIdRoute = AiGatewayModelsModelIdImport.update({
+  path: '/$modelId',
+  getParentRoute: () => AiGatewayModelsRoute,
+} as any)
 
 const AiGatewayGatewayIdEditRoute = AiGatewayGatewayIdEditImport.update({
   path: '/$gatewayId/edit',
@@ -720,6 +738,10 @@ declare module '@tanstack/react-router' {
     }
     '/aiGateway/add': {
       preLoaderRoute: typeof AiGatewayAddImport
+      parentRoute: typeof AiGatewayImport
+    }
+    '/aiGateway/models': {
+      preLoaderRoute: typeof AiGatewayModelsImport
       parentRoute: typeof AiGatewayImport
     }
     '/aiRouter/add': {
@@ -886,6 +908,10 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AiGatewayGatewayIdEditImport
       parentRoute: typeof AiGatewayImport
     }
+    '/aiGateway/models/$modelId': {
+      preLoaderRoute: typeof AiGatewayModelsModelIdImport
+      parentRoute: typeof AiGatewayModelsImport
+    }
     '/aiGateway/$gatewayId/observer': {
       preLoaderRoute: typeof AiGatewayGatewayIdObserverImport
       parentRoute: typeof rootRoute
@@ -965,6 +991,10 @@ declare module '@tanstack/react-router' {
     '/aiGateway/$gatewayId/': {
       preLoaderRoute: typeof AiGatewayGatewayIdIndexImport
       parentRoute: typeof AiGatewayImport
+    }
+    '/aiGateway/models/': {
+      preLoaderRoute: typeof AiGatewayModelsIndexImport
+      parentRoute: typeof AiGatewayModelsImport
     }
     '/aiRouter/$routerId/': {
       preLoaderRoute: typeof AiRouterRouterIdIndexImport
@@ -1051,6 +1081,10 @@ export const routeTree = rootRoute.addChildren([
   IndexRoute,
   AiGatewayRoute.addChildren([
     AiGatewayAddRoute,
+    AiGatewayModelsRoute.addChildren([
+      AiGatewayModelsModelIdRoute,
+      AiGatewayModelsIndexRoute,
+    ]),
     AiGatewayIndexRoute,
     AiGatewayGatewayIdEditRoute,
     AiGatewayGatewayIdIndexRoute,
