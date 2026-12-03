@@ -112,9 +112,7 @@
       "isolated-vm",
       "msw",
       "prisma",
-      "puppeteer",
-      "sharp",
-      "zeromq"
+      "sharp"
     ]
   }
 }

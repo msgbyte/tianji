@@ -4,7 +4,7 @@ cd ./src/server || exit 1
 
 (
   ./node_modules/.bin/prisma migrate deploy &&
-    ./node_modules/.bin/tsx ./clickhouse/scripts/apply.ts &&
+    node ./dist/src/server/clickhouse/scripts/apply.js &&
     NODE_ENV=production exec node ./dist/src/server/main.js
 ) &
 server_pid=$!
