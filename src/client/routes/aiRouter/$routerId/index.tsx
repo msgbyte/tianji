@@ -3,6 +3,7 @@ import { AppRouterOutput, defaultErrorHandler, trpc } from '@/api/trpc';
 import { AIRouterLogTable } from '@/components/aiRouter/AIRouterLogTable';
 import { AIRouterRouteEditor } from '@/components/aiRouter/AIRouterRouteEditor';
 import { AIRouterUsageBtn } from '@/components/aiRouter/AIRouterUsageBtn';
+import { AlphaContainer } from '@/components/AlphaContainer';
 import { AlertConfirm } from '@/components/AlertConfirm';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -19,7 +20,7 @@ import {
 } from '@/store/user';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { useTranslation } from '@i18next-toolkit/react';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { message } from 'antd';
 import dayjs from 'dayjs';
 import { LuPencil, LuTrash } from 'react-icons/lu';
@@ -147,6 +148,9 @@ function PageComponent() {
           >
             <div className="h-full overflow-auto">
               <Overview router={router} />
+              <AlphaContainer>
+                <BoundModels routerId={routerId} />
+              </AlphaContainer>
             </div>
           </TabsContent>
 
@@ -313,5 +317,30 @@ function SummaryItem({
       <div className="text-muted-foreground text-xs">{label}</div>
       <div className="mt-1 truncate text-sm font-medium">{value}</div>
     </div>
+  );
+}
+
+function BoundModels({ routerId }: { routerId: string }) {
+  const { t } = useTranslation();
+  const workspaceId = useCurrentWorkspaceId();
+  const { data } = trpc.aiModel.list.useQuery({ workspaceId, routerId });
+  if (!data?.length) return null;
+  return (
+    <section className="mt-3 rounded-md border p-3 text-sm">
+      <h3 className="mb-2 font-medium">{t('Bound business models')}</h3>
+      <ul>
+        {data.map((model) => (
+          <li key={model.modelId}>
+            <Link
+              className="underline"
+              to="/aiGateway/models/$modelId"
+              params={{ modelId: model.modelId }}
+            >
+              {model.name} · {model.modelId}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
