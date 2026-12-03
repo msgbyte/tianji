@@ -23,6 +23,8 @@ export type AppRouterOutput = inferRouterOutputs<AppRouter>;
 
 const url = '/trpc';
 const sensitiveOperationPaths = new Set([
+  'aiGateway.create',
+  'aiGateway.update',
   'aiGateway.testConnection',
   'worker.testCode',
   'worker.upsert',

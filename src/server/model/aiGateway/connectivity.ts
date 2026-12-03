@@ -1,3 +1,4 @@
+import { getBoundGatewayBaseUrl, providerBaseUrls } from './provider.js';
 import { CustomGatewayOpenAI } from '../../utils/aiGatewayUrl.js';
 import OpenAI from 'openai';
 import { redactSecret } from './redactSecret.js';
@@ -27,6 +28,7 @@ export interface AIGatewayConnectivityClient {
 
 export interface TestAIGatewayCustomConnectionInput {
   modelApiKey: string;
+  provider?: string;
   customModelBaseUrl: string | null;
   customModelName: string | null;
 }
@@ -41,6 +43,7 @@ interface AIGatewayConnectivityDependencies {
     options: AIGatewayConnectivityClientOptions
   ) => AIGatewayConnectivityClient;
   now?: () => number;
+  fetch?: typeof fetch;
 }
 
 function normalizeOptionalString(value: string | null): string | undefined {
@@ -51,6 +54,32 @@ function normalizeOptionalString(value: string | null): string | undefined {
 function getSafeErrorMessage(error: unknown, secret: string): string {
   const message = error instanceof Error ? error.message : String(error);
   return redactSecret(message, secret);
+}
+
+function createAnthropicConnectivityClient(
+  apiKey: string,
+  fetchImpl: typeof fetch
+): AIGatewayConnectivityClient {
+  async function request(path: string, input?: unknown) {
+    const response = await fetchImpl(providerBaseUrls.anthropic + path, {
+      method: input ? 'POST' : 'GET',
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+        'content-type': 'application/json',
+      },
+      body: input === undefined ? undefined : JSON.stringify(input),
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok)
+      throw new Error(`Anthropic returned HTTP ${response.status}`);
+    return response.json();
+  }
+  return {
+    models: { list: () => request('/models') },
+    chat: { completions: { create: (input) => request('/messages', input) } },
+  };
 }
 
 export async function testAIGatewayCustomConnection(
@@ -72,12 +101,29 @@ export async function testAIGatewayCustomConnection(
   const startedAt = now();
 
   try {
-    const client = createClient({
-      apiKey: modelApiKey,
-      baseURL: normalizeOptionalString(input.customModelBaseUrl),
-      maxRetries: 0,
-      timeout: 15_000,
-    });
+    const boundBaseUrl =
+      input.provider === undefined
+        ? undefined
+        : getBoundGatewayBaseUrl(
+            {
+              providerConnection: { provider: input.provider },
+              customModelBaseUrl: input.customModelBaseUrl,
+            },
+            input.provider
+          );
+    const client =
+      input.provider === 'anthropic'
+        ? createAnthropicConnectivityClient(
+            modelApiKey,
+            dependencies.fetch ?? fetch
+          )
+        : createClient({
+            apiKey: modelApiKey,
+            baseURL:
+              boundBaseUrl ?? normalizeOptionalString(input.customModelBaseUrl),
+            maxRetries: 0,
+            timeout: 15_000,
+          });
 
     let model = normalizeOptionalString(input.customModelName);
     if (!model) {

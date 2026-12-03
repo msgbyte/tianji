@@ -18,6 +18,64 @@ function createFakeClient(modelIds: string[] = []) {
 }
 
 describe('testAIGatewayCustomConnection', () => {
+  test.each([
+    ['openai', 'https://api.openai.com/v1'],
+    ['deepseek', 'https://api.deepseek.com'],
+    ['openrouter', 'https://openrouter.ai/api/v1'],
+  ])(
+    'pins a %s connection test to its own API even without a custom URL',
+    async (provider, baseURL) => {
+      const { client } = createFakeClient();
+      const createClient = vi.fn(() => client);
+      await testAIGatewayCustomConnection(
+        {
+          provider,
+          modelApiKey: 'fixture-key',
+          customModelBaseUrl: null,
+          customModelName: 'fixture-model',
+        },
+        { createClient }
+      );
+      expect(createClient).toHaveBeenCalledWith(
+        expect.objectContaining({ baseURL })
+      );
+    }
+  );
+
+  test('uses the native Anthropic model list and messages endpoint', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'fixture-model' }] }))
+      .mockResolvedValueOnce(Response.json({ content: [] }));
+    const createClient = vi.fn();
+    await testAIGatewayCustomConnection(
+      {
+        provider: 'anthropic',
+        modelApiKey: 'fixture-key',
+        customModelBaseUrl: null,
+        customModelName: null,
+      },
+      { createClient, fetch }
+    );
+    expect(createClient).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.anthropic.com/v1/models',
+      'https://api.anthropic.com/v1/messages',
+    ]);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init).toMatchObject({
+        headers: {
+          'x-api-key': 'fixture-key',
+          'anthropic-version': '2023-06-01',
+        },
+        redirect: 'error',
+      });
+    }
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({
+      model: 'fixture-model',
+    });
+  });
+
   test('rejects a blank API key before creating the client', async () => {
     const { client, list, create } = createFakeClient();
     const createClient = vi.fn(() => client);

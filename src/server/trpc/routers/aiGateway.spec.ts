@@ -303,6 +303,55 @@ describe('AI Gateway secret boundaries', () => {
     }
   );
 
+  test('carries the saved provider into probes and copies and validates gateway edits', async () => {
+    mocks.findGateway.mockResolvedValue({
+      ...gateway,
+      providerConnection: { provider: 'deepseek' },
+    });
+    mocks.createGateway.mockResolvedValue({ id: 'copy', name: 'Copy' });
+    mocks.testConnection.mockResolvedValue({ model: 'fixture', durationMs: 2 });
+    const caller = await createCaller();
+
+    await caller.testConnection({
+      ...target,
+      customModelBaseUrl: null,
+      customModelName: 'fixture',
+    });
+    expect(mocks.testConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'deepseek',
+        modelApiKey: settings.modelApiKey,
+      })
+    );
+    const customModelBaseUrl = 'https://1.1.1.1/v1';
+    await caller.testConnection({
+      ...target,
+      customModelBaseUrl,
+      customModelName: 'fixture',
+      modelApiKey: 'independent-key',
+    });
+    expect(mocks.testConnection.mock.lastCall?.[0]).toEqual({
+      customModelBaseUrl,
+      customModelName: 'fixture',
+      modelApiKey: 'independent-key',
+    });
+
+    await caller.duplicate({ ...target, name: 'Copy' });
+    expect(mocks.createGateway).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          providerConnection: { create: { provider: 'deepseek' } },
+        }),
+      })
+    );
+    for (const edit of [{ modelApiKey: null }, { customModelBaseUrl }]) {
+      await expect(
+        caller.update({ ...settings, ...target, ...edit })
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    expect(mocks.updateGateway).not.toHaveBeenCalled();
+  });
+
   test('tests the stored key on the server without returning it', async () => {
     mocks.findGateway.mockResolvedValue(gateway);
     mocks.testConnection.mockResolvedValue({
@@ -610,6 +659,7 @@ describe('aiGatewayRouter.testConnection', () => {
       select: {
         id: true,
         modelApiKey: true,
+        providerConnection: { select: { provider: true } },
         customModelBaseUrl: true,
         allowedUserIds: true,
       },
@@ -711,6 +761,7 @@ describe('aiGatewayRouter.duplicate', () => {
       select: {
         zeroDataRetention: true,
         modelApiKey: true,
+        providerConnection: { select: { provider: true } },
         allowedUserIds: true,
         customModelBaseUrl: true,
         customModelName: true,

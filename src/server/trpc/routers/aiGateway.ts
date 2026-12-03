@@ -1,3 +1,7 @@
+import {
+  AI_ROUTER_PROVIDER_VALUES,
+  isGatewayProviderAllowed,
+} from '../../model/aiGateway/provider.js';
 import { validateAIGatewayUrl } from '../../utils/aiGatewayUrl.js';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
@@ -103,6 +107,31 @@ const aiGatewayModelPricingCostSchema = z
       .optional(),
   })
   .passthrough();
+
+function validateProviderConnection(
+  provider: string | undefined,
+  modelApiKey: string | null,
+  customModelBaseUrl: string | null
+) {
+  if (provider === undefined) return;
+  if (!modelApiKey?.trim()) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: 'A provider connection requires an API key.',
+    });
+  }
+  if (
+    !isGatewayProviderAllowed(
+      { providerConnection: { provider }, customModelBaseUrl },
+      provider
+    )
+  ) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: 'Only custom provider connections require a base URL.',
+    });
+  }
+}
 
 function normalizeBaseUrl(value?: string | null): string | null {
   const trimmed = value?.trim();
@@ -257,7 +286,11 @@ export const aiGatewayRouter = router({
         summary: 'Create gateway',
       },
     })
-    .input(aiGatewayCreateSchema)
+    .input(
+      aiGatewayCreateSchema.extend({
+        provider: z.enum(AI_ROUTER_PROVIDER_VALUES).optional(),
+      })
+    )
     .output(aiGatewayOutputSchema)
     .mutation(async ({ input, ctx }) => {
       const {
@@ -278,14 +311,21 @@ export const aiGatewayRouter = router({
         actorUserId: ctx.user.id,
         allowedUserIds,
       });
+      validateProviderConnection(
+        input.provider,
+        modelApiKey,
+        customModelBaseUrl
+      );
       await validateCustomBaseUrl(customModelBaseUrl);
-
       const aiGateway = await prisma.aIGateway.create({
         data: {
           workspaceId,
           name,
           zeroDataRetention,
           modelApiKey,
+          ...(input.provider && {
+            providerConnection: { create: { provider: input.provider } },
+          }),
           allowedUserIds: normalizedAllowedUserIds,
           customModelBaseUrl,
           customModelName,
@@ -342,6 +382,7 @@ export const aiGatewayRouter = router({
         select: {
           modelApiKey: true,
           customModelBaseUrl: true,
+          providerConnection: { select: { provider: true } },
         },
       });
       if (!existing) {
@@ -350,6 +391,11 @@ export const aiGatewayRouter = router({
           message: 'AI Gateway not found',
         });
       }
+      validateProviderConnection(
+        existing.providerConnection?.provider,
+        modelApiKey === undefined ? existing.modelApiKey : modelApiKey,
+        customModelBaseUrl
+      );
       const changesUrl =
         normalizeBaseUrl(customModelBaseUrl) !==
         normalizeBaseUrl(existing.customModelBaseUrl);
@@ -421,6 +467,7 @@ export const aiGatewayRouter = router({
         select: {
           id: true,
           modelApiKey: true,
+          providerConnection: { select: { provider: true } },
           customModelBaseUrl: true,
           allowedUserIds: true,
         },
@@ -472,11 +519,26 @@ export const aiGatewayRouter = router({
         });
       }
 
+      const provider = gateway.providerConnection?.provider;
+      if (modelApiKey === undefined) {
+        validateProviderConnection(
+          provider,
+          apiKey,
+          gateway.customModelBaseUrl
+        );
+      }
       await validateCustomBaseUrl(customModelBaseUrl);
 
+      // A replacement key can probe its own URL. Without a URL it tests the saved built-in provider.
+      const probeProvider =
+        modelApiKey === undefined ||
+        (!customModelBaseUrl && provider !== 'custom')
+          ? provider
+          : undefined;
       try {
         const result = await testAIGatewayCustomConnection({
           modelApiKey: apiKey,
+          ...(probeProvider && { provider: probeProvider }),
           customModelBaseUrl,
           customModelName,
         });
@@ -519,6 +581,7 @@ export const aiGatewayRouter = router({
         select: {
           zeroDataRetention: true,
           modelApiKey: true,
+          providerConnection: { select: { provider: true } },
           allowedUserIds: true,
           customModelBaseUrl: true,
           customModelName: true,
@@ -543,6 +606,11 @@ export const aiGatewayRouter = router({
           name,
           zeroDataRetention: source.zeroDataRetention,
           modelApiKey: source.modelApiKey,
+          ...(source.providerConnection && {
+            providerConnection: {
+              create: { provider: source.providerConnection.provider },
+            },
+          }),
           allowedUserIds: source.allowedUserIds,
           customModelBaseUrl: source.customModelBaseUrl,
           customModelName: source.customModelName,
