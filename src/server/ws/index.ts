@@ -5,7 +5,13 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { Duplex } from 'node:stream';
 import { jwtVerify } from '../middleware/auth.js';
-import { cleanupSocketSubscriptions, socketEventBus } from './shared.js';
+import {
+  bindSubscribeEventBusToSocketIO,
+  cleanupSocketSubscriptions,
+  emitSubscribeEventToSocketIO,
+  socketEventBus,
+  type SubscribeEventMap,
+} from './shared.js';
 import { isCuid } from '../utils/common.js';
 import { logger } from '../utils/logger.js';
 import { getAuthSession, UserAuthPayload } from '../model/auth.js';
@@ -878,7 +884,67 @@ export function initAIGatewayResponsesWebSocket(
   };
 }
 
-export function initSocketio(httpServer: HTTPServer) {
+interface SocketIORedisClient {
+  status?: string;
+  on(event: string, listener: (...args: any[]) => void): unknown;
+  quit(): Promise<unknown>;
+  disconnect?: () => unknown;
+  duplicate?: () => SocketIORedisClient;
+}
+
+async function closeSocketIORedisClient(client: SocketIORedisClient) {
+  if (
+    typeof client.status === 'string' &&
+    client.status !== 'ready' &&
+    typeof client.disconnect === 'function'
+  ) {
+    client.disconnect();
+    return;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      client.quit(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          client.disconnect?.();
+          resolve();
+        }, 3_000);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export interface InitSocketioOptions {
+  redisUrl?: string | null;
+  createRedisClients?: (url: string) => {
+    pubClient: SocketIORedisClient;
+    subClient: SocketIORedisClient;
+  };
+  adapter?: Parameters<SocketIOServer['adapter']>[0];
+  attachToGlobalEventBus?: boolean;
+}
+
+export interface SocketIOHandle {
+  io: SocketIOServer;
+  emitWorkspaceEvent: <K extends keyof SubscribeEventMap>(
+    name: K,
+    workspaceId: string,
+    data: Parameters<SubscribeEventMap[K]>[1]
+  ) => void;
+  close: () => Promise<void>;
+}
+
+export function initSocketio(
+  httpServer: HTTPServer,
+  options: InitSocketioOptions = {}
+): SocketIOHandle {
   const io = new SocketIOServer(httpServer, {
     transports: ['websocket'],
     serveClient: false,
@@ -889,16 +955,28 @@ export function initSocketio(httpServer: HTTPServer) {
     },
   });
 
-  // Setup Redis adapter if Redis URL is configured
-  if (env.cache.redisUrl) {
-    try {
-      logger.info(
-        '[WebSocket] Setting up Redis adapter with URL:',
-        env.cache.redisUrl
-      );
+  let pubClient: SocketIORedisClient | undefined;
+  let subClient: SocketIORedisClient | undefined;
+  const redisUrl =
+    options.redisUrl === undefined ? env.cache.redisUrl : options.redisUrl;
 
-      const pubClient = new Redis(env.cache.redisUrl);
-      const subClient = pubClient.duplicate();
+  if (options.adapter) {
+    io.adapter(options.adapter);
+  } else if (redisUrl) {
+    // Setup Redis adapter if Redis URL is configured; otherwise fall back to
+    // Socket.IO's built-in in-memory adapter.
+    try {
+      logger.info('[WebSocket] Setting up Redis adapter with URL:', redisUrl);
+
+      if (options.createRedisClients) {
+        const clients = options.createRedisClients(redisUrl);
+        pubClient = clients.pubClient;
+        subClient = clients.subClient;
+      } else {
+        const client = new Redis(redisUrl);
+        pubClient = client;
+        subClient = client.duplicate();
+      }
 
       // Handle Redis connection events
       pubClient.on('error', (err: Error) => {
@@ -925,93 +1003,139 @@ export function initSocketio(httpServer: HTTPServer) {
         logger.warn('[WebSocket] Redis sub client disconnected');
       });
 
-      io.adapter(createAdapter(pubClient, subClient));
+      io.adapter(createAdapter(pubClient as any, subClient as any));
       logger.info('[WebSocket] Redis adapter configured successfully');
     } catch (error) {
       logger.error('[WebSocket] Failed to setup Redis adapter:', error);
       logger.warn('[WebSocket] Falling back to in-memory adapter');
+      const failedClients = [pubClient, subClient].filter(
+        (client): client is SocketIORedisClient => Boolean(client)
+      );
+      pubClient = undefined;
+      subClient = undefined;
+      void Promise.allSettled(
+        failedClients.map((client) => closeSocketIORedisClient(client))
+      );
     }
   } else {
     logger.info('[WebSocket] No Redis URL configured, using in-memory adapter');
   }
 
-  io.of((name, auth, next) => {
-    const workspaceId = name.replace(/^\//, '');
+  io.use(async (socket, next) => {
+    // Auth
+    try {
+      const workspaceId = socket.handshake.auth?.['workspaceId'];
+      if (typeof workspaceId !== 'string' || !isCuid(workspaceId)) {
+        throw new Error('Invalid workspaceId');
+      }
 
-    next(null, isCuid(workspaceId)); // or false, when the creation is denied
-  })
-    .use(async (socket, next) => {
-      // Auth
-      try {
-        const token = socket.handshake.auth['token'];
-        let user: UserAuthPayload;
+      const token = socket.handshake.auth?.['token'];
+      let user: UserAuthPayload;
 
-        if (token) {
-          if (token.startsWith('sk_')) {
-            // auth with api key
-            const _user = await verifyUserApiKey(token);
+      if (token !== undefined && token !== null && token !== '') {
+        if (typeof token !== 'string') {
+          throw new Error('Invalid token');
+        }
 
-            user = {
-              id: _user.id,
-              username: _user.username,
-              role: _user.role,
-            };
-          } else {
-            user = jwtVerify(token);
-            logger.info(
-              '[WebSocket] Authenticated via JWT:',
-              user.id,
-              user.username
-            );
-          }
-        } else {
-          const session = await getAuthSession(
-            socket.request,
-            socket.handshake.secure
-          );
-          if (!session) {
-            throw new Error('Can not get user info.');
-          }
+        if (token.startsWith('sk_')) {
+          // auth with api key
+          const _user = await verifyUserApiKey(token);
 
           user = {
-            id: session.user.id,
-            username: session.user.name,
-            role: session.user.role,
+            id: _user.id,
+            username: _user.username,
+            role: _user.role,
           };
+        } else {
+          user = jwtVerify(token);
           logger.info(
-            '[WebSocket] Authenticated via Session:',
+            '[WebSocket] Authenticated via JWT:',
             user.id,
             user.username
           );
         }
-
-        const workspaceId = socket.nsp.name.replace(/^\//, '');
-        if (!user.id || !(await getWorkspaceUser(workspaceId, user.id))) {
-          throw new Error('Forbidden');
+      } else {
+        const session = await getAuthSession(
+          socket.request,
+          socket.handshake.secure
+        );
+        if (!session) {
+          throw new Error('Can not get user info.');
         }
 
-        socket.data.user = user;
-        socket.data.token = token;
-        socket.data.workspaceId = workspaceId;
-
-        next();
-      } catch (err: any) {
-        console.error('[Socket] Authenticated throw error:', err);
-        next(err);
-      }
-    })
-    .on('connection', (socket) => {
-      if (!socket.data.user) {
-        return;
+        user = {
+          id: session.user.id,
+          username: session.user.name,
+          role: session.user.role,
+        };
+        logger.info(
+          '[WebSocket] Authenticated via Session:',
+          user.id,
+          user.username
+        );
       }
 
-      socket.onAny((eventName, eventData, callback) => {
-        // console.log('[Socket] receive:', { eventName, eventData });
-        socketEventBus.emit(eventName, eventData, socket, callback);
-      });
+      if (!user.id || !(await getWorkspaceUser(workspaceId, user.id))) {
+        throw new Error('Forbidden');
+      }
 
-      socket.on('disconnect', () => {
-        cleanupSocketSubscriptions(socket);
-      });
+      socket.data.user = user;
+      socket.data.token = token;
+      socket.data.workspaceId = workspaceId;
+
+      next();
+    } catch (err: any) {
+      logger.error('[Socket] Authenticated throw error:', err);
+      next(err);
+    }
+  });
+
+  io.on('connection', (socket) => {
+    if (!socket.data.user) {
+      return;
+    }
+
+    socket.onAny((eventName, eventData, callback) => {
+      socketEventBus.emit(eventName, eventData, socket, callback);
     });
+
+    socket.on('disconnect', () => {
+      cleanupSocketSubscriptions(socket);
+    });
+  });
+
+  const unbindEventBus =
+    options.attachToGlobalEventBus === false
+      ? () => {}
+      : bindSubscribeEventBusToSocketIO(io);
+
+  let closing: Promise<void> | undefined;
+
+  return {
+    io,
+    emitWorkspaceEvent: (name, workspaceId, data) => {
+      emitSubscribeEventToSocketIO(io, name, workspaceId, data);
+    },
+    close: () =>
+      (closing ??= (async () => {
+        unbindEventBus();
+        await io.close();
+        const clients = [pubClient, subClient].filter(
+          (client): client is SocketIORedisClient => Boolean(client)
+        );
+        pubClient = undefined;
+        subClient = undefined;
+        const results = await Promise.allSettled(
+          clients.map((client) => closeSocketIORedisClient(client))
+        );
+        for (const result of results) {
+          if (result.status === 'rejected') {
+            logger.error(
+              '[WebSocket] Failed to close Redis adapter client:',
+              result.reason
+            );
+          }
+        }
+      })()),
+  };
 }

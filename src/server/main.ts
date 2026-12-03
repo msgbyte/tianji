@@ -32,7 +32,7 @@ initUdpServer(port);
 
 const aiGatewayResponsesWebSocket =
   initAIGatewayResponsesWebSocket(httpServer);
-initSocketio(httpServer);
+const socketio = initSocketio(httpServer);
 
 initCronjob();
 
@@ -101,6 +101,7 @@ async function gracefulShutdown(signal: string) {
   const results = await Promise.allSettled([
     drainAIGatewayRequests(),
     aiGatewayResponsesWebSocket.close(),
+    socketio.close(),
     monitorBroadcast.close(),
     workerCronBroadcast.close(),
   ]);

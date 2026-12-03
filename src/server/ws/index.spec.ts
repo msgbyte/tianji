@@ -1,10 +1,11 @@
 import { createServer, type Server } from 'http';
-import { once } from 'events';
+import { EventEmitter, once } from 'events';
 import type { LookupAddress } from 'node:dns';
 import dns from 'node:dns/promises';
 import { WebSocket, WebSocketServer } from 'ws';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as websocket from './index.js';
+import { subscribeEventBus } from './shared.js';
 
 vi.hoisted(() => vi.stubEnv('AI_GATEWAY_ALLOW_PRIVATE_URL', 'true'));
 
@@ -178,7 +179,10 @@ describe('AI Gateway Responses WebSocket', () => {
         });
       }, 1_500);
     });
-    websocket.initSocketio(httpServer);
+    const socketio = websocket.initSocketio(httpServer, {
+      redisUrl: null,
+      attachToGlobalEventBus: false,
+    });
     const port = await listen(httpServer);
     const client = new WebSocket(`ws://127.0.0.1:${port}/native`);
     const outcome = new Promise<'open' | 'error'>((resolve) => {
@@ -194,6 +198,7 @@ describe('AI Gateway Responses WebSocket', () => {
     } finally {
       client.terminate();
       for (const socket of nativeWss.clients) socket.terminate();
+      await socketio.close();
       httpServer.close();
       vi.clearAllTimers();
       vi.useRealTimers();
@@ -1332,31 +1337,264 @@ describe('AI Gateway Responses WebSocket', () => {
   });
 });
 
-describe('Socket.IO workspace namespace authorization', () => {
-  const workspaceId = 'clnzoxcy10001vy2ohi4obbi0';
+describe('Socket.IO workspace authorization and room broadcast', () => {
+  const workspaceA = 'clnzoxcy10001vy2ohi4obbi0';
+  const workspaceB = 'clnzoxcy20002vy2ohi4obbi1';
 
-  async function connectNamespace(port: number, token: string) {
-    const client = new WebSocket(
-      `ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`
-    );
+  class InMemoryRedisPubSubBroker {
+    private readonly exactSubscribers = new Map<string, Set<InMemoryRedisClient>>();
+    private readonly patternSubscribers = new Map<
+      string,
+      Set<InMemoryRedisClient>
+    >();
 
-    const responsePacket = await new Promise<string>((resolve, reject) => {
-      client.on('message', (raw) => {
-        const msg = raw.toString();
-        if (msg.startsWith('0')) {
-          client.send(`40/${workspaceId},${JSON.stringify({ token })}`);
-        } else if (msg.startsWith('4')) {
-          resolve(msg);
+    createClients() {
+      const pubClient = new InMemoryRedisClient(this);
+      const subClient = new InMemoryRedisClient(this);
+      return { pubClient, subClient };
+    }
+
+    subscribe(client: InMemoryRedisClient, channel: string) {
+      let set = this.exactSubscribers.get(channel);
+      if (!set) {
+        set = new Set();
+        this.exactSubscribers.set(channel, set);
+      }
+      set.add(client);
+    }
+
+    unsubscribe(client: InMemoryRedisClient, channel: string) {
+      this.exactSubscribers.get(channel)?.delete(client);
+    }
+
+    psubscribe(client: InMemoryRedisClient, pattern: string) {
+      let set = this.patternSubscribers.get(pattern);
+      if (!set) {
+        set = new Set();
+        this.patternSubscribers.set(pattern, set);
+      }
+      set.add(client);
+    }
+
+    punsubscribe(client: InMemoryRedisClient, pattern: string) {
+      this.patternSubscribers.get(pattern)?.delete(client);
+    }
+
+    publish(channel: string, message: string | Buffer) {
+      const channelBuf = Buffer.from(channel);
+      const messageBuf = Buffer.isBuffer(message)
+        ? message
+        : Buffer.from(message);
+
+      for (const subscriber of this.exactSubscribers.get(channel) ?? []) {
+        subscriber.emit('messageBuffer', channelBuf, messageBuf);
+      }
+
+      for (const [pattern, subscribers] of this.patternSubscribers.entries()) {
+        const prefix = pattern.endsWith('*') ? pattern.slice(0, -1) : pattern;
+        const matched = pattern.endsWith('*')
+          ? channel.startsWith(prefix)
+          : channel === pattern;
+        if (!matched) {
+          continue;
         }
-      });
-      client.once('error', reject);
-    });
 
-    client.terminate();
-    return responsePacket;
+        const patternBuf = Buffer.from(pattern);
+        for (const subscriber of subscribers) {
+          subscriber.emit('pmessageBuffer', patternBuf, channelBuf, messageBuf);
+        }
+      }
+    }
   }
 
-  test('rejects non-members connecting to /<workspaceId> namespace', async () => {
+  class InMemoryRedisClient extends EventEmitter {
+    public readonly quit = vi.fn(async () => 'OK');
+    private readonly exactChannels = new Set<string>();
+    private readonly patterns = new Set<string>();
+
+    constructor(private readonly broker: InMemoryRedisPubSubBroker) {
+      super();
+    }
+
+    async publish(channel: string, message: string | Buffer) {
+      this.broker.publish(channel, message);
+      return 1;
+    }
+
+    async subscribe(channels: string | string[]) {
+      const list = Array.isArray(channels) ? channels : [channels];
+      for (const channel of list) {
+        this.exactChannels.add(channel);
+        this.broker.subscribe(this, channel);
+      }
+      return list.length;
+    }
+
+    async unsubscribe(channels?: string | string[]) {
+      const list =
+        channels === undefined
+          ? Array.from(this.exactChannels)
+          : Array.isArray(channels)
+            ? channels
+            : [channels];
+      for (const channel of list) {
+        this.exactChannels.delete(channel);
+        this.broker.unsubscribe(this, channel);
+      }
+      return list.length;
+    }
+
+    async psubscribe(patterns: string | string[]) {
+      const list = Array.isArray(patterns) ? patterns : [patterns];
+      for (const pattern of list) {
+        this.patterns.add(pattern);
+        this.broker.psubscribe(this, pattern);
+      }
+      return list.length;
+    }
+
+    async punsubscribe(patterns?: string | string[]) {
+      const list =
+        patterns === undefined
+          ? Array.from(this.patterns)
+          : Array.isArray(patterns)
+            ? patterns
+            : [patterns];
+      for (const pattern of list) {
+        this.patterns.delete(pattern);
+        this.broker.punsubscribe(this, pattern);
+      }
+      return list.length;
+    }
+  }
+
+  interface Eio4Client {
+    connectPacket: string;
+    emitWithAck: (event: string, payload: unknown) => Promise<unknown>;
+    waitForEvent: (event: string, timeoutMs?: number) => Promise<unknown>;
+    receivedEvents: Array<{ event: string; payload: unknown }>;
+    close: () => void;
+  }
+
+  async function connectSocketIO(
+    port: number,
+    auth: Record<string, unknown>,
+    namespace = '/'
+  ): Promise<Eio4Client> {
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`
+    );
+    const receivedEvents: Array<{ event: string; payload: unknown }> = [];
+    const ackResolvers = new Map<number, (payload: unknown) => void>();
+    const eventWaiters = new Map<string, Array<(payload: unknown) => void>>();
+    let nextAckId = 1;
+
+    const connectPacket = await new Promise<string>((resolve, reject) => {
+      let connected = false;
+      ws.on('message', (raw) => {
+        const msg = raw.toString();
+        if (msg === '2') {
+          ws.send('3');
+          return;
+        }
+        if (msg.startsWith('0')) {
+          const prefix = namespace === '/' ? '40' : `40${namespace},`;
+          ws.send(`${prefix}${JSON.stringify(auth)}`);
+          return;
+        }
+        if (!connected && msg.startsWith('4')) {
+          connected = true;
+          resolve(msg);
+          return;
+        }
+        if (msg.startsWith('43')) {
+          const match = msg.match(/^43(\d+)(.*)$/);
+          if (match) {
+            const ackId = Number(match[1]);
+            const resolver = ackResolvers.get(ackId);
+            if (resolver) {
+              ackResolvers.delete(ackId);
+              resolver(match[2] ? JSON.parse(match[2]) : undefined);
+            }
+          }
+          return;
+        }
+        if (msg.startsWith('42')) {
+          const [event, payload] = JSON.parse(msg.slice(2));
+          receivedEvents.push({ event, payload });
+          const waiters = eventWaiters.get(event);
+          if (waiters && waiters.length > 0) {
+            const waiter = waiters.shift()!;
+            waiter(payload);
+          }
+        }
+      });
+      ws.once('error', reject);
+    });
+
+    return {
+      connectPacket,
+      receivedEvents,
+      emitWithAck: (event, payload) =>
+        new Promise((resolve) => {
+          const ackId = nextAckId++;
+          ackResolvers.set(ackId, resolve);
+          ws.send(`42${ackId}${JSON.stringify([event, payload])}`);
+        }),
+      waitForEvent: (event, timeoutMs = 2_000) => {
+        const existingIndex = receivedEvents.findIndex(
+          (entry) => entry.event === event
+        );
+        if (existingIndex !== -1) {
+          return Promise.resolve(receivedEvents[existingIndex].payload);
+        }
+
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new Error(`Timed out waiting for event ${event}`));
+          }, timeoutMs);
+          const list = eventWaiters.get(event) ?? [];
+          list.push((payload) => {
+            clearTimeout(timer);
+            resolve(payload);
+          });
+          eventWaiters.set(event, list);
+        });
+      },
+      close: () => {
+        ws.terminate();
+      },
+    };
+  }
+
+  test('rejects missing or invalid auth.workspaceId', async () => {
+    const httpServer = createServer();
+    const socketio = websocket.initSocketio(httpServer, {
+      redisUrl: null,
+      attachToGlobalEventBus: false,
+    });
+    const port = await listen(httpServer);
+
+    try {
+      const missingClient = await connectSocketIO(port, { token: 'sk_member' });
+      expect(missingClient.connectPacket).toContain('44');
+      expect(missingClient.connectPacket).toContain('Invalid workspaceId');
+      missingClient.close();
+
+      const invalidClient = await connectSocketIO(port, {
+        workspaceId: 'not-a-cuid',
+        token: 'sk_member',
+      });
+      expect(invalidClient.connectPacket).toContain('44');
+      expect(invalidClient.connectPacket).toContain('Invalid workspaceId');
+      invalidClient.close();
+    } finally {
+      await socketio.close();
+      httpServer.close();
+    }
+  });
+
+  test('rejects non-members connecting with auth.workspaceId', async () => {
     userMocks.verifyApiKey.mockResolvedValue({
       id: 'user_outsider',
       username: 'outsider',
@@ -1365,43 +1603,211 @@ describe('Socket.IO workspace namespace authorization', () => {
     workspaceMocks.getWorkspaceUser.mockResolvedValue(null as any);
 
     const httpServer = createServer();
-    websocket.initSocketio(httpServer);
+    const socketio = websocket.initSocketio(httpServer, {
+      redisUrl: null,
+      attachToGlobalEventBus: false,
+    });
     const port = await listen(httpServer);
 
     try {
-      const packet = await connectNamespace(port, 'sk_outsider');
-      expect(packet).toContain(`44/${workspaceId},`);
-      expect(packet).toContain('Forbidden');
+      const client = await connectSocketIO(port, {
+        workspaceId: workspaceA,
+        token: 'sk_outsider',
+      });
+      expect(client.connectPacket).toContain('44');
+      expect(client.connectPacket).toContain('Forbidden');
       expect(workspaceMocks.getWorkspaceUser).toHaveBeenCalledWith(
-        workspaceId,
+        workspaceA,
         'user_outsider'
       );
+      client.close();
     } finally {
+      await socketio.close();
       httpServer.close();
     }
   });
 
-  test('allows workspace members connecting to /<workspaceId> namespace', async () => {
-    userMocks.verifyApiKey.mockResolvedValue({
-      id: 'user_member',
-      username: 'member',
-      role: 'user',
-    });
-    workspaceMocks.getWorkspaceUser.mockResolvedValue({ role: 'readOnly' });
-
+  test('rejects legacy dynamic /<workspaceId> namespace connections', async () => {
     const httpServer = createServer();
-    websocket.initSocketio(httpServer);
+    const socketio = websocket.initSocketio(httpServer, {
+      redisUrl: null,
+      attachToGlobalEventBus: false,
+    });
     const port = await listen(httpServer);
 
     try {
-      const packet = await connectNamespace(port, 'sk_member');
-      expect(packet).toContain(`40/${workspaceId},`);
-      expect(workspaceMocks.getWorkspaceUser).toHaveBeenCalledWith(
-        workspaceId,
-        'user_member'
+      const client = await connectSocketIO(
+        port,
+        { workspaceId: workspaceA, token: 'sk_member' },
+        `/${workspaceA}`
       );
+      expect(client.connectPacket).toContain(`44/${workspaceA},`);
+      expect(client.connectPacket).toContain('Invalid namespace');
+      client.close();
     } finally {
+      await socketio.close();
       httpServer.close();
+    }
+  });
+
+  test('broadcasts events via rooms with workspace isolation in single-node in-memory mode', async () => {
+    userMocks.verifyApiKey.mockImplementation(async (token: string) => ({
+      id: token === 'sk_a' ? 'user_a' : 'user_b',
+      username: token,
+      role: 'user',
+    }));
+    workspaceMocks.getWorkspaceUser.mockResolvedValue({ role: 'readOnly' });
+
+    const httpServer = createServer();
+    const socketio = websocket.initSocketio(httpServer, {
+      redisUrl: null,
+    });
+    const port = await listen(httpServer);
+
+    let clientA: Eio4Client | undefined;
+    let clientB: Eio4Client | undefined;
+    try {
+      clientA = await connectSocketIO(port, {
+        workspaceId: workspaceA,
+        token: 'sk_a',
+      });
+      clientB = await connectSocketIO(port, {
+        workspaceId: workspaceB,
+        token: 'sk_b',
+      });
+
+      expect(clientA.connectPacket.startsWith('40')).toBe(true);
+      expect(clientB.connectPacket.startsWith('40')).toBe(true);
+
+      await clientA.emitWithAck('$subscribe', {
+        name: 'onReceivePlaygroundWebhookRequest',
+      });
+      await clientB.emitWithAck('$subscribe', {
+        name: 'onReceivePlaygroundWebhookRequest',
+      });
+
+      const receivedByA = clientA.waitForEvent(
+        'onReceivePlaygroundWebhookRequest'
+      );
+      const webhookPayload = {
+        id: 'req#1',
+        headers: {},
+        body: '{"ok":true}',
+        method: 'POST',
+        url: '/webhook/test',
+        createdAt: 1700000000000,
+      };
+      subscribeEventBus.emit(
+        'onReceivePlaygroundWebhookRequest',
+        workspaceA,
+        webhookPayload
+      );
+
+      expect(await receivedByA).toEqual(webhookPayload);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(clientB.receivedEvents).toEqual([]);
+
+      await clientA.emitWithAck('$unsubscribe', {
+        name: 'onReceivePlaygroundWebhookRequest',
+      });
+      subscribeEventBus.emit('onReceivePlaygroundWebhookRequest', workspaceA, {
+        ...webhookPayload,
+        id: 'req#2',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(clientA.receivedEvents).toHaveLength(1);
+    } finally {
+      clientA?.close();
+      clientB?.close();
+      await socketio.close();
+      httpServer.close();
+    }
+  });
+
+  test('broadcasts events across nodes through @socket.io/redis-adapter', async () => {
+    userMocks.verifyApiKey.mockImplementation(async (token: string) => ({
+      id: token === 'sk_a' ? 'user_a' : 'user_b',
+      username: token,
+      role: 'user',
+    }));
+    workspaceMocks.getWorkspaceUser.mockResolvedValue({ role: 'readOnly' });
+
+    const broker = new InMemoryRedisPubSubBroker();
+    const createdClients: InMemoryRedisClient[] = [];
+    const createRedisClients = () => {
+      const pair = broker.createClients();
+      createdClients.push(pair.pubClient, pair.subClient);
+      return pair;
+    };
+
+    const serverA = createServer();
+    const serverB = createServer();
+    const nodeA = websocket.initSocketio(serverA, {
+      redisUrl: 'redis://in-memory-test:6379',
+      createRedisClients,
+      attachToGlobalEventBus: false,
+    });
+    const nodeB = websocket.initSocketio(serverB, {
+      redisUrl: 'redis://in-memory-test:6379',
+      createRedisClients,
+      attachToGlobalEventBus: false,
+    });
+
+    const portA = await listen(serverA);
+    await listen(serverB);
+
+    let clientOnNodeAWorkspaceA: Eio4Client | undefined;
+    let clientOnNodeAWorkspaceB: Eio4Client | undefined;
+    try {
+      clientOnNodeAWorkspaceA = await connectSocketIO(portA, {
+        workspaceId: workspaceA,
+        token: 'sk_a',
+      });
+      clientOnNodeAWorkspaceB = await connectSocketIO(portA, {
+        workspaceId: workspaceB,
+        token: 'sk_b',
+      });
+
+      await clientOnNodeAWorkspaceA.emitWithAck('$subscribe', {
+        name: 'onReceivePlaygroundWebhookRequest',
+      });
+      await clientOnNodeAWorkspaceB.emitWithAck('$subscribe', {
+        name: 'onReceivePlaygroundWebhookRequest',
+      });
+
+      const received = clientOnNodeAWorkspaceA.waitForEvent(
+        'onReceivePlaygroundWebhookRequest'
+      );
+
+      // Emit only on Node B; Node A must receive it through Redis adapter.
+      const crossNodePayload = {
+        id: 'req#cross-node',
+        headers: {},
+        body: '{"crossNode":true}',
+        method: 'POST',
+        url: '/webhook/cross-node',
+        createdAt: 1700000001000,
+      };
+      nodeB.emitWorkspaceEvent(
+        'onReceivePlaygroundWebhookRequest',
+        workspaceA,
+        crossNodePayload
+      );
+
+      expect(await received).toEqual(crossNodePayload);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(clientOnNodeAWorkspaceB.receivedEvents).toEqual([]);
+    } finally {
+      clientOnNodeAWorkspaceA?.close();
+      clientOnNodeAWorkspaceB?.close();
+      await Promise.all([nodeA.close(), nodeB.close()]);
+      serverA.close();
+      serverB.close();
+    }
+
+    expect(createdClients).toHaveLength(4);
+    for (const client of createdClients) {
+      expect(client.quit).toHaveBeenCalledTimes(1);
     }
   });
 });
