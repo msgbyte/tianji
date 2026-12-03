@@ -1,5 +1,39 @@
 
 
+## [2.2.0](https://github.com/msgbyte/tianji/compare/v2.1.2...v2.2.0) (2026-12-03)
+
+### Features
+
+* **ai-gateway:** configure and test typed provider connections ([12ee35e](https://github.com/msgbyte/tianji/commit/12ee35e716f3321dd783c411393c7a19ed0703e7))
+* **ai-gateway:** manage workspace models in alpha mode ([ed9eeef](https://github.com/msgbyte/tianji/commit/ed9eeeff6ca5579b3657ccdffffa4616b692f445))
+* **ai-gateway:** settle business chat usage independently of gateway logs ([c563e83](https://github.com/msgbyte/tianji/commit/c563e832b5b3ee3d6e13c7220279b1e8cda1f468))
+* **ai-model:** deduplicate spend alerts by request day ([6409cfa](https://github.com/msgbyte/tianji/commit/6409cfa08ac7b52a6e9cbcd8e67b61cb955a9a33))
+* **ai-model:** inspect and reset deployment circuits ([6dcf0c2](https://github.com/msgbyte/tianji/commit/6dcf0c27916ed76def2b7c713f7f28daef162b00))
+* **ai-model:** route and meter chat by workspace and model ([71565cb](https://github.com/msgbyte/tianji/commit/71565cb07261953cba3468c1d2368e0351bb93ec))
+* **ai-model:** store workspace model bindings and usage receipts ([6242498](https://github.com/msgbyte/tianji/commit/6242498df1e9a3ce73fac021fba78bcb8ae284ba))
+* **ai-router:** link alpha request logs to business models ([3e0c8a5](https://github.com/msgbyte/tianji/commit/3e0c8a558735ba311fd3cb515142fc437c80f14a))
+* **ai-router:** show bound models in the alpha overview ([9e3983f](https://github.com/msgbyte/tianji/commit/9e3983fb9c0b15daa16940c14852d4daf3a5fe21))
+* **client:** use auth.workspaceId and ref-counted Socket.IO subscriptions ([f8683aa](https://github.com/msgbyte/tianji/commit/f8683aa9a7cdaa68e7558d6ce3916bb04ee78ff9))
+* **ws:** use single namespace auth, adapter room broadcast, and graceful shutdown ([3e41d2b](https://github.com/msgbyte/tianji/commit/3e41d2b6eba7cdaf112a0b115c045b9688c9d9d9))
+
+### Bug Fixes
+
+* **ai-gateway:** confirm deletion only after it succeeds ([1242922](https://github.com/msgbyte/tianji/commit/124292243115f7a96e0e8cbf2c8a2f01021cb78d))
+* **ai-gateway:** identify model bindings that block deletion ([74cc314](https://github.com/msgbyte/tianji/commit/74cc31405f7b2ebb9808abab74964f85cfb05667))
+* **ai-gateway:** preserve credentials during endpoint edits ([98486df](https://github.com/msgbyte/tianji/commit/98486df1f91cc99d5fc3050b9c183dceb369b273))
+* **ai-gateway:** restrict stored provider keys to their bound destinations ([eee5cb5](https://github.com/msgbyte/tianji/commit/eee5cb59fba9dc2e14b240593d45633d0989c310))
+* **ai-gateway:** select catalog prices by full input context ([3497469](https://github.com/msgbyte/tianji/commit/3497469acb311fc5acbe8fa502cae976ac32b65a))
+* **ai-router:** identify model bindings that block deletion ([c8b61c5](https://github.com/msgbyte/tianji/commit/c8b61c51c1d8ba9cf73de8d97028710595d6af4a))
+* **ai-router:** isolate model circuits during router resets ([960921d](https://github.com/msgbyte/tianji/commit/960921ddb44fcfa4c6e79b3a4c84d315e4cad2ed))
+
+### Others
+
+* **client:** remove resource selection guidance banner from CommonList ([a4300dd](https://github.com/msgbyte/tianji/commit/a4300dd4f73d335c3253c9f0250f63aceb7439e4))
+* **docker:** shrink runtime image and prune production dependencies ([276e8a0](https://github.com/msgbyte/tianji/commit/276e8a080db836abc3e562bfb3192ca408cd8d1e))
+* **mq:** replace in-process ZeroMQ with native async queue ([0f770fb](https://github.com/msgbyte/tianji/commit/0f770fbc534df7926acaed2cb4dc9b1343d34a1f))
+* remove Lighthouse report feature and unused Puppeteer code ([1512e73](https://github.com/msgbyte/tianji/commit/1512e7393144834546757a1da578515436b9692d))
+* **ws:** route subscription event bus through Socket.IO rooms ([15e6184](https://github.com/msgbyte/tianji/commit/15e61844765e04b0da8af6aef4955b9be44d1cfb))
+
 ## [2.1.2](https://github.com/msgbyte/tianji/compare/v2.1.1...v2.1.2) (2026-12-02)
 
 ### Features
