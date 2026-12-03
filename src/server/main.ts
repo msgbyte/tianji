@@ -10,7 +10,7 @@ import { initCronjob } from './cronjob/index.js';
 import { logger } from './utils/logger.js';
 import { app } from './app.js';
 import { drainAIGatewayRequests } from './model/aiGateway/shutdown.js';
-import { runMQWorker } from './mq/worker.js';
+import { closeMQWorker, runMQWorker } from './mq/worker.js';
 import { initCounter } from './utils/prometheus/index.js';
 import { initClickHouse } from './clickhouse/index.js';
 import { flushAllBatchWriters } from './utils/batchWriter.js';
@@ -97,6 +97,8 @@ async function gracefulShutdown(signal: string) {
 
   // Stop accepting new connections
   httpServer.close();
+
+  closeMQWorker();
 
   const results = await Promise.allSettled([
     drainAIGatewayRequests(),

@@ -1,5 +1,4 @@
-import zmq from 'zeromq';
-import { zmqUrl } from './shared.js';
+import { mqChannel } from './shared.js';
 import { logger } from '../utils/logger.js';
 import { chunk, invertBy, omit, uniq, values } from 'lodash-es';
 import { prisma } from '../model/_client.js';
@@ -19,14 +18,9 @@ import { promMQConsumeCounter } from '../utils/prometheus/client.js';
 import { formatString, hasTemplateRegex } from '../utils/template.js';
 
 export async function runMQWorker() {
-  const sock = new zmq.Pull();
-  sock.connect(zmqUrl);
+  logger.info('In-process MQ worker started.');
 
-  logger.info('Worker connected to:', zmqUrl);
-
-  for await (const [_type, _msg] of sock) {
-    const type = String(_type);
-    const msg = String(_msg);
+  for await (const [type, msg] of mqChannel) {
     logger.info('Received message', type, msg);
 
     try {
@@ -39,6 +33,10 @@ export async function runMQWorker() {
       logger.error('MQ Worker throw error', { type, msg }, err);
     }
   }
+}
+
+export function closeMQWorker() {
+  mqChannel.close();
 }
 
 async function runSurveyAIClassifyWorker(msg: string) {
