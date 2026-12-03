@@ -29,7 +29,7 @@ import {
 } from '../../model/aiGateway/serialize.js';
 import { redactSecret } from '../../model/aiGateway/redactSecret.js';
 import { logger } from '../../utils/logger.js';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 const logSummarySchema = AIGatewayLogsModelSchema.omit({
   requestPayload: true,
@@ -639,12 +639,25 @@ export const aiGatewayRouter = router({
     .mutation(async ({ input }) => {
       const { workspaceId, gatewayId } = input;
 
-      const aiGateway = await prisma.aIGateway.delete({
-        where: {
-          id: gatewayId,
-          workspaceId,
-        },
-      });
+      const aiGateway = await prisma.aIGateway
+        .delete({ where: { id: gatewayId, workspaceId } })
+        .catch(async (error) => {
+          if (
+            !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+            error.code !== 'P2003'
+          )
+            throw error;
+          const models = await prisma.aIModel.findMany({
+            where: { workspaceId, targets: { some: { gatewayId } } },
+            select: { modelId: true },
+            orderBy: { modelId: 'asc' },
+          });
+          if (!models.length) throw error;
+          throw new TRPCError({
+            code: 'CONFLICT',
+            message: `Reassign these models before deleting this gateway: ${models.map((model) => model.modelId).join(', ')}.`,
+          });
+        });
 
       clearGatewayInfoCache(workspaceId, gatewayId);
 

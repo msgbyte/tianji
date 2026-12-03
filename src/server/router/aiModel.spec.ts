@@ -644,6 +644,59 @@ describe.skipIf(!localDatabase)(
       }
     );
 
+    test('keeps published and draft targets when deleting a referenced gateway', async () => {
+      const api = caller();
+      const gatewayId = await connection(first, 'shared');
+      const selection = { workspaceId: first, gatewayId };
+      for (const modelId of ['shared-live', 'shared-draft']) {
+        await api.aiModel.create({
+          ...bind(first, modelId, [target(gatewayId, 'upstream')]),
+          published: modelId === 'shared-live',
+        });
+      }
+      await expect(api.aiGateway.delete(selection)).rejects.toMatchObject({
+        code: 'CONFLICT',
+        message: expect.stringContaining('shared-draft, shared-live'),
+      });
+      await expect(
+        prisma.aIGateway.delete({ where: { id: gatewayId } })
+      ).rejects.toMatchObject({ code: 'P2003' });
+      expect((await chat(first, 'shared-live')).status).toBe(200);
+      for (const modelId of ['shared-live', 'shared-draft']) {
+        await api.aiModel.update({
+          ...bind(first, modelId, [target(backup, 'upstream')]),
+          published: modelId === 'shared-live',
+        });
+      }
+      await expect(api.aiGateway.delete(selection)).resolves.toMatchObject({
+        id: gatewayId,
+      });
+    });
+
+    test('deletes a whole workspace with live gateway bindings', async () => {
+      await prisma.$transaction(async (tx) => {
+        const { id: workspaceId } = await tx.workspace.create({
+          data: { name: 'Workspace with a live model' },
+        });
+        const { id: gatewayId } = await tx.aIGateway.create({
+          data: { workspaceId, name: 'Primary' },
+        });
+        await tx.aIModel.create({
+          data: {
+            workspaceId,
+            modelId: 'live',
+            name: 'Live',
+            published: true,
+            targets: { createMany: { data: [target(gatewayId, 'upstream')] } },
+          },
+        });
+        await tx.workspace.delete({ where: { id: workspaceId } });
+        expect(await tx.aIModelTarget.count({ where: { workspaceId } })).toBe(
+          0
+        );
+      });
+    });
+
     test('persists the provider receipt when the gateway log is unavailable', async () => {
       const modelId = 'receipt-without-log';
       await caller().aiModel.create(
