@@ -24,6 +24,7 @@ import {
   writeAIGatewayStreamError,
 } from './aiGateway.js';
 import type {
+  BusinessChatAttempt,
   AIGatewayLogAwareRequest,
   AIGatewayResponseSink,
 } from './aiGateway.js';
@@ -372,13 +373,14 @@ export function isAIRouterRetryableFailure({
 }
 
 interface AIRouterHandlerOptions {
+  businessAttempt?: BusinessChatAttempt;
   baseUrl?: string;
   modelProvider?: string;
   isCustomRoute?: boolean;
   header?: (req: Request) => Record<string, string>;
 }
 
-type AIRouterRuntimeAttemptRunner = (
+export type AIRouterRuntimeAttemptRunner = (
   args: RunAIRouterAttemptsArgs
 ) => Promise<{
   result: AIRouterAttemptResult | null;
@@ -589,6 +591,7 @@ interface AIRouterAttemptExecutionArgs<
   TNode extends AIRouterAttemptNode = AIRouterAttemptNode,
 > {
   node: TNode;
+  businessAttempt?: BusinessChatAttempt;
   payload: Record<string, unknown>;
 }
 
@@ -1366,7 +1369,7 @@ export function buildAIRouterAnthropicModelsHandler(): RequestHandler {
   });
 }
 
-async function resolveAIRouterAuthorizedUser(
+export async function resolveAIRouterAuthorizedUser(
   workspaceId: string,
   requestApiKey: string
 ) {
@@ -1736,7 +1739,7 @@ function buildAIRouterRuntimeHandler(args: {
           protocol: args.protocol,
           requestPayload,
           resolveCallerUserId,
-          executeAttempt: ({ node, payload }) => {
+          executeAttempt: ({ node, payload, businessAttempt }) => {
             if (req.aborted || res.destroyed) {
               return Promise.resolve({
                 ok: false,
@@ -1782,7 +1785,12 @@ function buildAIRouterRuntimeHandler(args: {
               },
               node,
               payload,
-              gatewayConfig,
+              gatewayConfig: businessAttempt
+                ? {
+                    ...gatewayConfig,
+                    options: { ...gatewayConfig.options, businessAttempt },
+                  }
+                : gatewayConfig,
               onCommitHeartbeatGate: (canWrite) => {
                 activeCanWriteHeartbeat = canWrite ?? (() => true);
               },
@@ -2222,7 +2230,7 @@ function runAIRouterGatewayConfigAttempt(
   return executeAnthropicGatewayAttempt(req, config.options, sink);
 }
 
-class AIRouterRuntimeError extends Error {
+export class AIRouterRuntimeError extends Error {
   constructor(
     public readonly statusCode: number,
     public readonly type: string,

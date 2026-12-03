@@ -1,6 +1,7 @@
 import {
   AIGatewayAuthError,
   getBoundGatewayBaseUrl,
+  type GatewayProviderBinding,
 } from './aiGateway/provider.js';
 export { AIGatewayAuthError } from './aiGateway/provider.js';
 import { CustomGatewayOpenAI, fetchAIGatewayUrl } from '../utils/aiGatewayUrl.js';
@@ -10,8 +11,18 @@ import { type RequestHandler, type Request, type Response } from 'express';
 import { calcMessagesToken, calcOpenAIToken } from '../model/openai.js';
 import { z } from 'zod';
 import OpenAI from 'openai';
-import { AIGatewayLogs, AIGatewayLogsStatus, Prisma } from '@prisma/client';
-import { getLLMCostDecimalV2, getOpenRouterCostDecimal } from '../utils/llm.js';
+import {
+  type AIGateway,
+  AIGatewayLogs,
+  AIGatewayLogsStatus,
+  Prisma,
+} from '@prisma/client';
+import {
+  getLLMCostDecimalV2,
+  lookupLLMCostDecimalV2,
+  lookupOpenRouterCostDecimal,
+  regularInputTokens,
+} from '../utils/llm.js';
 import { get } from 'lodash-es';
 import { verifyUserApiKey } from '../model/user.js';
 import { getWorkspaceUser } from './workspace.js';
@@ -20,6 +31,10 @@ import {
   trackAIGatewayWork,
 } from './aiGateway/shutdown.js';
 import { checkQuotaAlert } from './aiGateway/quotaAlert.js';
+import {
+  getBusinessChatTokens,
+  reportedTokens,
+} from './aiGateway/businessChatUsage.js';
 import { getCloudflareChatImageRequest } from './aiGateway/cloudflareChatImages.js';
 import {
   classifyAIGatewayStreamEvent,
@@ -473,12 +488,11 @@ function calcPriceFromConfig(args: {
       inputPrice
         ? inputPrice
             .mul(
-              Math.max(
-                0,
-                args.inputToken -
-                  (args.inputTokenIncludesCache && cacheReadPrice
-                    ? (args.cacheReadInputToken ?? 0)
-                    : 0)
+              regularInputTokens(
+                Math.max(0, args.inputToken),
+                args.inputTokenIncludesCache ?? false,
+                cacheReadPrice ? args.cacheReadInputToken ?? 0 : 0,
+                cacheWritePrice ? args.cacheWriteInputToken ?? 0 : 0
               )
             )
             .div(1_000_000)
@@ -500,7 +514,7 @@ function calcPriceFromConfig(args: {
 export function calcAIGatewayCustomModelPrice(args: {
   inputToken: number;
   outputToken: number;
-  /** Gemini prompt tokens include cached input; tier selection still uses the full prompt. */
+  /** Tier selection uses the full prompt even when it includes discounted cache tokens. */
   inputTokenIncludesCache?: boolean;
   cacheReadInputToken?: number;
   cacheWriteInputToken?: number;
@@ -812,7 +826,21 @@ export interface AIGatewayLogAwareRequest extends Request {
   __aiGatewayLogPromise?: Promise<AIGatewayLogs>;
 }
 
+export interface BusinessChatAttempt {
+  gateway: AIGateway &
+    Required<Pick<GatewayProviderBinding, 'providerConnection'>>;
+  userId: string;
+  recordUsage: (data: {
+    actualModel?: string;
+    price?: Prisma.Decimal | null;
+    priceSource?: 'receipt' | 'estimate' | null;
+    inputToken?: number;
+    outputToken?: number;
+  }) => Promise<void>;
+}
+
 export interface OpenaiHandlerOptions {
+  businessAttempt?: BusinessChatAttempt;
   baseUrl?: string;
   modelProvider?: string;
   modelPriceName?: (model: string) => string;
@@ -1014,13 +1042,21 @@ export function trackAIGatewayPendingLog(
   return trackedLogPromise;
 }
 
-function finalizeAIGatewayLog(
-  pendingLog: Promise<AIGatewayLogs>,
-  update: (log: AIGatewayLogs) => Promise<void>
-) {
-  void trackAIGatewayWork(pendingLog.then(update)).catch((error) => {
+function finalizeAIGatewayLog(update: () => Promise<void>) {
+  void trackAIGatewayWork(update()).catch((error) => {
     logger.error('[AI Gateway] Failed to finalize gateway log', error);
   });
+}
+
+function providerReceipt(value: unknown): Prisma.Decimal | null {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim()))
+    return null;
+  try {
+    const price = new Prisma.Decimal(value);
+    return price.isFinite() && price.gte(0) ? price : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function executeOpenAIChatGatewayAttempt(
@@ -1037,16 +1073,33 @@ export async function executeOpenAIChatGatewayAttempt(
     })
     .parse(req.params);
   const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
+  const business = options.businessAttempt;
+  if (
+    business &&
+    (!business.gateway.modelApiKey ||
+      business.gateway.id !== gatewayId ||
+      business.gateway.workspaceId !== workspaceId ||
+      !isAIGatewayUserAllowed(business.gateway, business.userId))
+  ) {
+    throw new AIGatewayAuthError(403, 'Gateway access denied.');
+  }
   const modelProvider =
     options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
-  const { gatewayInfo, modelApiKey, userId, boundBaseUrl } =
-    await resolveAIGatewayModelApiKey({
-      workspaceId,
-      gatewayId,
-      requestApiKey: apiKey,
-      provider: modelProvider,
-    });
+  const { gatewayInfo, modelApiKey, userId, boundBaseUrl } = business
+    ? {
+        gatewayInfo: business.gateway,
+        boundBaseUrl: getBoundGatewayBaseUrl(business.gateway, modelProvider),
+        modelApiKey: business.gateway.modelApiKey!,
+        userId: business.userId,
+      }
+    : await resolveAIGatewayModelApiKey({
+        workspaceId,
+        gatewayId,
+        requestApiKey: apiKey,
+        provider: modelProvider,
+      });
 
+  // Use custom settings from gateway if available
   const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
   const baseUrl = boundBaseUrl || customBaseUrl || options.baseUrl;
   const modelName =
@@ -1073,11 +1126,14 @@ export async function executeOpenAIChatGatewayAttempt(
   let imageController: AbortController | undefined;
   let detachImageDisconnect: (() => void) | undefined;
   let imagesPrepared = false;
+  let partialUsage: OpenAI.Completions.CompletionUsage | undefined;
+  let partialModel: string | undefined;
   const abortImages = () => imageController?.abort(sink.signal?.reason);
   try {
     const Client = boundBaseUrl || customBaseUrl ? CustomGatewayOpenAI : OpenAI;
     const openai = new Client({
       apiKey: modelApiKey,
+      ...(business && { maxRetries: 0 }),
       baseURL: baseUrl,
       defaultHeaders: {
         ...options.header?.(req),
@@ -1087,6 +1143,132 @@ export async function executeOpenAIChatGatewayAttempt(
     const modelPriceName = options.modelPriceName
       ? options.modelPriceName(modelName)
       : modelName;
+
+    async function settleChatUsage(
+      actualModel: string,
+      openrouterProvider: string,
+      rawUsage: OpenAI.Completions.CompletionUsage | undefined,
+      choices: unknown,
+      primaryContent: unknown
+    ) {
+      // Legacy chat only needs pricing after its log exists.
+      if (!business) await logP;
+      const usage = rawUsage as
+        | (OpenAI.Completions.CompletionUsage & Record<string, unknown>)
+        | undefined;
+      const responseCost = usage?.cost;
+      const normalized = getAIGatewayUsage(usage);
+      const { inputToken, outputToken } = business
+        ? await getBusinessChatTokens(payload, choices, actualModel, usage)
+        : {
+            inputToken:
+              normalized.inputToken ||
+              (await calcMessagesToken(messages, modelName)),
+            outputToken:
+              normalized.outputToken ||
+              (typeof primaryContent === 'string'
+                ? await calcOpenAIToken(primaryContent, modelName)
+                : 0),
+          };
+      const cacheReadInputToken =
+        business && modelProvider === 'deepseek'
+          ? (reportedTokens(usage?.prompt_cache_hit_tokens) ??
+            normalized.cacheReadInputToken)
+          : normalized.cacheReadInputToken;
+      const cacheWriteInputToken = normalized.cacheWriteInputToken;
+      // Chat and Responses report total prompt tokens. Native Anthropic usage
+      // reports uncached input separately from cache reads and cache creation.
+      const inputTokenIncludesCache =
+        !!business &&
+        (usage?.input_tokens == null ||
+          usage?.prompt_tokens != null ||
+          usage?.prompt_tokens_details != null ||
+          usage?.input_tokens_details != null ||
+          usage?.input_token_details != null);
+      const receipt = business
+        ? providerReceipt(responseCost)
+        : responseCost !== undefined
+          ? new Prisma.Decimal(responseCost as Prisma.Decimal.Value)
+          : null;
+      let price = receipt;
+      if (
+        price === null &&
+        inputToken !== undefined &&
+        outputToken !== undefined &&
+        (!business ||
+          (reportedTokens(cacheReadInputToken) !== undefined &&
+            reportedTokens(cacheWriteInputToken) !== undefined)) &&
+        (!inputTokenIncludesCache ||
+          cacheReadInputToken + cacheWriteInputToken <= inputToken)
+      ) {
+        if (modelProvider === 'openrouter' && openrouterProvider) {
+          const estimate = lookupOpenRouterCostDecimal(
+            actualModel,
+            openrouterProvider,
+            inputToken,
+            outputToken,
+            business
+              ? {
+                  read: cacheReadInputToken,
+                  write: cacheWriteInputToken,
+                  included: inputTokenIncludesCache,
+                }
+              : undefined
+          );
+          price = await (business ? estimate.catch(() => null) : estimate);
+        } else {
+          const customPrice = options.isCustomRoute
+            ? calcAIGatewayCustomModelPrice({
+                inputToken,
+                outputToken,
+                cacheReadInputToken,
+                cacheWriteInputToken,
+                inputTokenIncludesCache,
+                customModelStrategy: gatewayInfo?.customModelStrategy,
+                customModelInputPrice: gatewayInfo?.customModelInputPrice,
+                customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
+              })
+            : null;
+          const contextTokens = inputTokenIncludesCache
+            ? inputToken
+            : inputToken + cacheReadInputToken + cacheWriteInputToken;
+          price =
+            customPrice ??
+            lookupLLMCostDecimalV2(
+              modelProvider,
+              modelPriceName,
+              inputToken,
+              outputToken,
+              cacheReadInputToken,
+              cacheWriteInputToken,
+              inputTokenIncludesCache,
+              business ? contextTokens : undefined
+            );
+        }
+      }
+      if (business) {
+        await business
+          .recordUsage({
+            actualModel,
+            inputToken,
+            outputToken,
+            price,
+            priceSource:
+              receipt !== null ? 'receipt' : price !== null ? 'estimate' : null,
+          })
+          .catch((error) =>
+            logger.error('[ai-model] Failed to record usage', error)
+          );
+      }
+      // Legacy gateway log columns require numbers. The business ledger above preserves unknowns.
+      return {
+        price: price ?? new Prisma.Decimal(0),
+        inputToken: inputToken ?? 0,
+        outputToken: outputToken ?? 0,
+        cacheReadInputToken,
+        cacheWriteInputToken,
+      };
+    }
 
     promAIGatewayRequestCounter.inc({ modelProvider, gatewayId });
 
@@ -1114,8 +1296,21 @@ export async function executeOpenAIChatGatewayAttempt(
         signal: requestSignal,
         streamImageUpload: Boolean(imageRequest),
       };
+      const streamOptions = isRecord(payload.stream_options)
+        ? payload.stream_options
+        : {};
+      const requestInternalUsage =
+        business &&
+        streamOptions.include_usage !== true &&
+        ['openai', 'deepseek', 'openrouter'].includes(modelProvider);
       const upstreamStream = await openai.chat.completions.create(
-        { ...requestPayload, stream: true },
+        {
+          ...requestPayload,
+          stream: true,
+          ...(requestInternalUsage && {
+            stream_options: { ...streamOptions, include_usage: true },
+          }),
+        },
         uploadOptions
       );
       if (imageRequest) {
@@ -1140,6 +1335,7 @@ export async function executeOpenAIChatGatewayAttempt(
         total_tokens: 0,
       };
       const responseMetadata: Prisma.InputJsonObject = {};
+      let completeChoiceDeltas = true;
       const responseChoices = new Map<
         number,
         {
@@ -1164,6 +1360,7 @@ export async function executeOpenAIChatGatewayAttempt(
       try {
         for await (const chunk of upstreamStream) {
           responseModelName = chunk.model || responseModelName;
+          partialModel = responseModelName;
           if (ttft === -1) {
             ttft = Date.now() - start;
           }
@@ -1179,6 +1376,7 @@ export async function executeOpenAIChatGatewayAttempt(
             const { delta, ...choiceMetadata } = choice;
             const index = choice.index ?? position;
             if (!Number.isInteger(index) || index < 0) {
+              completeChoiceDeltas = false;
               continue;
             }
             let result = responseChoices.get(index);
@@ -1195,6 +1393,9 @@ export async function executeOpenAIChatGatewayAttempt(
                 choice.finish_reason || result.finish_reason || null,
             });
             const { tool_calls: toolCallDeltas, ...messageDelta } = delta ?? {};
+            if (toolCallDeltas != null && !Array.isArray(toolCallDeltas)) {
+              completeChoiceDeltas = false;
+            }
             for (const [key, value] of Object.entries(messageDelta)) {
               if (value == null) {
                 continue;
@@ -1222,6 +1423,7 @@ export async function executeOpenAIChatGatewayAttempt(
               }
               for (const delta of toolCallDeltas) {
                 if (!Number.isInteger(delta?.index) || delta.index < 0) {
+                  completeChoiceDeltas = false;
                   continue;
                 }
 
@@ -1246,16 +1448,41 @@ export async function executeOpenAIChatGatewayAttempt(
           }
 
           if (chunkUsage) {
-            usage = chunkUsage; // try to get usage from chunk
+            partialUsage = business
+              ? { ...partialUsage, ...chunkUsage }
+              : chunkUsage;
+            usage = partialUsage;
           }
 
           if ('provider' in chunk) {
             openrouterProviderName = String(chunk.provider);
           }
 
+          let downstreamChunk = chunk;
+          if (requestInternalUsage && 'usage' in chunk) {
+            if (
+              chunkUsage &&
+              choices.length === 0 &&
+              Object.keys(metadata).every((key) =>
+                [
+                  'id',
+                  'object',
+                  'created',
+                  'model',
+                  'provider',
+                  'system_fingerprint',
+                  'service_tier',
+                  'obfuscation',
+                ].includes(key)
+              )
+            ) {
+              continue;
+            }
+            downstreamChunk = { ...metadata, choices };
+          }
           sink.onStreamChunk(
-            `data: ${JSON.stringify(chunk)}\n\n`,
-            classifyAIGatewayStreamEvent('openai-chat', chunk)
+            `data: ${JSON.stringify(downstreamChunk)}\n\n`,
+            classifyAIGatewayStreamEvent('openai-chat', downstreamChunk)
           );
         }
       } finally {
@@ -1285,50 +1512,22 @@ export async function executeOpenAIChatGatewayAttempt(
         (responseChoices.get(0) ?? choices[0])?.finish_reason
       );
 
-      finalizeAIGatewayLog(logP, async (log) => {
-        const normalizedUsage = getAIGatewayUsage(usage);
-        const [inputToken, outputToken] = await Promise.all([
-          normalizedUsage.inputToken || calcMessagesToken(messages, modelName),
-          normalizedUsage.outputToken ||
-            calcOpenAIToken(outputContent, modelName),
-        ]);
-
-        const cacheReadInputToken = normalizedUsage.cacheReadInputToken;
-        const cacheWriteInputToken = normalizedUsage.cacheWriteInputToken;
-
-        const customPrice = options.isCustomRoute
-          ? calcAIGatewayCustomModelPrice({
-              inputToken,
-              outputToken,
-              cacheReadInputToken,
-              cacheWriteInputToken,
-              customModelStrategy: gatewayInfo?.customModelStrategy,
-              customModelInputPrice: gatewayInfo?.customModelInputPrice,
-              customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
-            })
-          : null;
-
-        const responseCost = get(usage, 'cost');
-        const price =
-          responseCost !== undefined
-            ? new Prisma.Decimal(responseCost)
-            : modelProvider === 'openrouter' && Boolean(openrouterProviderName)
-              ? await getOpenRouterCostDecimal(
-                  responseModelName,
-                  openrouterProviderName,
-                  inputToken,
-                  outputToken
-                )
-              : customPrice
-                ? customPrice
-                : getLLMCostDecimalV2(
-                    modelProvider,
-                    modelPriceName,
-                    inputToken,
-                    outputToken,
-                    cacheReadInputToken,
-                    cacheWriteInputToken
-                  );
+      finalizeAIGatewayLog(async () => {
+        const {
+          inputToken,
+          outputToken,
+          cacheReadInputToken,
+          cacheWriteInputToken,
+          price,
+        } = await settleChatUsage(
+          responseModelName,
+          openrouterProviderName,
+          partialUsage,
+          completeChoiceDeltas && choices.every((choice) => choice.finish_reason)
+            ? choices
+            : undefined,
+          outputContent
+        );
         const tpot = calcAIGatewayTpot({
           stream: true,
           status: AIGatewayLogsStatus.Success,
@@ -1337,7 +1536,7 @@ export async function executeOpenAIChatGatewayAttempt(
           outputToken,
         });
 
-        await updateAIGatewayLog(log, {
+        await updateAIGatewayLog(await logP, {
           status: AIGatewayLogsStatus.Success,
           finishReason,
           modelName: responseModelName,
@@ -1381,7 +1580,7 @@ export async function executeOpenAIChatGatewayAttempt(
       sink.onJsonResponse(response);
       const duration = Date.now() - start;
 
-      finalizeAIGatewayLog(logP, async (log) => {
+      finalizeAIGatewayLog(async () => {
         const primaryChoice =
           response.choices?.find((choice) => choice?.index === 0) ??
           response.choices?.[0];
@@ -1389,54 +1588,20 @@ export async function executeOpenAIChatGatewayAttempt(
         const finishReason = normalizeAIGatewayFinishReason(
           primaryChoice?.finish_reason
         );
-        const normalizedUsage = getAIGatewayUsage(response.usage);
-
-        const [inputToken, outputToken] = await Promise.all([
-          normalizedUsage.inputToken || calcMessagesToken(messages, modelName),
-          normalizedUsage.outputToken ||
-            (typeof content === 'string'
-              ? calcOpenAIToken(content, modelName)
-              : Promise.resolve(0)),
-        ]);
-
-        const cacheReadInputToken = normalizedUsage.cacheReadInputToken;
-        const cacheWriteInputToken = normalizedUsage.cacheWriteInputToken;
-
-        const customPrice = options.isCustomRoute
-          ? calcAIGatewayCustomModelPrice({
-              inputToken,
-              outputToken,
-              cacheReadInputToken,
-              cacheWriteInputToken,
-              customModelStrategy: gatewayInfo?.customModelStrategy,
-              customModelInputPrice: gatewayInfo?.customModelInputPrice,
-              customModelOutputPrice: gatewayInfo?.customModelOutputPrice,
-            })
-          : null;
-
-        const responseCost = get(response, ['usage', 'cost']);
-        const price =
-          responseCost !== undefined
-            ? new Prisma.Decimal(responseCost)
-            : modelProvider === 'openrouter' && Boolean(openrouterProviderName)
-              ? await getOpenRouterCostDecimal(
-                  responseModelName,
-                  openrouterProviderName,
-                  inputToken,
-                  outputToken
-                )
-              : customPrice
-                ? customPrice
-                : getLLMCostDecimalV2(
-                    modelProvider,
-                    modelPriceName,
-                    inputToken,
-                    outputToken,
-                    cacheReadInputToken,
-                    cacheWriteInputToken
-                  );
-
-        await updateAIGatewayLog(log, {
+        const {
+          inputToken,
+          outputToken,
+          cacheReadInputToken,
+          cacheWriteInputToken,
+          price,
+        } = await settleChatUsage(
+          responseModelName,
+          openrouterProviderName,
+          response.usage,
+          response.choices,
+          content
+        );
+        await updateAIGatewayLog(await logP, {
           status: AIGatewayLogsStatus.Success,
           finishReason,
           inputToken,
@@ -1477,7 +1642,33 @@ export async function executeOpenAIChatGatewayAttempt(
     });
 
     const duration = Date.now() - start;
-    finalizeAIGatewayLog(logP, async (log) => {
+    finalizeAIGatewayLog(async () => {
+      if (business) {
+        const usage =
+          get(cause, 'usage') ??
+          get(cause, 'error.usage') ??
+          get(cause, 'error.error.usage') ??
+          partialUsage;
+        const cost = providerReceipt(get(usage, 'cost'));
+        await business
+          .recordUsage({
+            actualModel: partialModel,
+            inputToken: reportedTokens(
+              usage?.prompt_tokens ?? get(usage, 'input_tokens')
+            ),
+            outputToken: reportedTokens(
+              usage?.completion_tokens ?? get(usage, 'output_tokens')
+            ),
+            ...(cost !== null && {
+              price: cost,
+              priceSource: 'receipt',
+            }),
+          })
+          .catch((error) =>
+            logger.error('[ai-model] Failed to record usage', error)
+          );
+      }
+      const log = await logP;
       console.error(
         'OpenAI API error:',
         log.requestPayload === null ? status : error
@@ -1646,7 +1837,8 @@ export async function executeOpenAIResponsesGatewayAttempt(
       sink.onStreamEnd('data: [DONE]\n\n');
       const duration = Date.now() - start;
 
-      finalizeAIGatewayLog(logP, async (log) => {
+      finalizeAIGatewayLog(async () => {
+        const log = await logP;
         const finalOutputContent =
           getOpenAIResponsesOutputText(terminalResponse) || outputContent;
         const usage = getOpenAIResponsesUsage(terminalResponse);
@@ -1730,7 +1922,8 @@ export async function executeOpenAIResponsesGatewayAttempt(
       sink.onJsonResponse(response);
       const duration = Date.now() - start;
 
-      finalizeAIGatewayLog(logP, async (log) => {
+      finalizeAIGatewayLog(async () => {
+        const log = await logP;
         const outputContent = getOpenAIResponsesOutputText(response);
         const finishReason = getOpenAIResponsesFinishReason(response);
         const usage = getOpenAIResponsesUsage(response);
@@ -1794,7 +1987,8 @@ export async function executeOpenAIResponsesGatewayAttempt(
     });
 
     const duration = Date.now() - start;
-    finalizeAIGatewayLog(logP, async (log) => {
+    finalizeAIGatewayLog(async () => {
+      const log = await logP;
       console.error(
         'OpenAI Responses API error:',
         log.requestPayload === null ? getAIGatewayErrorStatusCode(error) : error
@@ -2103,7 +2297,8 @@ export async function executeAnthropicGatewayAttempt(
       });
 
       const duration = Date.now() - start;
-      finalizeAIGatewayLog(logP, async (log) => {
+      finalizeAIGatewayLog(async () => {
+        const log = await logP;
         await updateAIGatewayLog(log, {
           status: AIGatewayLogsStatus.Failed,
           duration,
@@ -2295,7 +2490,8 @@ export async function executeAnthropicGatewayAttempt(
           }
         });
 
-      finalizeAIGatewayLog(logP, async (log) => {
+      finalizeAIGatewayLog(async () => {
+        const log = await logP;
         const customPrice = options.isCustomRoute
           ? calcAIGatewayCustomModelPrice({
               inputToken: inputTokens,
@@ -2366,7 +2562,8 @@ export async function executeAnthropicGatewayAttempt(
       sink.onJsonResponse(responseBody);
       const duration = Date.now() - start;
 
-      finalizeAIGatewayLog(logP, async (log) => {
+      finalizeAIGatewayLog(async () => {
+        const log = await logP;
         const responseModelName = responseBody.model || modelName;
         const finishReason = normalizeAIGatewayFinishReason(
           responseBody.stop_reason
@@ -2444,7 +2641,8 @@ export async function executeAnthropicGatewayAttempt(
     });
 
     const duration = Date.now() - start;
-    finalizeAIGatewayLog(logP, async (log) => {
+    finalizeAIGatewayLog(async () => {
+      const log = await logP;
       console.error(
         'Anthropic proxy error:',
         log.requestPayload === null ? getAIGatewayErrorStatusCode(error) : error
