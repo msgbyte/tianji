@@ -337,39 +337,46 @@ export const aiGatewayRouter = router({
       });
       await validateCustomBaseUrl(customModelBaseUrl);
 
-      if (modelApiKey === undefined) {
-        const existing = await prisma.aIGateway.findFirst({
-          where: { id: gatewayId, workspaceId },
-          select: {
-            modelApiKey: true,
-            customModelBaseUrl: true,
-          },
+      const existing = await prisma.aIGateway.findFirst({
+        where: { id: gatewayId, workspaceId },
+        select: {
+          modelApiKey: true,
+          customModelBaseUrl: true,
+        },
+      });
+      if (!existing) {
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'AI Gateway not found',
         });
-
-        if (
-          existing?.modelApiKey &&
-          normalizeBaseUrl(customModelBaseUrl) !==
-            normalizeBaseUrl(existing.customModelBaseUrl)
-        ) {
-          throw new TRPCError({
-            code: 'BAD_REQUEST',
-            message:
-              'Model API Key is required when changing custom model base URL',
-          });
-        }
       }
-
+      const changesUrl =
+        normalizeBaseUrl(customModelBaseUrl) !==
+        normalizeBaseUrl(existing.customModelBaseUrl);
+      if (modelApiKey === undefined && existing.modelApiKey && changesUrl) {
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message:
+            'Model API Key is required when changing custom model base URL',
+        });
+      }
       const aiGateway = await prisma.aIGateway.update({
         where: {
           id: gatewayId,
           workspaceId,
+          // A concurrent edit may have installed a key since the destination was checked.
+          ...(modelApiKey === undefined &&
+            changesUrl && { modelApiKey: existing.modelApiKey }),
         },
         data: {
           name,
           zeroDataRetention,
           modelApiKey,
           allowedUserIds: normalizedAllowedUserIds,
-          customModelBaseUrl,
+          customModelBaseUrl:
+            modelApiKey !== undefined || changesUrl
+              ? customModelBaseUrl
+              : undefined,
           customModelName,
           customModelStrategy,
           customModelInputPrice,

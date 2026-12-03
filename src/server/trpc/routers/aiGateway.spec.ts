@@ -116,6 +116,7 @@ async function createCaller() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.findGateway.mockResolvedValue({});
   mocks.getWorkspaceUser.mockResolvedValue({ role: 'owner' });
 });
 
@@ -293,7 +294,11 @@ describe('AI Gateway secret boundaries', () => {
       await caller.update(input);
       expect(mocks.updateGateway).toHaveBeenCalledWith({
         where: { id: gateway.id, workspaceId: gateway.workspaceId },
-        data: { ...settings, modelApiKey },
+        data: {
+          ...settings,
+          modelApiKey,
+          customModelBaseUrl: modelApiKey === undefined ? undefined : null,
+        },
       });
     }
   );
