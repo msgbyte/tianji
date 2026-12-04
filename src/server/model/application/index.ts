@@ -1,4 +1,5 @@
 import { Prisma, Application, ApplicationSession } from '@prisma/client';
+import { createId } from '@paralleldrive/cuid2';
 import {
   flattenJSON,
   hashUuid,
@@ -11,9 +12,122 @@ import { Request } from 'express';
 import { getClientInfo } from '../../utils/detect.js';
 import { DATA_TYPE, EVENT_NAME_LENGTH, EVENT_TYPE } from '../../utils/const.js';
 import type { DynamicData } from '../../utils/types.js';
-import { omit, pick } from 'lodash-es';
+import { pick } from 'lodash-es';
 import { buildQueryWithCache } from '../../cache/index.js';
+import { createBatchWriter } from '../../utils/batchWriter.js';
+import { logger } from '../../utils/logger.js';
 import { upsertApplicationUser } from './user.js';
+
+export interface ApplicationEventBatchItem {
+  event: Prisma.ApplicationEventCreateManyInput;
+  eventData?: Prisma.ApplicationEventDataCreateManyInput[];
+}
+
+export class ApplicationNotFoundError extends Error {
+  constructor(public readonly applicationId: string) {
+    super(`Application not found: ${applicationId}.`);
+    this.name = 'ApplicationNotFoundError';
+  }
+}
+
+async function filterBatchByExistingSessions(
+  batch: ApplicationEventBatchItem[]
+) {
+  const sessionIds = [...new Set(batch.map((b) => b.event.sessionId))];
+  const sessions = await prisma.applicationSession.findMany({
+    where: {
+      id: {
+        in: sessionIds,
+      },
+    },
+    select: {
+      id: true,
+    },
+  });
+  const existingSessionIds = new Set(sessions.map((session) => session.id));
+  const filteredBatch = batch.filter((b) =>
+    existingSessionIds.has(b.event.sessionId)
+  );
+  const droppedBatch = batch.filter(
+    (b) => !existingSessionIds.has(b.event.sessionId)
+  );
+  const droppedCount = batch.length - filteredBatch.length;
+
+  if (droppedCount > 0) {
+    const applicationIds = [
+      ...new Set(droppedBatch.map((b) => b.event.applicationId)),
+    ];
+    const droppedSessionIds = [
+      ...new Set(droppedBatch.map((b) => b.event.sessionId)),
+    ];
+
+    logger.warn(
+      `[ApplicationEvent] Dropped ${droppedCount} item(s) because their sessions no longer exist.`,
+      {
+        applicationIds,
+        sessionIds: droppedSessionIds.slice(0, 10),
+        sessionIdCount: droppedSessionIds.length,
+      }
+    );
+  }
+
+  return filteredBatch;
+}
+
+async function writeApplicationEventBatch(batch: ApplicationEventBatchItem[]) {
+  const events = batch.map((b) => b.event);
+  const allEventData = batch.flatMap((b) => b.eventData ?? []);
+
+  if (allEventData.length > 0) {
+    await prisma.$transaction([
+      prisma.applicationEvent.createMany({ data: events }),
+      prisma.applicationEventData.createMany({ data: allEventData }),
+    ]);
+  } else {
+    await prisma.applicationEvent.createMany({ data: events });
+  }
+}
+
+function isPrismaErrorCode(err: unknown, code: string) {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === code
+  );
+}
+
+export async function persistApplicationEventBatch(
+  batch: ApplicationEventBatchItem[]
+) {
+  const filteredBatch = await filterBatchByExistingSessions(batch);
+
+  if (filteredBatch.length === 0) {
+    return;
+  }
+
+  try {
+    await writeApplicationEventBatch(filteredBatch);
+  } catch (err) {
+    if (!isPrismaErrorCode(err, 'P2003')) {
+      throw err;
+    }
+
+    const retryBatch = await filterBatchByExistingSessions(filteredBatch);
+
+    if (retryBatch.length === 0) {
+      return;
+    }
+
+    await writeApplicationEventBatch(retryBatch);
+  }
+}
+
+const applicationEventWriter = createBatchWriter<ApplicationEventBatchItem>({
+  name: 'ApplicationEvent',
+  flush: persistApplicationEventBatch,
+});
+
+export function flushApplicationEventBatch() {
+  return applicationEventWriter.flush();
+}
 
 export interface ApplicationEventPayload {
   data?: object;
@@ -55,7 +169,7 @@ export async function findSession(
   const application = await loadApplication(applicationId);
 
   if (!application) {
-    throw new Error(`Application not found: ${applicationId}.`);
+    throw new ApplicationNotFoundError(applicationId);
   }
 
   const cacheToken = req.headers['x-tianji-cache'] as string;
@@ -208,6 +322,64 @@ async function loadSession(
 
 export { delApplicationSessionCache };
 
+function buildApplicationEventDataRows(
+  applicationId: string,
+  applicationEventId: string,
+  eventData: any
+): Prisma.ApplicationEventDataCreateManyInput[] {
+  const jsonKeys = flattenJSON(eventData);
+
+  return jsonKeys.map((a) => ({
+    applicationEventId,
+    applicationId,
+    eventKey: a.key,
+    stringValue:
+      a.dynamicDataType === DATA_TYPE.number
+        ? String(Number(parseFloat(a.value).toFixed(4)))
+        : a.dynamicDataType === DATA_TYPE.date
+          ? a.value.split('.')[0] + 'Z'
+          : a.value.toString(),
+    numberValue: a.dynamicDataType === DATA_TYPE.number ? a.value : null,
+    dateValue: a.dynamicDataType === DATA_TYPE.date ? new Date(a.value) : null,
+    dataType: a.dynamicDataType,
+  }));
+}
+
+export function enqueueApplicationEvent(data: {
+  sessionId: string;
+  applicationId: string;
+  eventName?: string;
+  eventData?: any;
+  screenName?: string;
+  screenParams?: Record<string, any>;
+}) {
+  const {
+    applicationId,
+    sessionId,
+    eventName,
+    eventData,
+    screenName,
+    screenParams,
+  } = data;
+
+  const eventId = createId();
+  const event: Prisma.ApplicationEventCreateManyInput = {
+    id: eventId,
+    applicationId,
+    sessionId,
+    eventType: eventName ? EVENT_TYPE.customEvent : EVENT_TYPE.pageView,
+    eventName: eventName ? eventName?.substring(0, EVENT_NAME_LENGTH) : null,
+    screenName,
+    screenParams,
+  };
+
+  const batchEventData = eventData
+    ? buildApplicationEventDataRows(applicationId, eventId, eventData)
+    : undefined;
+
+  applicationEventWriter.enqueue({ event, eventData: batchEventData });
+}
+
 export async function saveApplicationEvent(data: {
   sessionId: string;
   applicationId: string;
@@ -237,23 +409,11 @@ export async function saveApplicationEvent(data: {
   });
 
   if (eventData) {
-    const jsonKeys = flattenJSON(eventData);
-
-    const flattendData = jsonKeys.map((a) => ({
-      applicationEventId: applicationEvent.id,
+    const flattendData = buildApplicationEventDataRows(
       applicationId,
-      eventKey: a.key,
-      stringValue:
-        a.dynamicDataType === DATA_TYPE.number
-          ? String(Number(parseFloat(a.value).toFixed(4)))
-          : a.dynamicDataType === DATA_TYPE.date
-            ? a.value.split('.')[0] + 'Z'
-            : a.value.toString(),
-      numberValue: a.dynamicDataType === DATA_TYPE.number ? a.value : null,
-      dateValue:
-        a.dynamicDataType === DATA_TYPE.date ? new Date(a.value) : null,
-      dataType: a.dynamicDataType,
-    }));
+      applicationEvent.id,
+      eventData
+    );
 
     await prisma.applicationEventData.createMany({
       data: flattendData,

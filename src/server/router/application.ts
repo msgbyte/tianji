@@ -1,15 +1,18 @@
-import { Router } from 'express';
+import { type Response, Router } from 'express';
 import { body, validate } from '../middleware/validate.js';
 import * as yup from 'yup';
 import { COLLECTION_TYPE } from '../utils/const.js';
 import {
+  ApplicationNotFoundError,
+  enqueueApplicationEvent,
   findSession,
-  saveApplicationEvent,
   saveApplicationSessionData,
 } from '../model/application/index.js';
 import { createToken } from '../utils/common.js';
 import { isWorkspacePaused } from '../model/billing/workspace.js';
 import { promApplicationEventCounter } from '../utils/prometheus/client.js';
+import { isDatabaseUnavailableError, isPrismaError } from '../utils/dbUrl.js';
+import { logger } from '../utils/logger.js';
 
 export const applicationRouter = Router();
 
@@ -25,6 +28,60 @@ const eventPayloadSchema = yup.object().shape({
   params: yup.object(),
 });
 
+function handleApplicationError(
+  res: Response,
+  error: unknown,
+  endpoint: 'send' | 'batch',
+  requestApplicationId?: string
+) {
+  if (error instanceof ApplicationNotFoundError) {
+    logger.warn('[Application] Application not found in request', {
+      endpoint,
+      applicationId: error.applicationId || requestApplicationId,
+    });
+    res.status(404).json({
+      error: error.message,
+    });
+    return;
+  }
+
+  const message = error instanceof Error ? error.message : 'Unknown error';
+
+  if (isDatabaseUnavailableError(error)) {
+    logger.error('[Application] Database unavailable for request', {
+      endpoint,
+      applicationId: requestApplicationId,
+      error: message,
+    });
+    res.status(503).json({
+      error: 'Database unavailable',
+    });
+    return;
+  }
+
+  if (isPrismaError(error)) {
+    logger.error('[Application] Database error for request', {
+      endpoint,
+      applicationId: requestApplicationId,
+      error: message,
+    });
+    res.status(500).json({
+      error: 'Internal server error',
+    });
+    return;
+  }
+
+  logger.warn('[Application] Failed to process request', {
+    endpoint,
+    applicationId: requestApplicationId,
+    error: message,
+  });
+
+  res.status(400).json({
+    error: message,
+  });
+}
+
 // Shared function to process a single event
 async function processEvent(type: string, payload: any, session: any) {
   const {
@@ -35,7 +92,7 @@ async function processEvent(type: string, payload: any, session: any) {
   } = payload;
 
   if (type === COLLECTION_TYPE.event) {
-    await saveApplicationEvent({
+    enqueueApplicationEvent({
       eventName,
       eventData,
       screenName,
@@ -85,14 +142,14 @@ applicationRouter.post(
   async (req, res) => {
     const { type, payload } = req.body;
 
-    const session = await findSession(req, req.body);
-
-    if (await isWorkspacePaused(session.workspaceId)) {
-      res.status(403).send('Workspace is paused.');
-      return;
-    }
-
     try {
+      const session = await findSession(req, req.body);
+
+      if (await isWorkspacePaused(session.workspaceId)) {
+        res.status(403).send('Workspace is paused.');
+        return;
+      }
+
       await processEvent(type, payload, session);
       const token = createToken(session);
       promApplicationEventCounter.inc({
@@ -102,9 +159,7 @@ applicationRouter.post(
       });
       res.send(token);
     } catch (error) {
-      res.status(400).json({
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
+      handleApplicationError(res, error, 'send', payload?.application);
     }
   }
 );
@@ -136,10 +191,21 @@ applicationRouter.post(
   async (req, res) => {
     const { events } = req.body;
 
-    const session = await findSession(req, events[0]);
+    let session;
+    try {
+      session = await findSession(req, events[0]);
 
-    if (await isWorkspacePaused(session.workspaceId)) {
-      res.status(403).send('Workspace is paused.');
+      if (await isWorkspacePaused(session.workspaceId)) {
+        res.status(403).send('Workspace is paused.');
+        return;
+      }
+    } catch (error) {
+      handleApplicationError(
+        res,
+        error,
+        'batch',
+        events[0]?.payload?.application
+      );
       return;
     }
 
@@ -158,6 +224,16 @@ applicationRouter.post(
           endpoint: 'batch',
         });
       } catch (error) {
+        if (isDatabaseUnavailableError(error)) {
+          handleApplicationError(
+            res,
+            error,
+            'batch',
+            event.payload?.application
+          );
+          return;
+        }
+
         errors.push({
           index: i,
           status: 'error',
