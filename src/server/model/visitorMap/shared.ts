@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc.js';
 import tz from 'dayjs/plugin/timezone.js';
 import type { DateUnit } from '@tianji/shared';
+import { logger } from '../../utils/logger.js';
 import type {
   VisitorMapGeoNode,
   VisitorMapRange,
@@ -14,6 +15,98 @@ dayjs.extend(tz);
 export const VISITOR_MAP_ONLINE_WINDOW_MINUTES = 5;
 export const VISITOR_MAP_MAX_GEO_NODES = 250;
 export const VISITOR_MAP_MAX_RECENT_SESSIONS = 15;
+export const SLOW_HUD_QUERY_MS = 2000;
+
+export function formatClickHouseUtcTimestamp(date: Date): string {
+  return dayjs(date).utc().format('YYYY-MM-DD HH:mm:ss.SSS');
+}
+
+export function normalizeClickHouseString(
+  value: string | null | undefined
+): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const cleaned = value.replace(/\0/g, '');
+  return cleaned.trim().length > 0 ? cleaned : null;
+}
+
+export function normalizeClickHouseAccuracyRadius(
+  value: number | string | null | undefined
+): number | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+export function getClickHouseRhythmBucketConfig(
+  unit: VisitorMapWindow['unit']
+): {
+  bucketExpr: string;
+  format: string;
+} {
+  switch (unit) {
+    case 'minute':
+      return {
+        bucketExpr: 'toStartOfMinute(toTimeZone(createdAt, {timezone:String}))',
+        format: '%Y-%m-%d %H:%M:00',
+      };
+    case 'hour':
+      return {
+        bucketExpr: 'toStartOfHour(toTimeZone(createdAt, {timezone:String}))',
+        format: '%Y-%m-%d %H:00:00',
+      };
+    default:
+      return {
+        bucketExpr: 'toStartOfDay(toTimeZone(createdAt, {timezone:String}))',
+        format: '%Y-%m-%d',
+      };
+  }
+}
+
+export function resolveClickHouseTimezone(timezone: string): string {
+  const trimmed = timezone.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'utc') {
+    return 'UTC';
+  }
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: trimmed });
+    return trimmed;
+  } catch {
+    return 'UTC';
+  }
+}
+
+export async function runHudQuery<T>(
+  label: string,
+  context: {
+    kind: 'website' | 'application';
+    id: string;
+    range: VisitorMapRange;
+  },
+  fn: () => Promise<T>
+): Promise<T> {
+  const startMs = Date.now();
+  try {
+    const result = await fn();
+    const elapsedMs = Date.now() - startMs;
+    if (elapsedMs >= SLOW_HUD_QUERY_MS) {
+      logger.warn(
+        `[VisitorMapHud] Slow query "${label}" for ${context.kind} ${context.id} (${context.range}): ${elapsedMs}ms`
+      );
+    }
+    return result;
+  } catch (error) {
+    const elapsedMs = Date.now() - startMs;
+    logger.error(
+      `[VisitorMapHud] Query "${label}" failed for ${context.kind} ${context.id} (${context.range}) after ${elapsedMs}ms:`,
+      error
+    );
+    throw error;
+  }
+}
 
 export interface VisitorMapWindow {
   startDate: Date;

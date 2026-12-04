@@ -1,5 +1,4 @@
 import { TRPCError } from '@trpc/server';
-import dayjs from 'dayjs';
 import { prisma } from '../_client.js';
 import { getDateQuery } from '../../utils/prisma.js';
 import { EVENT_TYPE } from '../../utils/const.js';
@@ -21,8 +20,14 @@ import {
 import {
   buildGeoNodeId,
   fillRhythmBuckets,
+  formatClickHouseUtcTimestamp,
+  getClickHouseRhythmBucketConfig,
+  normalizeClickHouseAccuracyRadius,
+  normalizeClickHouseString,
   pickCountryNodeMap,
+  resolveClickHouseTimezone,
   resolveVisitorMapWindow,
+  runHudQuery,
   VISITOR_MAP_MAX_GEO_NODES,
   VISITOR_MAP_MAX_RECENT_SESSIONS,
   type VisitorMapWindow,
@@ -103,96 +108,10 @@ interface WebsiteSessionBreakdownRow {
   y: bigint | number | string;
 }
 
-const SLOW_HUD_QUERY_MS = 2000;
 const inFlightWebsiteVisitorMapHud = new Map<
   string,
   Promise<VisitorMapHudOutput>
 >();
-
-function formatClickHouseUtcTimestamp(date: Date): string {
-  return dayjs(date).utc().format('YYYY-MM-DD HH:mm:ss.SSS');
-}
-
-function normalizeClickHouseString(
-  value: string | null | undefined
-): string | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const cleaned = value.replace(/\0/g, '');
-  return cleaned.trim().length > 0 ? cleaned : null;
-}
-
-function normalizeClickHouseAccuracyRadius(
-  value: number | string | null | undefined
-): number | null {
-  if (value === null || value === undefined || value === '') {
-    return null;
-  }
-  const num = Number(value);
-  return Number.isFinite(num) && num >= 0 ? num : null;
-}
-
-async function runHudQuery<T>(
-  label: string,
-  context: { websiteId: string; range: VisitorMapRange },
-  fn: () => Promise<T>
-): Promise<T> {
-  const startMs = Date.now();
-  try {
-    const result = await fn();
-    const elapsedMs = Date.now() - startMs;
-    if (elapsedMs >= SLOW_HUD_QUERY_MS) {
-      logger.warn(
-        `[VisitorMapHud] Slow query "${label}" for website ${context.websiteId} (${context.range}): ${elapsedMs}ms`
-      );
-    }
-    return result;
-  } catch (error) {
-    const elapsedMs = Date.now() - startMs;
-    logger.error(
-      `[VisitorMapHud] Query "${label}" failed for website ${context.websiteId} (${context.range}) after ${elapsedMs}ms:`,
-      error
-    );
-    throw error;
-  }
-}
-
-function getClickHouseRhythmBucketConfig(unit: VisitorMapWindow['unit']): {
-  bucketExpr: string;
-  format: string;
-} {
-  switch (unit) {
-    case 'minute':
-      return {
-        bucketExpr: 'toStartOfMinute(toTimeZone(createdAt, {timezone:String}))',
-        format: '%Y-%m-%d %H:%M:00',
-      };
-    case 'hour':
-      return {
-        bucketExpr: 'toStartOfHour(toTimeZone(createdAt, {timezone:String}))',
-        format: '%Y-%m-%d %H:00:00',
-      };
-    default:
-      return {
-        bucketExpr: 'toStartOfDay(toTimeZone(createdAt, {timezone:String}))',
-        format: '%Y-%m-%d',
-      };
-  }
-}
-
-function resolveClickHouseTimezone(timezone: string): string {
-  const trimmed = timezone.trim();
-  if (!trimmed || trimmed.toLowerCase() === 'utc') {
-    return 'UTC';
-  }
-  try {
-    new Intl.DateTimeFormat(undefined, { timeZone: trimmed });
-    return trimmed;
-  } catch {
-    return 'UTC';
-  }
-}
 
 async function getWebsiteRhythmRows(params: {
   websiteId: string;
@@ -791,7 +710,7 @@ async function computeWebsiteVisitorMapHud(params: {
     timezone,
     unit: window.unit,
   };
-  const queryContext = { websiteId, range };
+  const queryContext = { kind: 'website' as const, id: websiteId, range };
 
   const [
     online,
