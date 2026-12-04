@@ -1,5 +1,40 @@
 
 
+## [2.2.1](https://github.com/msgbyte/tianji/compare/v2.2.0...v2.2.1) (2026-12-04)
+
+### Features
+
+* **clickhouse:** add version and sdkVersion columns to ApplicationSession ([f2fc28c](https://github.com/msgbyte/tianji/commit/f2fc28cd5d9226aba9f572454f2e55ecbceae3aa))
+* **server:** add ANALYTICS_EVENT_RETENTION_DAYS env config ([0c1e59a](https://github.com/msgbyte/tianji/commit/0c1e59a84f44784d56f382a974fee81b30dd4f4a))
+* **server:** add daily PostgreSQL analytics event cleanup cronjobs ([ec4ec26](https://github.com/msgbyte/tianji/commit/ec4ec269b9d7879bd82479ad2d22ac68ea8cb706))
+* **visitor-map:** add Map View switcher to share poster modal ([476477d](https://github.com/msgbyte/tianji/commit/476477d4ae2fe8d958bf5ab6ce499a931f0bcd09))
+* **visitor-map:** add standard global projection capture for share posters ([7674139](https://github.com/msgbyte/tianji/commit/767413950511592f0ee3b6acf844897ce64383d7))
+* **visitor-map:** localize exported visitor map poster ([024fdb5](https://github.com/msgbyte/tianji/commit/024fdb551e871fad7b978e1a289121ba79165117))
+
+### Bug Fixes
+
+* **cache:** handle KeyvRedis errors and disable offline queue to prevent OOM ([5bccea2](https://github.com/msgbyte/tianji/commit/5bccea22f414919bb67e536ce7b1ab963faa17aa))
+* **db:** bound Prisma connection pool defaults and return 503 on DB outages ([6e3a5fe](https://github.com/msgbyte/tianji/commit/6e3a5fee8ed969185a02228f0c5066f9be904529))
+* **health:** add timeout guard to database health check ([88a554a](https://github.com/msgbyte/tianji/commit/88a554a27b10f0e51505ea85c987012c09ea2b7d))
+* **infra:** cap container worker threads and probe /health endpoints ([cad11f0](https://github.com/msgbyte/tianji/commit/cad11f028a23618cc7f26f38997148a7890b3341))
+* **website:** drop redundant session cache updates and fail fast on DB outages ([4b35f7b](https://github.com/msgbyte/tianji/commit/4b35f7b323df4ff65f6821a774af4de8adcabdff))
+* **ws:** redact Redis URL credentials in adapter startup logs ([4e64172](https://github.com/msgbyte/tianji/commit/4e64172f29c948afcf5cbd3ed508b75c4b17bf5b))
+
+### Document
+
+* document ANALYTICS_EVENT_RETENTION_DAYS environment variable ([4b90880](https://github.com/msgbyte/tianji/commit/4b9088065d86fbec4bc13a4e98bdd06599d0ec92))
+
+### Others
+
+* **application:** batch event writes and handle database outages in ingestion routes ([4f70f69](https://github.com/msgbyte/tianji/commit/4f70f69b2459d46818aeeff441d3996a6d30a414))
+* **client:** throttle ApplicationVisitorMapHud polling by time range ([bd4cf17](https://github.com/msgbyte/tianji/commit/bd4cf17f1d3914137ee9a1763729b3fc1022efc5))
+* **i18n:** add Map View switcher translations for all locales ([5308676](https://github.com/msgbyte/tianji/commit/5308676f0eb477d43e2fe0193d04a4792bd85c2f))
+* **i18n:** add visitor map translations for all locales ([f0fb5d9](https://github.com/msgbyte/tianji/commit/f0fb5d97a0d32c94fb57c59e8e8a84071625502e))
+* **survey:** add SurveyResult composite indexes and catch submit post-process errors ([4e4ef65](https://github.com/msgbyte/tianji/commit/4e4ef656a6ff6ab860d682c687c67f08f9dcb5a2))
+* **visitor-map:** normalize HUD i18n keys and cover missing labels ([c8c7393](https://github.com/msgbyte/tianji/commit/c8c7393b47912425e0348a3d169bb36c9fa7a90b))
+* **visitor-map:** route application HUD queries to ClickHouse and harden fallbacks ([4c7cbed](https://github.com/msgbyte/tianji/commit/4c7cbed0b269c8bc083fea3600196308ae5f545f))
+* **visitor-map:** share ClickHouse formatting and HUD query helpers ([de2b89a](https://github.com/msgbyte/tianji/commit/de2b89a7efb99e5e0798f6072d7f622c2e400244))
+
 ## [2.2.0](https://github.com/msgbyte/tianji/compare/v2.1.2...v2.2.0) (2026-12-03)
 
 ### Features
