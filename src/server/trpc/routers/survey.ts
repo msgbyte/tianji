@@ -374,6 +374,9 @@ export const surveyRouter = router({
               })
               .catch((err) => logger.error('[surveySubmitWebhook]', err));
           }
+        })
+        .catch((err) => {
+          logger.error('[surveySubmitPostProcess]', err);
         });
 
       return 'success' as const;

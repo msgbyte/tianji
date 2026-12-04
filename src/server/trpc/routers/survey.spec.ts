@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => {
       },
       surveyResult: {
         count: vi.fn(),
+        create: vi.fn(),
         groupBy: vi.fn(),
       },
     },
@@ -253,5 +254,48 @@ describe('surveyRouter security', () => {
     expect(mocks.prisma.surveyResult.count).not.toHaveBeenCalled();
     expect(mocks.getSurveyStats).not.toHaveBeenCalled();
     expect(mocks.prisma.surveyResult.groupBy).not.toHaveBeenCalled();
+  });
+
+  test('submit catches async post-processing survey lookup rejections', async () => {
+    const workspaceId = createId();
+    const surveyId = createId();
+    mocks.prisma.surveyResult.create.mockResolvedValue({
+      id: createId(),
+      surveyId,
+      sessionId: '00000000-0000-0000-0000-000000000000',
+      payload: { comment: 'hola' },
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    mocks.prisma.survey.findFirst.mockRejectedValueOnce(
+      new Error('Timed out fetching a new connection from the connection pool')
+    );
+
+    const { logger } = await import('../../utils/logger.js');
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => logger);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const caller = await createCaller('');
+      const res = await caller.submit({
+        workspaceId,
+        surveyId,
+        payload: { comment: 'hola' },
+      });
+
+      expect(res).toBe('success');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+      expect(errorSpy).toHaveBeenCalledWith(
+        '[surveySubmitPostProcess]',
+        expect.any(Error)
+      );
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      errorSpy.mockRestore();
+    }
   });
 });

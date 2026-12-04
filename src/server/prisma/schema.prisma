@@ -918,6 +918,8 @@ model SurveyResult {
   survey Survey @relation(fields: [surveyId], references: [id], onUpdate: Cascade, onDelete: Cascade)
 
   @@index([surveyId])
+  @@index([surveyId, id])
+  @@index([surveyId, createdAt])
   @@index([sessionId])
 }
 
