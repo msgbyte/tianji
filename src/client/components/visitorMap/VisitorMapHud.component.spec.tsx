@@ -8,7 +8,7 @@ import {
 } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { VisitorMapHud } from './VisitorMapHud';
-import { maskIpAddress } from './posterExport';
+import { maskIpAddress, renderVisitorMapPoster } from './posterExport';
 import { buildIpdataMapStyle, buildNodesGeoJson } from './mapStyle';
 import type { VisitorMapHudData } from './types';
 
@@ -422,7 +422,7 @@ describe('VisitorMapHud', () => {
     expect(onRangeChange).not.toHaveBeenCalled();
   });
 
-  test('renders normalized HUD i18n keys', () => {
+  test('passes the translation function to poster export and uses normalized keys', async () => {
     render(
       <VisitorMapHud
         data={sampleWebsiteData}
@@ -441,5 +441,15 @@ describe('VisitorMapHud', () => {
     expect(screen.getByText('2 Countries')).toBeInTheDocument();
     expect(screen.getByText('1 Nodes')).toBeInTheDocument();
     expect(screen.getByText('Bounce 24.5%')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+
+    await waitFor(() => {
+      expect(renderVisitorMapPoster).toHaveBeenCalledWith(
+        expect.objectContaining({
+          t: mockT,
+        })
+      );
+    });
   });
 });

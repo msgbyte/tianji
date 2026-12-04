@@ -82,6 +82,7 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
             activeTab,
             countryMap,
             options,
+            t,
           });
           if (cancelled) {
             return;

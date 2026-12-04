@@ -1,4 +1,5 @@
 import dayjs from 'dayjs';
+import { t as defaultT } from '@i18next-toolkit/react';
 import type maplibregl from 'maplibre-gl';
 import type {
   PosterOptions,
@@ -143,6 +144,11 @@ function truncateText(
   return `${str.slice(0, lo)}…`;
 }
 
+export type PosterTranslateFn = (
+  key: string,
+  options?: Record<string, any>
+) => string;
+
 export interface RenderPosterParams {
   map: maplibregl.Map | null;
   data: VisitorMapHudData;
@@ -151,6 +157,7 @@ export interface RenderPosterParams {
   activeTab: 'countries' | 'secondary' | 'tertiary';
   countryMap: Record<string, string>;
   options: PosterOptions;
+  t?: PosterTranslateFn;
 }
 
 export async function renderVisitorMapPoster(
@@ -158,11 +165,26 @@ export async function renderVisitorMapPoster(
 ): Promise<{ blob: Blob; width: number; height: number }> {
   const { map, data, theme, selectedNode, activeTab, countryMap, options } =
     params;
+  const rawTranslate: PosterTranslateFn = params.t ?? defaultT;
+  const t: PosterTranslateFn = (key, vars) => {
+    const translated = rawTranslate(key, vars);
+    if (typeof translated === 'string' && translated.length > 0) {
+      return translated;
+    }
+    if (!vars) {
+      return key;
+    }
+    return key.replace(/\{\{(\w+)\}\}/g, (_, k) =>
+      vars[k] !== undefined ? String(vars[k]) : ''
+    );
+  };
   const dim = POSTER_DIMENSIONS[options.ratio] ?? POSTER_DIMENSIONS['16:9'];
   const { w: W, h: H } = dim;
   const isDark = theme === 'dark';
   const isPortrait = options.ratio === '3:4';
   const isWeb = data.kind === 'website';
+  const rangeLabel =
+    data.range === 'live' ? t('Live').toUpperCase() : data.range.toUpperCase();
 
   const T = isDark
     ? {
@@ -304,7 +326,7 @@ export async function renderVisitorMapPoster(
 
   if (!selectedNode) {
     ctx.fillText(
-      `TIANJI  ·  ${isWeb ? 'WEBSITE' : 'APPLICATION'}  ·  ${data.range.toUpperCase()}`,
+      `TIANJI  ·  ${(isWeb ? t('Website') : t('Application')).toUpperCase()}  ·  ${rangeLabel}`,
       ix,
       iy
     );
@@ -317,24 +339,44 @@ export async function renderVisitorMapPoster(
 
     const metrics: Array<[string, string, string]> = isWeb
       ? [
-          [formatNumber(data.summary.visitors), 'UNIQUE VISITORS', T.ink],
-          [formatNumber(data.summary.events), 'PAGE VIEWS', T.accent],
+          [
+            formatNumber(data.summary.visitors),
+            t('Unique Visitors').toUpperCase(),
+            T.ink,
+          ],
+          [
+            formatNumber(data.summary.events),
+            t('Page Views').toUpperCase(),
+            T.accent,
+          ],
           [
             data.summary.bounceRate != null ? `${data.summary.bounceRate}%` : '—',
-            'BOUNCE RATE',
+            t('Bounce Rate').toUpperCase(),
             T.ink,
           ],
           [
             formatDurationCompact(data.summary.avgDurationSec),
-            'AVG DURATION',
+            t('Avg Duration').toUpperCase(),
             T.ok,
           ],
         ]
       : [
-          [formatNumber(data.summary.visitors), 'ACTIVE SESSIONS', T.ink],
-          [formatNumber(data.summary.events), 'TRACKED EVENTS', T.accent],
-          [data.summary.topVersion || '—', 'TOP VERSION', T.ink],
-          [String(data.summary.countries), 'COUNTRIES', T.ok],
+          [
+            formatNumber(data.summary.visitors),
+            t('Active Sessions').toUpperCase(),
+            T.ink,
+          ],
+          [
+            formatNumber(data.summary.events),
+            t('Tracked Events').toUpperCase(),
+            T.accent,
+          ],
+          [
+            data.summary.topVersion || '—',
+            t('Top Version').toUpperCase(),
+            T.ink,
+          ],
+          [String(data.summary.countries), t('Countries').toUpperCase(), T.ok],
         ];
 
     metrics.forEach(([val, label, color], idx) => {
@@ -347,16 +389,16 @@ export async function renderVisitorMapPoster(
       ctx.fillText(truncateText(ctx, val, (tlW - 60) / 2), mx, my);
       ctx.fillStyle = T.label;
       ctx.font = `700 11px ${MONO}`;
-      ctx.fillText(label, mx, my + 16);
+      ctx.fillText(truncateText(ctx, label, (tlW - 60) / 2), mx, my + 16);
     });
   } else {
     const countryLabel =
       (selectedNode.country && countryMap[selectedNode.country]) ||
       selectedNode.country ||
-      'Unknown';
+      t('Unknown');
     const cityLabel = selectedNode.city || countryLabel;
     ctx.fillText(
-      `TIANJI  ·  LOCKED SESSION  ·  ${selectedNode.country || '—'}`,
+      `TIANJI  ·  ${t('Locked Session').toUpperCase()}  ·  ${selectedNode.country || '—'}`,
       ix,
       iy
     );
@@ -379,14 +421,14 @@ export async function renderVisitorMapPoster(
     const kv: Array<[string, string, string]> = [
       [
         formatCoordPair(selectedNode.latitude, selectedNode.longitude),
-        'COORDINATES',
+        t('Coordinates').toUpperCase(),
         T.ok,
       ],
       [
         selectedNode.accuracyRadius != null
           ? `±${selectedNode.accuracyRadius} km`
           : '—',
-        'ACCURACY RADIUS',
+        t('Accuracy Radius').toUpperCase(),
         T.ink,
       ],
     ];
@@ -398,7 +440,7 @@ export async function renderVisitorMapPoster(
       ctx.fillText(truncateText(ctx, val, (tlW - 60) / 2), mx, my);
       ctx.fillStyle = T.label;
       ctx.font = `700 11px ${MONO}`;
-      ctx.fillText(label, mx, my + 17);
+      ctx.fillText(truncateText(ctx, label, (tlW - 60) / 2), mx, my + 17);
     });
   }
 
@@ -415,8 +457,8 @@ export async function renderVisitorMapPoster(
   ctx.font = `700 13px ${MONO}`;
   ctx.fillText(
     selectedNode
-      ? `${(selectedNode.city || selectedNode.country || 'NODE').toUpperCase()} · ${data.range.toUpperCase()}`
-      : 'REAL-TIME PULSE',
+      ? `${(selectedNode.city || selectedNode.country || t('Node')).toUpperCase()} · ${rangeLabel}`
+      : t('Real-time Pulse').toUpperCase(),
     rx,
     ry
   );
@@ -424,7 +466,7 @@ export async function renderVisitorMapPoster(
   const heroVal = selectedNode
     ? formatNumber(selectedNode.count)
     : formatNumber(data.summary.online);
-  const heroUnit = selectedNode ? 'SESSIONS' : 'ONLINE';
+  const heroUnit = (selectedNode ? t('Sessions') : t('Online')).toUpperCase();
   const heroColor = selectedNode ? T.accent : T.ok;
   ctx.fillStyle = heroColor;
   ctx.font = `700 15px ${MONO}`;
@@ -437,10 +479,23 @@ export async function renderVisitorMapPoster(
     !selectedNode
       ? isWeb
         ? [
-            { text: `${data.summary.countries} COUNTRIES`, tone: 'accent' },
-            { text: `${data.nodes.length} NODES`, tone: 'ok' },
+            {
+              text: t('{{num}} Countries', { num: data.summary.countries }),
+              tone: 'accent',
+            },
+            {
+              text: t('{{num}} Nodes', { num: data.nodes.length }),
+              tone: 'ok',
+            },
             ...(data.summary.bounceRate != null
-              ? [{ text: `BOUNCE ${data.summary.bounceRate}%`, tone: 'neutral' as const }]
+              ? [
+                  {
+                    text: t('Bounce {{rate}}%', {
+                      rate: data.summary.bounceRate,
+                    }),
+                    tone: 'neutral' as const,
+                  },
+                ]
               : []),
           ]
         : [
@@ -535,13 +590,17 @@ export async function renderVisitorMapPoster(
     ctx.textAlign = 'left';
     ctx.fillStyle = T.label;
     ctx.font = `700 12.5px ${MONO}`;
-    ctx.fillText('RECENT SESSIONS', pad + 22, botY + 28);
+    ctx.fillText(t('Recent Sessions').toUpperCase(), pad + 22, botY + 28);
 
     const rows = data.recentSessions.slice(0, 4);
     if (rows.length === 0) {
       ctx.fillStyle = T.muted;
       ctx.font = `500 14px ${SANS}`;
-      ctx.fillText('No sessions recorded in this window.', pad + 22, botY + 74);
+      ctx.fillText(
+        truncateText(ctx, t('No sessions recorded in this time range.'), blW - 44),
+        pad + 22,
+        botY + 74
+      );
     } else {
       rows.forEach((item, idx) => {
         const rowY = botY + 60 + idx * 45;
@@ -559,10 +618,10 @@ export async function renderVisitorMapPoster(
 
         ctx.textAlign = 'left';
         const city =
-          item.city || (item.country && countryMap[item.country]) || 'Unknown';
+          item.city || (item.country && countryMap[item.country]) || t('Unknown');
         const primary = isWeb
           ? item.urlPath || '/'
-          : item.screenName || item.eventName || 'session';
+          : item.screenName || item.eventName || t('Session');
         ctx.fillStyle = T.ink;
         ctx.font = `700 14.5px ${SANS}`;
         ctx.fillText(city, pad + 66, rowY);
@@ -610,11 +669,19 @@ export async function renderVisitorMapPoster(
       ctx.textAlign = 'left';
       ctx.fillStyle = T.label;
       ctx.font = `600 11.5px ${MONO}`;
-      ctx.fillText(`TRAFFIC RHYTHM · ${data.range.toUpperCase()}`, bcX + 8, bcY + 18);
+      ctx.fillText(
+        `${t('Traffic Rhythm').toUpperCase()} · ${rangeLabel}`,
+        bcX + 8,
+        bcY + 18
+      );
       ctx.textAlign = 'right';
       ctx.fillStyle = T.muted;
       ctx.font = `600 11.5px ${MONO}`;
-      ctx.fillText(`PEAK ${formatNumber(peak)}`, bcX + bcW - 8, bcY + 18);
+      ctx.fillText(
+        `${t('Peak').toUpperCase()} ${formatNumber(peak)}`,
+        bcX + bcW - 8,
+        bcY + 18
+      );
 
       const sx = bcX + 8;
       const sy = bcY + 30;
@@ -658,7 +725,7 @@ export async function renderVisitorMapPoster(
       const firstLbl = dayjs(data.rhythm[0].date).format(
         data.range === 'live' || data.range === '24h' ? 'HH:mm' : 'MMM DD'
       );
-      const lastLbl = 'NOW';
+      const lastLbl = t('Now').toUpperCase();
       ctx.fillStyle = T.label;
       ctx.font = `500 10.5px ${MONO}`;
       ctx.textAlign = 'left';
@@ -677,23 +744,32 @@ export async function renderVisitorMapPoster(
   ctx.font = `700 12.5px ${MONO}`;
 
   if (!selectedNode) {
-    const tabTitle =
+    const tabTitle = (
       activeTab === 'countries'
-        ? 'COUNTRIES'
+        ? t('Countries')
         : activeTab === 'secondary'
           ? isWeb
-            ? 'PAGES'
-            : 'SCREENS'
+            ? t('Pages')
+            : t('Screens')
           : isWeb
-            ? 'CLIENTS'
-            : 'VERSIONS';
-    ctx.fillText(`TOP BREAKDOWN · ${tabTitle}`, brX + 22, botY + 28);
+            ? t('Clients')
+            : t('Versions')
+    ).toUpperCase();
+    ctx.fillText(
+      `${t('Top Breakdown').toUpperCase()} · ${tabTitle}`,
+      brX + 22,
+      botY + 28
+    );
     const items = data.breakdowns[activeTab].slice(0, 5);
     const topVal = Math.max(1, items[0]?.count ?? 1);
     if (items.length === 0) {
       ctx.fillStyle = T.muted;
       ctx.font = `500 14px ${SANS}`;
-      ctx.fillText('No breakdown data yet.', brX + 22, botY + 74);
+      ctx.fillText(
+        truncateText(ctx, t('No data in this time range.'), brW - 44),
+        brX + 22,
+        botY + 74
+      );
     } else {
       items.forEach((item, idx) => {
         const y = botY + 58 + idx * 37;
@@ -730,34 +806,37 @@ export async function renderVisitorMapPoster(
     }
   } else {
     ctx.fillText(
-      isWeb ? 'SESSION TELEMETRY' : 'APP SESSION TELEMETRY',
+      (isWeb ? t('Session Telemetry') : t('App Session Telemetry')).toUpperCase(),
       brX + 22,
       botY + 28
     );
     const fields: Array<[string, string]> = isWeb
       ? [
-          [selectedNode.browser || '—', 'BROWSER'],
+          [selectedNode.browser || '—', t('Browser').toUpperCase()],
           [
             [selectedNode.os, selectedNode.osVersion].filter(Boolean).join(' ') ||
               '—',
-            'OS & VERSION',
+            t('OS & Version').toUpperCase(),
           ],
-          [selectedNode.device || '—', 'DEVICE'],
-          [selectedNode.screen || '—', 'SCREEN'],
-          [selectedNode.urlPath || '/', 'ENTRY URL'],
-          [selectedNode.referrerDomain || 'direct', 'REFERRER'],
+          [selectedNode.device || '—', t('Device').toUpperCase()],
+          [selectedNode.screen || '—', t('Screen').toUpperCase()],
+          [selectedNode.urlPath || '/', t('Entry URL').toUpperCase()],
+          [
+            selectedNode.referrerDomain || t('Direct'),
+            t('Referrer').toUpperCase(),
+          ],
         ]
       : [
           [
             [selectedNode.os, selectedNode.osVersion].filter(Boolean).join(' ') ||
               '—',
-            'OS & VERSION',
+            t('OS & Version').toUpperCase(),
           ],
-          [selectedNode.version || '—', 'APP VERSION'],
-          [selectedNode.sdkVersion || '—', 'TIANJI SDK'],
-          [selectedNode.language || '—', 'LOCALE'],
-          [selectedNode.screenName || '—', 'SCREEN NAME'],
-          [selectedNode.eventName || '—', 'EVENT NAME'],
+          [selectedNode.version || '—', t('App Version').toUpperCase()],
+          [selectedNode.sdkVersion || '—', t('Tianji SDK').toUpperCase()],
+          [selectedNode.language || '—', t('Locale').toUpperCase()],
+          [selectedNode.screenName || '—', t('Screen Name').toUpperCase()],
+          [selectedNode.eventName || '—', t('Event Name').toUpperCase()],
         ];
 
     fields.forEach(([val, label], idx) => {
@@ -771,7 +850,7 @@ export async function renderVisitorMapPoster(
       ctx.fillText(truncateText(ctx, val, (brW - 56) / 2), fx, fy);
       ctx.fillStyle = T.label;
       ctx.font = `700 10.5px ${MONO}`;
-      ctx.fillText(label, fx, fy + 16);
+      ctx.fillText(truncateText(ctx, label, (brW - 56) / 2), fx, fy + 16);
     });
   }
 
@@ -792,19 +871,32 @@ export async function renderVisitorMapPoster(
     ctx.fillStyle = bGrad;
     ctx.fill();
 
+    const stamp = `${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+    const rightFooter = `${stamp}  ·  © OpenStreetMap`;
+    ctx.font = `500 12.5px ${MONO}`;
+    const rightFooterW = ctx.measureText(rightFooter).width;
+
     ctx.textAlign = 'left';
     ctx.fillStyle = T.ink;
     ctx.font = `800 15px ${SANS}`;
     ctx.fillText('Tianji', pad + 26, fy);
     ctx.fillStyle = T.muted;
     ctx.font = `500 13px ${MONO}`;
-    ctx.fillText(`Live Visitor Telemetry  ·  ${data.title}`, pad + 82, fy);
+    const leftMaxW = Math.max(120, W - pad * 2 - 82 - rightFooterW - 24);
+    ctx.fillText(
+      truncateText(
+        ctx,
+        `${t('Live Visitor Telemetry')}  ·  ${data.title}`,
+        leftMaxW
+      ),
+      pad + 82,
+      fy
+    );
 
     ctx.textAlign = 'right';
-    const stamp = `${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC`;
     ctx.fillStyle = T.label;
     ctx.font = `500 12.5px ${MONO}`;
-    ctx.fillText(`${stamp}  ·  © OpenStreetMap`, W - pad, fy);
+    ctx.fillText(rightFooter, W - pad, fy);
   }
 
   const blob = await new Promise<Blob>((resolve, reject) => {
