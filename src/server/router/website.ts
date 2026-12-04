@@ -16,6 +16,7 @@ import {
   promWebsiteSessionErrorCounter,
 } from '../utils/prometheus/client.js';
 import { logger } from '../utils/logger.js';
+import { isDatabaseUnavailableError, isPrismaError } from '../utils/dbUrl.js';
 
 export const websiteRouter = Router();
 
@@ -56,6 +57,32 @@ function handleFindSessionError(
   }
 
   const message = error instanceof Error ? error.message : 'Unknown error';
+
+  if (isDatabaseUnavailableError(error)) {
+    logger.error('[Website] Database unavailable while finding session', {
+      endpoint,
+      websiteId: requestWebsiteId,
+      error: message,
+    });
+
+    res.status(503).json({
+      error: 'Database unavailable',
+    });
+    return;
+  }
+
+  if (isPrismaError(error)) {
+    logger.error('[Website] Database error while finding session', {
+      endpoint,
+      websiteId: requestWebsiteId,
+      error: message,
+    });
+
+    res.status(500).json({
+      error: 'Internal server error',
+    });
+    return;
+  }
 
   logger.warn('[Website] Failed to find session for request', {
     endpoint,
@@ -226,6 +253,11 @@ websiteRouter.post(
     let session;
     try {
       session = await findSession(req, events[0]);
+
+      if (await isWorkspacePaused(session.workspaceId)) {
+        res.status(403).send('Workspace is paused.');
+        return;
+      }
     } catch (error) {
       handleFindSessionError(
         res,
@@ -233,11 +265,6 @@ websiteRouter.post(
         'batch',
         events[0]?.payload?.website
       );
-      return;
-    }
-
-    if (await isWorkspacePaused(session.workspaceId)) {
-      res.status(403).send('Workspace is paused.');
       return;
     }
 
@@ -256,6 +283,16 @@ websiteRouter.post(
           endpoint: 'batch',
         });
       } catch (error) {
+        if (isDatabaseUnavailableError(error)) {
+          handleFindSessionError(
+            res,
+            error,
+            'batch',
+            event.payload?.website
+          );
+          return;
+        }
+
         errors.push({
           index: i,
           status: 'error',

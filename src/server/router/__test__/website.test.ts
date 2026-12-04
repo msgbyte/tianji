@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 import { createId } from '@paralleldrive/cuid2';
 import { randomUUID } from 'crypto';
 import { createTestContext } from '../../tests/utils.js';
@@ -258,5 +259,95 @@ describe('website router', () => {
 
     expect(status).toBe(200);
     expect(sessionData).toEqual([{ key: 'plan', stringValue: 'pro' }]);
+  });
+
+  test('returns 503 instead of 400 when session lookup hits a Prisma pool timeout', async () => {
+    const workspace = await createTestWorkspace();
+    const website = await prisma.website.create({
+      data: {
+        name: 'Pool Timeout Website',
+        domain: 'example.com',
+        workspaceId: workspace.id,
+      },
+    });
+    vi.spyOn(logger, 'error').mockImplementation(() => logger);
+    const originalFindUnique = prisma.websiteSession.findUnique;
+    (prisma.websiteSession as any).findUnique = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError(
+          'Timed out fetching a new connection from the connection pool.',
+          {
+            code: 'P2024',
+            clientVersion: Prisma.prismaVersion.client,
+          }
+        )
+      );
+
+    try {
+      const { body, status } = await app.post('/api/website/batch').send({
+        events: [
+          {
+            type: 'event',
+            payload: {
+              website: website.id,
+              hostname: 'example.com',
+              url: '/',
+            },
+          },
+        ],
+      });
+
+      expect(status).toBe(503);
+      expect(body.error).toBe('Database unavailable');
+    } finally {
+      (prisma.websiteSession as any).findUnique = originalFindUnique;
+    }
+  });
+
+  test('fails fast with 503 on batch identify when database becomes unavailable', async () => {
+    const workspace = await createTestWorkspace();
+    const website = await prisma.website.create({
+      data: {
+        name: 'Identify Fail Fast Website',
+        domain: 'example.com',
+        workspaceId: workspace.id,
+      },
+    });
+    vi.spyOn(logger, 'error').mockImplementation(() => logger);
+    const txSpy = vi.spyOn(prisma, '$transaction').mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError(
+        'Timed out fetching a new connection from the connection pool.',
+        {
+          code: 'P2024',
+          clientVersion: Prisma.prismaVersion.client,
+        }
+      )
+    );
+
+    const { body, status } = await app.post('/api/website/batch').send({
+      events: [
+        {
+          type: 'identify',
+          payload: {
+            website: website.id,
+            hostname: 'example.com',
+            data: { plan: 'pro' },
+          },
+        },
+        {
+          type: 'identify',
+          payload: {
+            website: website.id,
+            hostname: 'example.com',
+            data: { plan: 'team' },
+          },
+        },
+      ],
+    });
+
+    expect(status).toBe(503);
+    expect(body.error).toBe('Database unavailable');
+    expect(txSpy).toHaveBeenCalledTimes(1);
   });
 });

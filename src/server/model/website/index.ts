@@ -218,16 +218,10 @@ export async function findSession(
             data: { osVersion },
           });
         }
-        await updateWebsiteSessionCache(result.id)(session);
-
         return {
           ...session,
           workspaceId: website.workspaceId,
         };
-      }
-
-      if (!session) {
-        await delWebsiteSessionCache(result.id);
       }
     }
   }
@@ -305,8 +299,6 @@ export async function findSession(
     });
   }
 
-  await updateWebsiteSessionCache(sessionId)(session);
-
   const res: WebsiteSession & { workspaceId: string } = {
     id: sessionId,
     websiteId: session?.websiteId ?? websiteId,
@@ -365,8 +357,7 @@ async function loadLiveSession(
   });
 }
 
-const { del: delWebsiteSessionCache, update: updateWebsiteSessionCache } =
-  buildQueryWithCache(
+const { del: delWebsiteSessionCache } = buildQueryWithCache(
     'websiteSession',
     async (sessionId: string): Promise<WebsiteSession | null> => {
       const session = await loadLiveSession(sessionId);
