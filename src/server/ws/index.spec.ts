@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as websocket from './index.js';
 import { subscribeEventBus } from './shared.js';
+import { logger } from '../utils/logger.js';
 
 vi.hoisted(() => vi.stubEnv('AI_GATEWAY_ALLOW_PRIVATE_URL', 'true'));
 
@@ -1808,6 +1809,35 @@ describe('Socket.IO workspace authorization and room broadcast', () => {
     expect(createdClients).toHaveLength(4);
     for (const client of createdClients) {
       expect(client.quit).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('redacts Redis credentials from Socket.IO adapter startup logs', async () => {
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => logger);
+    const broker = new InMemoryRedisPubSubBroker();
+    const createRedisClients = vi.fn(() => broker.createClients());
+    const server = createServer();
+    const rawRedisUrl = 'redis://default:topSecretPass@172.31.252.26:6379/2';
+
+    const node = websocket.initSocketio(server, {
+      redisUrl: rawRedisUrl,
+      createRedisClients,
+      attachToGlobalEventBus: false,
+    });
+
+    try {
+      expect(createRedisClients).toHaveBeenCalledWith(rawRedisUrl);
+      expect(infoSpy).toHaveBeenCalledWith(
+        '[WebSocket] Setting up Redis adapter with URL:',
+        'redis://default:***@172.31.252.26:6379/2'
+      );
+      for (const call of infoSpy.mock.calls) {
+        expect(call.join(' ')).not.toContain('topSecretPass');
+      }
+    } finally {
+      await node.close();
+      server.close();
+      infoSpy.mockRestore();
     }
   });
 });

@@ -21,6 +21,7 @@ import {
 } from './shared.js';
 import { isCuid } from '../utils/common.js';
 import { logger } from '../utils/logger.js';
+import { redactUrlCredentials } from '../utils/url.js';
 import { getAuthSession, UserAuthPayload } from '../model/auth.js';
 import { verifyUserApiKey } from '../model/user.js';
 import { getWorkspaceUser } from '../model/workspace.js';
@@ -973,7 +974,10 @@ export function initSocketio(
     // Setup Redis adapter if Redis URL is configured; otherwise fall back to
     // Socket.IO's built-in in-memory adapter.
     try {
-      logger.info('[WebSocket] Setting up Redis adapter with URL:', redisUrl);
+      logger.info(
+        '[WebSocket] Setting up Redis adapter with URL:',
+        redactUrlCredentials(redisUrl)
+      );
 
       if (options.createRedisClients) {
         const clients = options.createRedisClients(redisUrl);
