@@ -24,6 +24,20 @@ function parseInitialRange(): VisitorMapRange {
   return 'live';
 }
 
+const REFETCH_INTERVAL_BY_RANGE: Record<VisitorMapRange, number> = {
+  live: 15_000,
+  '24h': 60_000,
+  '7d': 120_000,
+  '30d': 120_000,
+};
+
+const STALE_TIME_BY_RANGE: Record<VisitorMapRange, number> = {
+  live: 5_000,
+  '24h': 30_000,
+  '7d': 60_000,
+  '30d': 60_000,
+};
+
 interface ApplicationVisitorMapHudProps {
   applicationId: string;
 }
@@ -45,7 +59,8 @@ export const ApplicationVisitorMapHud: React.FC<ApplicationVisitorMapHudProps> =
         },
         {
           enabled: Boolean(workspaceId && applicationId),
-          refetchInterval: live ? 15_000 : false,
+          refetchInterval: live ? REFETCH_INTERVAL_BY_RANGE[range] : false,
+          staleTime: STALE_TIME_BY_RANGE[range],
           placeholderData: keepPreviousData,
         }
       );

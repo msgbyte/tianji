@@ -208,4 +208,65 @@ describe('VisitorMapHud route wrappers', () => {
       'false'
     );
   });
+
+  test('throttles ApplicationVisitorMapHud polling and sets staleTime by range', () => {
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, '', '/application/visitor-map/app-1?range=7d');
+      trpcMocks.applicationUseQuery.mockReturnValue({
+        data: { ...sampleApplicationHud, range: '7d' },
+        isLoading: false,
+        isFetching: false,
+        isPlaceholderData: false,
+        isError: false,
+        error: null,
+      });
+
+      render(<ApplicationVisitorMapHud applicationId="app-1" />);
+
+      expect(trpcMocks.applicationUseQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceId: 'workspace-1',
+          applicationId: 'app-1',
+          range: '7d',
+        }),
+        expect.objectContaining({
+          refetchInterval: 120_000,
+          staleTime: 60_000,
+        })
+      );
+      cleanup();
+
+      trpcMocks.applicationUseQuery.mockReset();
+      window.history.replaceState(
+        null,
+        '',
+        '/application/visitor-map/app-1?range=live'
+      );
+      trpcMocks.applicationUseQuery.mockReturnValue({
+        data: sampleApplicationHud,
+        isLoading: false,
+        isFetching: false,
+        isPlaceholderData: false,
+        isError: false,
+        error: null,
+      });
+
+      render(<ApplicationVisitorMapHud applicationId="app-1" />);
+
+      expect(trpcMocks.applicationUseQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceId: 'workspace-1',
+          applicationId: 'app-1',
+          range: 'live',
+        }),
+        expect.objectContaining({
+          refetchInterval: 15_000,
+          staleTime: 5_000,
+        })
+      );
+    } finally {
+      window.history.replaceState(null, '', originalUrl);
+    }
+  });
 });
