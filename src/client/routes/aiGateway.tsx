@@ -15,7 +15,7 @@ import {
   useNavigate,
   useRouterState,
 } from '@tanstack/react-router';
-import { LuPlus } from 'react-icons/lu';
+import { LuBoxes, LuPlus } from 'react-icons/lu';
 import { useMemo, useState } from 'react';
 import { AIGatewaySparkline } from '@/components/aiGateway/AIGatewaySparkline';
 import { AIGatewayPricingBtn } from '@/components/aiGateway/AIGatewayPricingBtn';
@@ -94,6 +94,7 @@ function AIGatewayComponent() {
                     <AlphaContainer>
                       <Button
                         variant="outline"
+                        Icon={LuBoxes}
                         onClick={() => {
                           if (inDrawer)
                             globalEventBus.emit('commonListSelected');

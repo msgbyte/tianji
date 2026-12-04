@@ -23,7 +23,8 @@ import { useTranslation } from '@i18next-toolkit/react';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { message } from 'antd';
 import dayjs from 'dayjs';
-import { LuPencil, LuTrash } from 'react-icons/lu';
+import { LuChevronRight, LuPencil, LuTrash } from 'react-icons/lu';
+import { ModelStatusPill } from '@/components/aiGateway/AIModelBadges';
 
 export const Route = createFileRoute('/aiRouter/$routerId/')({
   beforeLoad: routeAuthBeforeLoad,
@@ -326,21 +327,37 @@ function BoundModels({ routerId }: { routerId: string }) {
   const { data } = trpc.aiModel.list.useQuery({ workspaceId, routerId });
   if (!data?.length) return null;
   return (
-    <section className="mt-3 rounded-md border p-3 text-sm">
-      <h3 className="mb-2 font-medium">{t('Bound business models')}</h3>
-      <ul>
+    <section className="mt-3 overflow-hidden rounded-md border">
+      <div className="bg-muted/30 flex items-center justify-between border-b px-3 py-2 text-sm font-semibold">
+        <span>{t('Bound business models')}</span>
+        <span className="text-muted-foreground rounded border px-1.5 py-0.5 text-xs font-normal tabular-nums">
+          {data.length}
+        </span>
+      </div>
+      <div className="divide-y">
         {data.map((model) => (
-          <li key={model.modelId}>
-            <Link
-              className="underline"
-              to="/aiGateway/models/$modelId"
-              params={{ modelId: model.modelId }}
-            >
-              {model.name} · {model.modelId}
-            </Link>
-          </li>
+          <Link
+            key={model.modelId}
+            to="/aiGateway/models/$modelId"
+            params={{ modelId: model.modelId }}
+            className="hover:bg-muted/50 flex items-center justify-between gap-3 px-3 py-2.5 text-sm transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="truncate font-medium">{model.name}</div>
+              <div className="text-muted-foreground truncate font-mono text-xs">
+                {model.modelId}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <ModelStatusPill published={model.published} />
+              <LuChevronRight
+                className="text-muted-foreground h-4 w-4"
+                aria-hidden="true"
+              />
+            </div>
+          </Link>
         ))}
-      </ul>
+      </div>
     </section>
   );
 }
