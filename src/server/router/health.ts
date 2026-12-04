@@ -3,8 +3,55 @@ import { version } from '@tianji/shared';
 import { prisma } from '../model/_client.js';
 import { getCacheManager } from '../cache/index.js';
 import { logger } from '../utils/logger.js';
+import { parsePositiveIntegerEnv } from '../utils/env.js';
 
 export const healthRouter = Router();
+
+const DEFAULT_DB_HEALTH_TIMEOUT_MS = 3_000;
+
+class HealthCheckTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HealthCheckTimeoutError';
+  }
+}
+
+function getDbHealthTimeoutMs(): number {
+  return parsePositiveIntegerEnv(
+    process.env.HEALTH_CHECK_DB_TIMEOUT_MS,
+    DEFAULT_DB_HEALTH_TIMEOUT_MS,
+    60_000
+  );
+}
+
+export async function runWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<T> {
+  // Prevent late rejections from turning into unhandled rejections after timeout.
+  promise.catch(() => {});
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new HealthCheckTimeoutError(timeoutMessage)),
+          timeoutMs
+        );
+        if (typeof timer === 'object' && 'unref' in timer) {
+          timer.unref();
+        }
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
 
 healthRouter.get('/', async (req, res) => {
   const startTime = Date.now();
@@ -20,8 +67,13 @@ healthRouter.get('/', async (req, res) => {
     // Check database connectivity (only when ?db is present)
     if (checkDb) {
       const dbStartTime = Date.now();
+      const timeoutMs = getDbHealthTimeoutMs();
       try {
-        await prisma.$queryRaw`SELECT 1`;
+        await runWithTimeout(
+          prisma.$queryRaw`SELECT 1`,
+          timeoutMs,
+          `Database health check timed out after ${timeoutMs}ms`
+        );
         checks.database = {
           status: 'healthy',
           duration: Date.now() - dbStartTime,
@@ -31,7 +83,10 @@ healthRouter.get('/', async (req, res) => {
         checks.database = {
           status: 'unhealthy',
           duration: Date.now() - dbStartTime,
-          error: 'Database connection failed',
+          error:
+            dbError instanceof HealthCheckTimeoutError
+              ? 'Database health check timed out'
+              : 'Database connection failed',
         };
       }
     }
