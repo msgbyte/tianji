@@ -100,3 +100,50 @@ describe('AUDIT_LOG_RETENTION_DAYS', () => {
     }
   );
 });
+
+describe('ANALYTICS_EVENT_RETENTION_DAYS', () => {
+  test.each([undefined, '', '   '])(
+    'defaults to disabled (0) for empty value %s',
+    async (value) => {
+      vi.stubEnv('ANALYTICS_EVENT_RETENTION_DAYS', value);
+      vi.resetModules();
+
+      const { env } = await import('./env.js');
+
+      expect(env.analyticsEventRetentionDays).toBe(0);
+    }
+  );
+
+  test.each([
+    ['30', 30],
+    [' 90 ', 90],
+    ['36500', 36500],
+  ])('accepts positive integer %s', async (value, expected) => {
+    vi.stubEnv('ANALYTICS_EVENT_RETENTION_DAYS', value);
+    vi.resetModules();
+
+    const { env } = await import('./env.js');
+
+    expect(env.analyticsEventRetentionDays).toBe(expected);
+  });
+
+  test.each([
+    '0',
+    '-1',
+    '1.5',
+    '1e2',
+    '30d',
+    'invalid',
+    '36501',
+    '999999999',
+    '9007199254740992',
+  ])('falls back to disabled (0) for invalid value %s', async (value) => {
+      vi.stubEnv('ANALYTICS_EVENT_RETENTION_DAYS', value);
+      vi.resetModules();
+
+      const { env } = await import('./env.js');
+
+      expect(env.analyticsEventRetentionDays).toBe(0);
+    }
+  );
+});

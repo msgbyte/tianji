@@ -14,6 +14,12 @@ const configuredAuditLogRetentionDays = Number(
   process.env.AUDIT_LOG_RETENTION_DAYS
 );
 const cfImageConcurrency = Number(process.env.AI_GATEWAY_CF_IMAGE_CONCURRENCY);
+const MAX_RETENTION_DAYS = 36500;
+const analyticsEventRetentionDays = parsePositiveIntegerEnv(
+  process.env.ANALYTICS_EVENT_RETENTION_DAYS,
+  0,
+  MAX_RETENTION_DAYS
+);
 
 export const env = {
   isProd: process.env.NODE_ENV === 'production',
@@ -184,6 +190,8 @@ export const env = {
     configuredAuditLogRetentionDays > 0
       ? configuredAuditLogRetentionDays
       : 30,
+  // Retention window in days for WebsiteEvent and ApplicationEvent. 0 = disabled.
+  analyticsEventRetentionDays,
   disableAccessLogs: checkEnvTrusty(process.env.DISABLE_ACCESS_LOGS), // disable show access logs
   debugAIFeature: checkEnvTrusty(process.env.DEBUG_AI_FEATURE), // debug ai feature
   debugInsights: checkEnvTrusty(process.env.DEBUG_INSIGHTS) || isDev, // debug insights
@@ -218,4 +226,20 @@ export function checkEnvTrusty(env: string | undefined): boolean {
 
 export function parseEnvList(env: string | undefined): string[] {
   return compact((env ?? '').split(',').map((item) => item.trim()));
+}
+
+export function parsePositiveIntegerEnv(
+  value: string | undefined,
+  fallback: number,
+  max = Number.MAX_SAFE_INTEGER
+): number {
+  const trimmed = value?.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) {
+    return fallback;
+  }
+
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= max
+    ? parsed
+    : fallback;
 }
