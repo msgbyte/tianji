@@ -258,6 +258,153 @@ export async function clearAuditLogDaily() {
   );
 }
 
+const ANALYTICS_EVENT_CLEAR_BATCH_SIZE = 5_000;
+const ANALYTICS_EVENT_CLEAR_MAX_BATCHES = 100;
+
+interface BatchedEventClearOptions {
+  batchSize?: number;
+  maxBatches?: number;
+}
+
+async function deleteEventsInBatches(params: {
+  logPrefix: string;
+  label: string;
+  cutoff: Date;
+  batchSize: number;
+  maxBatches: number;
+  deleteBatch: (cutoff: Date, batchSize: number) => Promise<number>;
+}) {
+  const { logPrefix, label, cutoff, batchSize, maxBatches, deleteBatch } =
+    params;
+
+  let totalDeleted = 0;
+  let batches = 0;
+  let hasMore = false;
+
+  while (batches < maxBatches) {
+    const deleted = await deleteBatch(cutoff, batchSize);
+    totalDeleted += deleted;
+    batches += 1;
+
+    if (deleted < batchSize) {
+      hasMore = false;
+      break;
+    }
+
+    hasMore = true;
+  }
+
+  if (hasMore) {
+    logger.info(
+      `${logPrefix} Reached batch limit (${maxBatches} batches, ${totalDeleted} ${label} deleted); remaining expired records will continue in the next daily run`
+    );
+  }
+
+  return totalDeleted;
+}
+
+/**
+ * Clear expired PostgreSQL website events (does not touch ClickHouse).
+ * Associated WebsiteEventData rows are removed via ON DELETE CASCADE.
+ */
+export async function clearWebsiteEventDaily(
+  options?: BatchedEventClearOptions
+) {
+  const days = env.analyticsEventRetentionDays;
+  if (days <= 0) {
+    return;
+  }
+
+  const date = dayjs().subtract(days, 'days').toDate();
+  if (Number.isNaN(date.getTime())) {
+    logger.warn(
+      '[clearWebsiteEventDaily] Invalid retention cutoff computed, skipping cleanup:',
+      days
+    );
+    return;
+  }
+
+  const batchSize = options?.batchSize ?? ANALYTICS_EVENT_CLEAR_BATCH_SIZE;
+  const maxBatches = options?.maxBatches ?? ANALYTICS_EVENT_CLEAR_MAX_BATCHES;
+
+  logger.info(
+    '[clearWebsiteEventDaily] Start clear website event data before:',
+    date.toISOString()
+  );
+  const deletedCount = await deleteEventsInBatches({
+    logPrefix: '[clearWebsiteEventDaily]',
+    label: 'website event(s)',
+    cutoff: date,
+    batchSize,
+    maxBatches,
+    deleteBatch: (cutoff, limit) => prisma.$executeRaw`
+      DELETE FROM "WebsiteEvent"
+      WHERE "id" IN (
+        SELECT "id"
+        FROM "WebsiteEvent"
+        WHERE "createdAt" <= ${cutoff}
+        LIMIT ${limit}
+      )
+    `,
+  });
+
+  logger.info(
+    '[clearWebsiteEventDaily] Clear website event completed, delete record:',
+    deletedCount
+  );
+}
+
+/**
+ * Clear expired PostgreSQL application events (does not touch ClickHouse).
+ * Associated ApplicationEventData rows are removed via ON DELETE CASCADE.
+ */
+export async function clearApplicationEventDaily(
+  options?: BatchedEventClearOptions
+) {
+  const days = env.analyticsEventRetentionDays;
+  if (days <= 0) {
+    return;
+  }
+
+  const date = dayjs().subtract(days, 'days').toDate();
+  if (Number.isNaN(date.getTime())) {
+    logger.warn(
+      '[clearApplicationEventDaily] Invalid retention cutoff computed, skipping cleanup:',
+      days
+    );
+    return;
+  }
+
+  const batchSize = options?.batchSize ?? ANALYTICS_EVENT_CLEAR_BATCH_SIZE;
+  const maxBatches = options?.maxBatches ?? ANALYTICS_EVENT_CLEAR_MAX_BATCHES;
+
+  logger.info(
+    '[clearApplicationEventDaily] Start clear application event data before:',
+    date.toISOString()
+  );
+  const deletedCount = await deleteEventsInBatches({
+    logPrefix: '[clearApplicationEventDaily]',
+    label: 'application event(s)',
+    cutoff: date,
+    batchSize,
+    maxBatches,
+    deleteBatch: (cutoff, limit) => prisma.$executeRaw`
+      DELETE FROM "ApplicationEvent"
+      WHERE "id" IN (
+        SELECT "id"
+        FROM "ApplicationEvent"
+        WHERE "createdAt" <= ${cutoff}
+        LIMIT ${limit}
+      )
+    `,
+  });
+
+  logger.info(
+    '[clearApplicationEventDaily] Clear application event completed, delete record:',
+    deletedCount
+  );
+}
+
 /**
  * Https notify
  */

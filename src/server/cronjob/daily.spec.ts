@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   autoDisableContinuousDownMonitorDaily,
   clearAIRouterLogsDaily,
+  clearApplicationEventDaily,
   clearAuditLogDaily,
+  clearWebsiteEventDaily,
   dailyUpdateApplicationStoreInfo,
 } from './daily.js';
 import { prisma } from '../model/_client.js';
@@ -13,12 +15,14 @@ const originalAiGatewayLogClearDays = env.aiGatewayLogClearDays;
 const originalAutoDisableMonitorDays = env.autoDisableMonitorDays;
 const originalDisableAutoClear = env.disableAutoClear;
 const originalAuditLogRetentionDays = env.auditLogRetentionDays;
+const originalAnalyticsEventRetentionDays = env.analyticsEventRetentionDays;
 
 afterEach(() => {
   env.aiGatewayLogClearDays = originalAiGatewayLogClearDays;
   env.autoDisableMonitorDays = originalAutoDisableMonitorDays;
   env.disableAutoClear = originalDisableAutoClear;
   env.auditLogRetentionDays = originalAuditLogRetentionDays;
+  env.analyticsEventRetentionDays = originalAnalyticsEventRetentionDays;
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -100,6 +104,103 @@ describe('clearAuditLogDaily', () => {
         },
       },
     });
+  });
+});
+
+describe('clearWebsiteEventDaily', () => {
+  test('skips deletion when retention is disabled', async () => {
+    env.analyticsEventRetentionDays = 0;
+    const executeRaw = vi.spyOn(prisma, '$executeRaw').mockResolvedValue(0);
+
+    await clearWebsiteEventDaily();
+
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+
+  test('skips deletion when retention days overflow Date range', async () => {
+    env.analyticsEventRetentionDays = 999_999_999;
+    const executeRaw = vi.spyOn(prisma, '$executeRaw').mockResolvedValue(0);
+
+    await clearWebsiteEventDaily();
+
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+
+  test('deletes website events in batches even when DISABLE_AUTO_CLEAR is enabled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-13T00:00:00.000Z'));
+    env.disableAutoClear = true;
+    env.analyticsEventRetentionDays = 90;
+    const executeRaw = vi
+      .spyOn(prisma, '$executeRaw')
+      .mockResolvedValueOnce(500)
+      .mockResolvedValueOnce(120);
+
+    await clearWebsiteEventDaily({ batchSize: 500, maxBatches: 10 });
+
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+    const [sqlStrings, cutoff, limit] = executeRaw.mock.calls[0] as unknown as [
+      TemplateStringsArray,
+      Date,
+      number,
+    ];
+    expect(sqlStrings.join('')).toContain('DELETE FROM "WebsiteEvent"');
+    expect(cutoff).toEqual(new Date('2026-03-15T00:00:00.000Z'));
+    expect(limit).toBe(500);
+  });
+
+  test('stops after reaching maxBatches limit', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-13T00:00:00.000Z'));
+    env.analyticsEventRetentionDays = 30;
+    const executeRaw = vi.spyOn(prisma, '$executeRaw').mockResolvedValue(100);
+
+    await clearWebsiteEventDaily({ batchSize: 100, maxBatches: 3 });
+
+    expect(executeRaw).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('clearApplicationEventDaily', () => {
+  test('skips deletion when retention is disabled', async () => {
+    env.analyticsEventRetentionDays = 0;
+    const executeRaw = vi.spyOn(prisma, '$executeRaw').mockResolvedValue(0);
+
+    await clearApplicationEventDaily();
+
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+
+  test('skips deletion when retention days overflow Date range', async () => {
+    env.analyticsEventRetentionDays = 999_999_999;
+    const executeRaw = vi.spyOn(prisma, '$executeRaw').mockResolvedValue(0);
+
+    await clearApplicationEventDaily();
+
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+
+  test('deletes application events in batches even when DISABLE_AUTO_CLEAR is enabled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-13T00:00:00.000Z'));
+    env.disableAutoClear = true;
+    env.analyticsEventRetentionDays = 90;
+    const executeRaw = vi
+      .spyOn(prisma, '$executeRaw')
+      .mockResolvedValueOnce(500)
+      .mockResolvedValueOnce(80);
+
+    await clearApplicationEventDaily({ batchSize: 500, maxBatches: 10 });
+
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+    const [sqlStrings, cutoff, limit] = executeRaw.mock.calls[0] as unknown as [
+      TemplateStringsArray,
+      Date,
+      number,
+    ];
+    expect(sqlStrings.join('')).toContain('DELETE FROM "ApplicationEvent"');
+    expect(cutoff).toEqual(new Date('2026-03-15T00:00:00.000Z'));
+    expect(limit).toBe(500);
   });
 });
 

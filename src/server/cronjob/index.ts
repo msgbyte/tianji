@@ -8,9 +8,11 @@ import {
   clearAIGatewayLogsDaily,
   clearAIGatewayPayloadDaily,
   clearAIRouterLogsDaily,
+  clearApplicationEventDaily,
   clearAuditLogDaily,
   clearMonitorDataDaily,
   clearMonitorEventDaily,
+  clearWebsiteEventDaily,
   clearWorkerExecutionDaily,
   clearWorkerExecutionPayloadDaily,
   dailyHTTPCertCheckNotify,
@@ -39,6 +41,8 @@ export function initCronjob() {
             () => clearMonitorDataDaily(),
             () => clearMonitorEventDaily(),
             () => clearAuditLogDaily(),
+            () => clearWebsiteEventDaily(),
+            () => clearApplicationEventDaily(),
             () => dailyHTTPCertCheckNotify(),
             () => dailyUpdateApplicationStoreInfo(),
             () => checkFeedEventsNotify(FeedChannelNotifyFrequency.day),
@@ -147,6 +151,18 @@ export function initCronjob() {
   });
 
   // TODO: add more cronjob
+
+  const rawAnalyticsEventRetentionDays =
+    process.env.ANALYTICS_EVENT_RETENTION_DAYS?.trim();
+  if (
+    rawAnalyticsEventRetentionDays &&
+    rawAnalyticsEventRetentionDays !== '0' &&
+    env.analyticsEventRetentionDays <= 0
+  ) {
+    logger.warn(
+      `[Cronjob] Invalid ANALYTICS_EVENT_RETENTION_DAYS="${rawAnalyticsEventRetentionDays}"; PostgreSQL analytics event cleanup is disabled`
+    );
+  }
 
   logger.info(
     '[Cronjob] Daily job will start at:',
