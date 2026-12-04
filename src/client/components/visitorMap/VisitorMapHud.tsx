@@ -52,8 +52,11 @@ interface VisitorMapHudProps {
 interface TooltipState {
   x: number;
   y: number;
-  title: string;
-  subtitle: string;
+  placeTitle: string;
+  countryName: string;
+  countNum: number;
+  onlineNum: number;
+  range: VisitorMapRange;
 }
 
 interface LivePing {
@@ -458,7 +461,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
             '<circle r="11" stroke="currentColor" stroke-width="1.2" fill="none" opacity="0.7"/>' +
             '<circle r="3" fill="currentColor"/>' +
             '</svg>' +
-            `<div class="vm-reticle-tag"><b>${escapeHtml(placeTitle || 'Locked Node')}</b><span>${escapeHtml(formatCoordPair(focused.latitude, focused.longitude))}</span></div>`;
+            `<div class="vm-reticle-tag"><b>${escapeHtml(placeTitle || t('Locked Node'))}</b><span>${escapeHtml(formatCoordPair(focused.latitude, focused.longitude))}</span></div>`;
 
           reticleRef.current = new maplibregl.Marker({
             element: el,
@@ -468,7 +471,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
             .addTo(map);
         }
       },
-      []
+      [t]
     );
 
     const focusNodeById = useCallback(
@@ -599,10 +602,11 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
           setTooltip({
             x: e.originalEvent.clientX,
             y: e.originalEvent.clientY,
-            title: title || countryName || 'Visitor Cluster',
-            subtitle: `${countNum.toLocaleString('en-US')} sessions (${rangeRef.current.toUpperCase()})${
-              onlineNum > 0 ? ` · ${onlineNum} online` : ''
-            }`,
+            placeTitle: title,
+            countryName,
+            countNum,
+            onlineNum,
+            range: rangeRef.current,
           });
         } else {
           map.getCanvas().style.cursor = '';
@@ -758,9 +762,9 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
               dayjs(pts[0].date).format(fmt),
               dayjs(pts[Math.floor(pts.length / 3)].date).format(fmt),
               dayjs(pts[Math.floor((pts.length * 2) / 3)].date).format(fmt),
-              t('NOW'),
+              t('Now'),
             ]
-          : ['—', t('NOW')];
+          : ['—', t('Now')];
 
       return { peak, avg, linePath, areaPath, last, axis };
     }, [data.rhythm, range, t]);
@@ -777,17 +781,17 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
         if (isWeb) {
           return [
             {
-              text: t('{{num}} COUNTRIES', { num: data.summary.countries }),
+              text: t('{{num}} Countries', { num: data.summary.countries }),
               tone: 'accent' as const,
             },
             {
-              text: t('{{num}} NODES', { num: data.nodes.length }),
+              text: t('{{num}} Nodes', { num: data.nodes.length }),
               tone: 'ok' as const,
             },
             ...(data.summary.bounceRate != null
               ? [
                   {
-                    text: t('BOUNCE {{rate}}%', {
+                    text: t('Bounce {{rate}}%', {
                       rate: data.summary.bounceRate,
                     }),
                     tone: 'neutral' as const,
@@ -814,7 +818,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
             tone: 'accent' as const,
           })),
           {
-            text: t('{{num}} COUNTRIES', { num: data.summary.countries }),
+            text: t('{{num}} Countries', { num: data.summary.countries }),
             tone: 'neutral' as const,
           },
         ];
@@ -940,8 +944,8 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
                     TIANJI
                   </span>
                   <span>
-                    {isWeb ? t('WEBSITE') : t('APPLICATION')} ·{' '}
-                    {range.toUpperCase()}
+                    {isWeb ? t('Website') : t('Application')} ·{' '}
+                    {range === 'live' ? t('Live') : range.toUpperCase()}
                   </span>
                 </div>
                 <div className="vm-title-row">
@@ -1000,7 +1004,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
                 <div className="vm-eyebrow">
                   <span className="vm-brand-inline">
                     <span className="vm-brand-dot" />
-                    {t('LOCKED')} · {selectedNode.country || '—'}
+                    {t('Locked')} · {selectedNode.country || '—'}
                   </span>
                   <button
                     type="button"
@@ -1084,13 +1088,15 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
                 <span
                   className={`vm-pulse-dot${live ? '' : ' is-paused'}`}
                 />
-                <span>{live ? t('LIVE') : t('PAUSED')}</span>
+                <span>{live ? t('Live') : t('Paused')}</span>
               </button>
               <span className="vm-clock">{clock}</span>
               <span>
                 {selectedNode
-                  ? `${(selectedNode.city || selectedNode.country || t('NODE')).toUpperCase()} · ${range.toUpperCase()}`
-                  : t('REAL-TIME PULSE')}
+                  ? `${selectedNode.city || selectedNode.country || t('Node')} · ${
+                      range === 'live' ? t('Live') : range.toUpperCase()
+                    }`
+                  : t('Real-time Pulse')}
               </span>
             </div>
             <div className="vm-hero-metric">
@@ -1105,7 +1111,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
               <span
                 className={`vm-hero-unit${selectedNode ? ' is-accent' : ''}`}
               >
-                {selectedNode ? t('SESSIONS') : t('ONLINE')}
+                {selectedNode ? t('Sessions') : t('Online')}
               </span>
             </div>
             {statusBadges.length > 0 && (
@@ -1125,9 +1131,9 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
           {/* BOTTOM-LEFT HUD: Recent Sessions */}
           <section className="vm-corner vm-bl">
             <div className="vm-eyebrow">
-              <span>{t('RECENT SESSIONS · CLICK TO LOCATE')}</span>
+              <span>{t('Recent Sessions · Click to Locate')}</span>
               <span>
-                {t('{{num}} RECENT', {
+                {t('{{num}} Recent', {
                   num: Math.min(5, data.recentSessions.length),
                 })}
               </span>
@@ -1144,7 +1150,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
                   );
                   const primary = isWeb
                     ? item.urlPath || '/'
-                    : item.screenName || item.eventName || t('session');
+                    : item.screenName || item.eventName || t('Session');
                   const meta = isWeb
                     ? [item.browser, item.os, item.referrerDomain]
                         .filter(Boolean)
@@ -1193,13 +1199,13 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
           <section className="vm-bc" aria-live="polite">
             <div className="vm-rhythm-header">
               <div className="vm-rhythm-left">
-                <span>{t('TRAFFIC RHYTHM')}</span>
+                <span>{t('Traffic Rhythm')}</span>
                 <span className="vm-rhythm-stat">
-                  {t('PEAK')}{' '}
+                  {t('Peak')}{' '}
                   <strong>{rhythmStats.peak.toLocaleString('en-US')}</strong>
                 </span>
                 <span className="vm-rhythm-stat">
-                  {t('AVG')} {rhythmStats.avg.toLocaleString('en-US')}
+                  {t('Avg')} {rhythmStats.avg.toLocaleString('en-US')}
                 </span>
               </div>
               <div
@@ -1221,7 +1227,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
                       }
                     }}
                   >
-                    {opt.toUpperCase()}
+                    {opt === 'live' ? t('Live') : opt.toUpperCase()}
                   </button>
                 ))}
               </div>
@@ -1275,7 +1281,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
             {!selectedNode ? (
               <>
                 <div className="vm-eyebrow">
-                  <span>{t('TOP BREAKDOWN')}</span>
+                  <span>{t('Top Breakdown')}</span>
                   <div className="vm-mini-tabs">
                     <button
                       type="button"
@@ -1354,7 +1360,7 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
               <>
                 <div className="vm-eyebrow">
                   <span>
-                    {isWeb ? t('SESSION TELEMETRY') : t('APP SESSION TELEMETRY')}
+                    {isWeb ? t('Session Telemetry') : t('App Session Telemetry')}
                   </span>
                 </div>
                 <div className="vm-kv-grid">
@@ -1426,8 +1432,29 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
             role="tooltip"
             style={{ left: tooltip.x, top: tooltip.y }}
           >
-            <strong>{tooltip.title}</strong>
-            <span>{tooltip.subtitle}</span>
+            <strong>
+              {tooltip.placeTitle ||
+                tooltip.countryName ||
+                t('Visitor Cluster')}
+            </strong>
+            <span>
+              {tooltip.onlineNum > 0
+                ? t('{{num}} sessions ({{range}}) · {{online}} online', {
+                    num: tooltip.countNum.toLocaleString('en-US'),
+                    range:
+                      tooltip.range === 'live'
+                        ? t('Live')
+                        : tooltip.range.toUpperCase(),
+                    online: tooltip.onlineNum,
+                  })
+                : t('{{num}} sessions ({{range}})', {
+                    num: tooltip.countNum.toLocaleString('en-US'),
+                    range:
+                      tooltip.range === 'live'
+                        ? t('Live')
+                        : tooltip.range.toUpperCase(),
+                  })}
+            </span>
           </div>
         )}
 

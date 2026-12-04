@@ -1,5 +1,11 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { VisitorMapHud } from './VisitorMapHud';
 import { maskIpAddress } from './posterExport';
@@ -407,12 +413,33 @@ describe('VisitorMapHud', () => {
     const rangeGroup = screen.getByRole('group', { name: 'Time Range' });
     expect(rangeGroup).toHaveAttribute('aria-busy', 'true');
 
-    for (const label of ['LIVE', '24H', '7D', '30D']) {
-      const btn = screen.getByRole('button', { name: label });
+    for (const label of ['Live', '24H', '7D', '30D']) {
+      const btn = within(rangeGroup).getByRole('button', { name: label });
       expect(btn).toBeDisabled();
       fireEvent.click(btn);
     }
 
     expect(onRangeChange).not.toHaveBeenCalled();
+  });
+
+  test('renders normalized HUD i18n keys', () => {
+    render(
+      <VisitorMapHud
+        data={sampleWebsiteData}
+        range="24h"
+        onRangeChange={vi.fn()}
+        live={true}
+        onLiveToggle={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Website · 24H')).toBeInTheDocument();
+    expect(screen.getByText('Unique Visitors')).toBeInTheDocument();
+    expect(screen.getByText('Page Views')).toBeInTheDocument();
+    expect(screen.getByText('Real-time Pulse')).toBeInTheDocument();
+    expect(screen.getByText('Online')).toBeInTheDocument();
+    expect(screen.getByText('2 Countries')).toBeInTheDocument();
+    expect(screen.getByText('1 Nodes')).toBeInTheDocument();
+    expect(screen.getByText('Bounce 24.5%')).toBeInTheDocument();
   });
 });

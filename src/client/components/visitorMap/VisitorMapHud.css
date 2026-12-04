@@ -729,6 +729,7 @@
   margin-top: 3px;
   font-family: var(--vm-font-mono);
   font-size: 9px;
+  text-transform: uppercase;
   color: var(--vm-ink-label);
   font-variant-numeric: tabular-nums;
   opacity: 0.65;
