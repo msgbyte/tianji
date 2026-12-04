@@ -572,6 +572,130 @@ describe('applicationRouter.visitorMapHud and geoStats', () => {
     expect(hud.summary.topOsShares[2]?.percent).toBe(10);
   });
 
+  test('picks the latest active session sample per cluster and includes returning or eventless sessions', async () => {
+    const application = await prisma.application.create({
+      data: { workspaceId, name: 'Cluster Sample App' },
+    });
+
+    const tenDaysAgo = new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000);
+    const twoDaysAgo = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
+    const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const recentAt = new Date(now.getTime() - 90 * 1000);
+
+    const returningSessionId = randomUUID();
+    const newerClusterSessionId = randomUUID();
+    const eventlessSessionId = randomUUID();
+
+    await prisma.applicationSession.createMany({
+      data: [
+        {
+          id: returningSessionId,
+          applicationId: application.id,
+          os: 'iOS',
+          osVersion: '18.2',
+          version: '3.2.0',
+          sdkVersion: '1.6.0',
+          country: 'ES',
+          city: 'Madrid',
+          latitude: 40.4168,
+          longitude: -3.7038,
+          createdAt: tenDaysAgo,
+          updatedAt: tenDaysAgo,
+        },
+        {
+          id: newerClusterSessionId,
+          applicationId: application.id,
+          os: 'Android',
+          osVersion: '15',
+          version: '3.1.0',
+          sdkVersion: '1.5.0',
+          country: 'ES',
+          city: 'Madrid',
+          latitude: 40.4169,
+          longitude: -3.7039,
+          createdAt: twoDaysAgo,
+          updatedAt: twoDaysAgo,
+        },
+        {
+          id: eventlessSessionId,
+          applicationId: application.id,
+          os: 'Linux',
+          version: '3.2.0',
+          sdkVersion: '1.6.0',
+          country: 'MX',
+          city: 'Monterrey',
+          latitude: 25.6866,
+          longitude: -100.3161,
+          createdAt: oneDayAgo,
+          updatedAt: oneDayAgo,
+        },
+      ],
+    });
+
+    await prisma.applicationEvent.createMany({
+      data: [
+        {
+          applicationId: application.id,
+          sessionId: returningSessionId,
+          eventType: 1,
+          screenName: 'PantallaVuelta',
+          eventName: 'screen_view',
+          createdAt: recentAt,
+        },
+        {
+          applicationId: application.id,
+          sessionId: newerClusterSessionId,
+          eventType: 1,
+          screenName: 'PantallaAnterior',
+          eventName: 'screen_view',
+          createdAt: twoDaysAgo,
+        },
+      ],
+    });
+
+    const weekHud = await caller.visitorMapHud({
+      workspaceId,
+      applicationId: application.id,
+      range: '7d',
+      timezone: 'UTC',
+    });
+
+    expect(weekHud.nodes).toHaveLength(2);
+    expect(weekHud.nodes[0]).toMatchObject({
+      country: 'ES',
+      city: 'Madrid',
+      count: 2,
+      online: 1,
+      os: 'iOS',
+      version: '3.2.0',
+      sdkVersion: '1.6.0',
+      screenName: 'PantallaVuelta',
+      eventName: 'screen_view',
+    });
+    expect(weekHud.nodes[1]).toMatchObject({
+      country: 'MX',
+      city: 'Monterrey',
+      count: 1,
+      online: 0,
+      os: 'Linux',
+      version: '3.2.0',
+      screenName: null,
+      eventName: null,
+    });
+    expect(weekHud.summary.visitors).toBe(3);
+    expect(weekHud.summary.countries).toBe(2);
+    expect(weekHud.summary.topVersion).toBe('3.2.0');
+    expect(weekHud.summary.topVersionPercent).toBe(67);
+    expect(weekHud.breakdowns.countries).toEqual([
+      expect.objectContaining({ key: 'ES', count: 2 }),
+      expect.objectContaining({ key: 'MX', count: 1 }),
+    ]);
+    expect(weekHud.breakdowns.tertiary).toEqual([
+      expect.objectContaining({ key: '3.2.0', count: 2 }),
+      expect.objectContaining({ key: '3.1.0', count: 1 }),
+    ]);
+  });
+
   test('rejects missing, deleted, and foreign applications', async () => {
     const foreignWorkspace = await prisma.workspace.create({
       data: { name: 'Foreign Visitor Map Workspace' },
