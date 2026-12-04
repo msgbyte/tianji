@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@i18next-toolkit/react';
 import copy from 'copy-to-clipboard';
 import { toast } from 'sonner';
@@ -7,10 +7,12 @@ import type maplibregl from 'maplibre-gl';
 import {
   POSTER_DIMENSIONS,
   renderVisitorMapPoster,
+  type GlobalMapSnapshot,
 } from './posterExport';
 import type {
   PosterOptions,
   PosterRatio,
+  PosterViewMode,
   VisitorMapGeoNode,
   VisitorMapHudData,
   VisitorMapTheme,
@@ -26,6 +28,8 @@ interface SharePosterModalProps {
   activeTab: 'countries' | 'secondary' | 'tertiary';
   countryMap: Record<string, string>;
   shareUrl: string;
+  withOpenFreeMap?: boolean;
+  worldGeoJson?: GeoJSON.FeatureCollection | null;
 }
 
 export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
@@ -39,20 +43,54 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
     activeTab,
     countryMap,
     shareUrl,
+    withOpenFreeMap = true,
+    worldGeoJson = null,
   }) => {
     const { t } = useTranslation();
-    const [options, setOptions] = useState<PosterOptions>({
+    const [options, setOptions] = useState<Omit<PosterOptions, 'viewMode'>>({
       ratio: '16:9',
       maskIp: true,
       showFeed: true,
       showRhythm: true,
       showBrand: true,
     });
+    const [viewModeOverride, setViewModeOverride] =
+      useState<PosterViewMode | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const [blobSizeKb, setBlobSizeKb] = useState<number | null>(null);
     const [rendering, setRendering] = useState(false);
     const blobRef = useRef<Blob | null>(null);
     const previewUrlRef = useRef<string | null>(null);
+    const globalSnapshotCacheRef = useRef<Map<string, GlobalMapSnapshot>>(
+      new Map()
+    );
+
+    const effectiveViewMode: PosterViewMode =
+      viewModeOverride ?? (selectedNode ? 'current' : 'global');
+
+    const effectiveOptions = useMemo<PosterOptions>(
+      () => ({
+        ...options,
+        viewMode: effectiveViewMode,
+      }),
+      [options, effectiveViewMode]
+    );
+
+    useEffect(() => {
+      if (open) {
+        return;
+      }
+      setViewModeOverride(null);
+      globalSnapshotCacheRef.current.clear();
+      if (previewUrlRef.current && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+      previewUrlRef.current = null;
+      blobRef.current = null;
+      setPreviewUrl(null);
+      setBlobSizeKb(null);
+      setRendering(false);
+    }, [open]);
 
     useEffect(() => {
       if (!open) {
@@ -60,11 +98,12 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
       }
 
       let cancelled = false;
+      const controller = new AbortController();
       setRendering(true);
 
       const generate = async () => {
         try {
-          if (map) {
+          if (effectiveOptions.viewMode === 'current' && map) {
             map.triggerRepaint();
             await new Promise<void>((resolve) =>
               requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
@@ -81,8 +120,12 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
             selectedNode,
             activeTab,
             countryMap,
-            options,
+            options: effectiveOptions,
             t,
+            withOpenFreeMap,
+            worldGeoJson,
+            globalSnapshotCache: globalSnapshotCacheRef.current,
+            signal: controller.signal,
           });
           if (cancelled) {
             return;
@@ -96,8 +139,11 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
           previewUrlRef.current = nextUrl;
           setPreviewUrl(nextUrl);
           setBlobSizeKb(Math.max(1, Math.round(blob.size / 1024)));
-        } catch {
-          if (!cancelled) {
+        } catch (err) {
+          if (
+            !cancelled &&
+            !(err instanceof Error && err.name === 'AbortError')
+          ) {
             toast.error(t('Failed to generate share image'));
           }
         } finally {
@@ -111,8 +157,21 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
 
       return () => {
         cancelled = true;
+        controller.abort();
       };
-    }, [open, map, data, theme, selectedNode, activeTab, countryMap, options, t]);
+    }, [
+      open,
+      map,
+      data,
+      theme,
+      selectedNode,
+      activeTab,
+      countryMap,
+      effectiveOptions,
+      withOpenFreeMap,
+      worldGeoJson,
+      t,
+    ]);
 
     useEffect(() => {
       return () => {
@@ -175,6 +234,15 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
       { id: '3:4', label: t('Portrait') },
     ];
 
+    const viewModes: Array<{
+      id: PosterViewMode;
+      title: string;
+      label: string;
+    }> = [
+      { id: 'global', title: t('Global'), label: t('Full world') },
+      { id: 'current', title: t('Current'), label: t('Live view') },
+    ];
+
     return (
       <div
         className="vm-modal-backdrop"
@@ -233,7 +301,11 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
             <aside className="vm-share-sidebar">
               <div className="vm-ctrl-group">
                 <div className="vm-ctrl-label">{t('Aspect Ratio')}</div>
-                <div className="vm-ratio-grid" role="group">
+                <div
+                  className="vm-ratio-grid"
+                  role="group"
+                  aria-label={t('Aspect Ratio')}
+                >
                   {ratios.map((item) => (
                     <button
                       key={item.id}
@@ -245,6 +317,28 @@ export const SharePosterModal: React.FC<SharePosterModalProps> = React.memo(
                       }
                     >
                       {item.id}
+                      <small>{item.label}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="vm-ctrl-group">
+                <div className="vm-ctrl-label">{t('Map View')}</div>
+                <div
+                  className="vm-view-grid"
+                  role="group"
+                  aria-label={t('Map View')}
+                >
+                  {viewModes.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="vm-ratio-btn"
+                      aria-pressed={effectiveViewMode === item.id}
+                      onClick={() => setViewModeOverride(item.id)}
+                    >
+                      {item.title}
                       <small>{item.label}</small>
                     </button>
                   ))}

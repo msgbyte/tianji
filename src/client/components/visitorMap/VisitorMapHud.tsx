@@ -1510,6 +1510,8 @@ export const VisitorMapHud: React.FC<VisitorMapHudProps> = React.memo(
           activeTab={dimTab}
           countryMap={countryMap}
           shareUrl={resolvedShareUrl}
+          withOpenFreeMap={useOpenFreeMapRef.current}
+          worldGeoJson={worldGeoJsonRef.current}
         />
       </div>
     );
