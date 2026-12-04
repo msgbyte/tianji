@@ -448,6 +448,99 @@ describe('VisitorMapHud', () => {
       expect(renderVisitorMapPoster).toHaveBeenCalledWith(
         expect.objectContaining({
           t: mockT,
+          options: expect.objectContaining({
+            viewMode: 'global',
+          }),
+        })
+      );
+    });
+  });
+
+  test('defaults share poster to standard global view and lets users toggle between Global and Current views', async () => {
+    const posterSpy = vi.mocked(renderVisitorMapPoster);
+    posterSpy.mockClear();
+
+    render(
+      <VisitorMapHud
+        data={sampleWebsiteData}
+        range="24h"
+        onRangeChange={vi.fn()}
+        live={true}
+        onLiveToggle={vi.fn()}
+      />
+    );
+
+    // Open share from global map -> defaults to standard global view
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+    const viewGroup = screen.getByRole('group', { name: 'Map View' });
+    const globalBtn = within(viewGroup).getByRole('button', {
+      name: /Global/i,
+    });
+    const currentBtn = within(viewGroup).getByRole('button', {
+      name: /Current/i,
+    });
+
+    expect(globalBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(currentBtn).toHaveAttribute('aria-pressed', 'false');
+
+    await waitFor(() => {
+      expect(posterSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          options: expect.objectContaining({
+            viewMode: 'global',
+          }),
+        })
+      );
+    });
+
+    // Switch to Current live view
+    fireEvent.click(currentBtn);
+    expect(currentBtn).toHaveAttribute('aria-pressed', 'true');
+
+    await waitFor(() => {
+      expect(posterSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          options: expect.objectContaining({
+            viewMode: 'current',
+          }),
+        })
+      );
+    });
+
+    // Close modal, lock onto a session node, and reopen share -> defaults to Current view
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByText('/docs/inicio'));
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+
+    const lockedViewGroup = screen.getByRole('group', { name: 'Map View' });
+    const lockedGlobalBtn = within(lockedViewGroup).getByRole('button', {
+      name: /Global/i,
+    });
+    const lockedCurrentBtn = within(lockedViewGroup).getByRole('button', {
+      name: /Current/i,
+    });
+    expect(lockedCurrentBtn).toHaveAttribute('aria-pressed', 'true');
+
+    await waitFor(() => {
+      expect(posterSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          options: expect.objectContaining({
+            viewMode: 'current',
+          }),
+        })
+      );
+    });
+
+    // Even when locked on a node, user can still switch to Standard Global view
+    fireEvent.click(lockedGlobalBtn);
+    expect(lockedGlobalBtn).toHaveAttribute('aria-pressed', 'true');
+
+    await waitFor(() => {
+      expect(posterSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          options: expect.objectContaining({
+            viewMode: 'global',
+          }),
         })
       );
     });
