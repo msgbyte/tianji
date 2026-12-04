@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import { t as defaultT } from '@i18next-toolkit/react';
-import type maplibregl from 'maplibre-gl';
+import maplibregl from 'maplibre-gl';
+import { buildIpdataMapStyle, buildNodesGeoJson } from './mapStyle';
 import type {
   PosterOptions,
   PosterRatio,
@@ -14,6 +15,377 @@ export const POSTER_DIMENSIONS: Record<PosterRatio, { w: number; h: number }> = 
   '4:3': { w: 1440, h: 1080 },
   '3:4': { w: 1080, h: 1440 },
 };
+
+const WORLD_TILE_SIZE = 512;
+const STANDARD_GLOBAL_CENTER_LNG = 0;
+const STANDARD_GLOBAL_CENTER_LAT = 18;
+// Small horizontal overscan prevents a 1px subpixel gap at ±180° when renderWorldCopies is false.
+const STANDARD_GLOBAL_EDGE_BLEED_CSS_PX = 2;
+const DEFAULT_GLOBAL_CAPTURE_TIMEOUT_MS = 10_000;
+const MAX_GLOBAL_SNAPSHOT_CACHE_ENTRIES = 6;
+
+export interface StandardGlobalFraming {
+  posterWidth: number;
+  posterHeight: number;
+  cssWidth: number;
+  cssHeight: number;
+  pixelRatio: number;
+  dstX: number;
+  dstY: number;
+  dstWidth: number;
+  dstHeight: number;
+  center: [number, number];
+  zoom: number;
+  fadeTopPx: number;
+  fadeBottomPx: number;
+}
+
+export interface GlobalMapSnapshot {
+  canvas: HTMLCanvasElement;
+  framing: StandardGlobalFraming;
+}
+
+export function computeStandardGlobalFraming(
+  ratio: PosterRatio
+): StandardGlobalFraming {
+  const dim = POSTER_DIMENSIONS[ratio] ?? POSTER_DIMENSIONS['16:9'];
+
+  if (ratio === '4:3') {
+    const cssWidth = 1152;
+    const cssHeight = 864;
+    return {
+      posterWidth: dim.w,
+      posterHeight: dim.h,
+      cssWidth,
+      cssHeight,
+      pixelRatio: 1.25,
+      dstX: 0,
+      dstY: 0,
+      dstWidth: dim.w,
+      dstHeight: dim.h,
+      center: [STANDARD_GLOBAL_CENTER_LNG, STANDARD_GLOBAL_CENTER_LAT],
+      zoom: Math.log2(
+        (cssWidth + STANDARD_GLOBAL_EDGE_BLEED_CSS_PX) / WORLD_TILE_SIZE
+      ),
+      fadeTopPx: 0,
+      fadeBottomPx: 0,
+    };
+  }
+
+  if (ratio === '3:4') {
+    // Web Mercator maps the full globe into a 1:1 square, so portrait posters place the
+    // full 360° world band across the open center stage between the top and bottom HUDs.
+    const cssWidth = 1080;
+    const cssHeight = 880;
+    return {
+      posterWidth: dim.w,
+      posterHeight: dim.h,
+      cssWidth,
+      cssHeight,
+      pixelRatio: 1,
+      dstX: 0,
+      dstY: 194,
+      dstWidth: dim.w,
+      dstHeight: cssHeight,
+      center: [STANDARD_GLOBAL_CENTER_LNG, STANDARD_GLOBAL_CENTER_LAT],
+      zoom: Math.log2(
+        (cssWidth + STANDARD_GLOBAL_EDGE_BLEED_CSS_PX) / WORLD_TILE_SIZE
+      ),
+      fadeTopPx: 80,
+      fadeBottomPx: 144,
+    };
+  }
+
+  const cssWidth = 1280;
+  const cssHeight = 720;
+  return {
+    posterWidth: dim.w,
+    posterHeight: dim.h,
+    cssWidth,
+    cssHeight,
+    pixelRatio: 1.5,
+    dstX: 0,
+    dstY: 0,
+    dstWidth: dim.w,
+    dstHeight: dim.h,
+    center: [STANDARD_GLOBAL_CENTER_LNG, STANDARD_GLOBAL_CENTER_LAT],
+    zoom: Math.log2(
+      (cssWidth + STANDARD_GLOBAL_EDGE_BLEED_CSS_PX) / WORLD_TILE_SIZE
+    ),
+    fadeTopPx: 0,
+    fadeBottomPx: 0,
+  };
+}
+
+function normalizeLongitude(lng: number): number {
+  if (lng >= -180 && lng <= 180) {
+    return lng;
+  }
+  const wrapped = ((((lng + 180) % 360) + 360) % 360) - 180;
+  return wrapped === -180 && lng > 0 ? 180 : wrapped;
+}
+
+function mercatorX(lng: number): number {
+  return (normalizeLongitude(lng) + 180) / 360;
+}
+
+function mercatorY(lat: number): number {
+  const clamped = Math.max(-85.051129, Math.min(85.051129, lat));
+  const rad = (clamped * Math.PI) / 180;
+  return 0.5 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / (2 * Math.PI);
+}
+
+export function projectPointOnStandardGlobal(
+  lng: number,
+  lat: number,
+  framing: StandardGlobalFraming
+): { x: number; y: number } {
+  const worldSize = WORLD_TILE_SIZE * Math.pow(2, framing.zoom);
+  const [centerLng, centerLat] = framing.center;
+  const cssX =
+    framing.cssWidth / 2 + (mercatorX(lng) - mercatorX(centerLng)) * worldSize;
+  const cssY =
+    framing.cssHeight / 2 + (mercatorY(lat) - mercatorY(centerLat)) * worldSize;
+  return {
+    x: framing.dstX + (cssX / framing.cssWidth) * framing.dstWidth,
+    y: framing.dstY + (cssY / framing.cssHeight) * framing.dstHeight,
+  };
+}
+
+export function buildGlobalSnapshotCacheKey(params: {
+  ratio: PosterRatio;
+  theme: VisitorMapTheme;
+  withOpenFreeMap: boolean;
+  selectedNodeId: string | null;
+  nodes: VisitorMapGeoNode[];
+}): string {
+  const { ratio, theme, withOpenFreeMap, selectedNodeId, nodes } = params;
+  const nodesSig = nodes
+    .map((n) => `${n.id}:${n.longitude}:${n.latitude}:${n.count}`)
+    .join('|');
+  return `${ratio}|${theme}|${withOpenFreeMap ? 'ofm' : 'geo'}|${selectedNodeId ?? ''}|${nodesSig}`;
+}
+
+export interface CaptureGlobalMapParams {
+  ratio: PosterRatio;
+  theme: VisitorMapTheme;
+  nodes: VisitorMapGeoNode[];
+  selectedNodeId: string | null;
+  withOpenFreeMap: boolean;
+  worldGeoJson?: GeoJSON.FeatureCollection | null;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export async function captureStandardGlobalMapCanvas(
+  params: CaptureGlobalMapParams
+): Promise<GlobalMapSnapshot | null> {
+  const {
+    ratio,
+    theme,
+    nodes,
+    selectedNodeId,
+    withOpenFreeMap,
+    worldGeoJson = null,
+    signal,
+    timeoutMs = DEFAULT_GLOBAL_CAPTURE_TIMEOUT_MS,
+  } = params;
+
+  if (typeof document === 'undefined' || signal?.aborted) {
+    return null;
+  }
+
+  const framing = computeStandardGlobalFraming(ratio);
+  const nodesGeoJson = buildNodesGeoJson(nodes, selectedNodeId);
+
+  let resolvedWorldGeoJson = worldGeoJson;
+  if (!withOpenFreeMap && !resolvedWorldGeoJson) {
+    try {
+      const res = await fetch('/datamaps.world.json', { signal });
+      resolvedWorldGeoJson = res.ok ? await res.json() : null;
+    } catch {
+      resolvedWorldGeoJson = null;
+    }
+    if (signal?.aborted || !resolvedWorldGeoJson) {
+      return null;
+    }
+  }
+
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  Object.assign(host.style, {
+    position: 'fixed',
+    left: '-10000px',
+    top: '0',
+    width: `${framing.cssWidth}px`,
+    height: `${framing.cssHeight}px`,
+    pointerEvents: 'none',
+    opacity: '0',
+    zIndex: '-1',
+    overflow: 'hidden',
+  });
+  document.body.appendChild(host);
+
+  let offscreenMap: maplibregl.Map;
+  try {
+    offscreenMap = new maplibregl.Map({
+      container: host,
+      style: buildIpdataMapStyle({
+        theme,
+        withOpenFreeMap,
+        nodesGeoJson,
+        worldGeoJson: resolvedWorldGeoJson,
+      }),
+      center: framing.center,
+      zoom: framing.zoom,
+      minZoom: 0,
+      maxZoom: 15,
+      bearing: 0,
+      pitch: 0,
+      renderWorldCopies: false,
+      interactive: false,
+      attributionControl: false,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+      fadeDuration: 0,
+      preserveDrawingBuffer: true,
+      pixelRatio: framing.pixelRatio,
+    });
+  } catch {
+    host.remove();
+    return null;
+  }
+
+  return await new Promise<GlobalMapSnapshot | null>((resolve) => {
+    let settled = false;
+    let cleaned = false;
+    let fellBack = false;
+    let fallingBack = false;
+
+    const destroyMap = () => {
+      if (cleaned) {
+        return;
+      }
+      cleaned = true;
+      try {
+        offscreenMap.remove();
+      } catch {
+        // Ignore teardown errors on partially initialized WebGL contexts
+      }
+      host.remove();
+    };
+
+    const finish = (
+      result: GlobalMapSnapshot | null,
+      deferDestroy = false
+    ) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.clearTimeout(timerId);
+      signal?.removeEventListener('abort', handleAbort);
+      if (deferDestroy) {
+        window.setTimeout(destroyMap, 0);
+      } else {
+        destroyMap();
+      }
+      resolve(result);
+    };
+
+    const handleAbort = () => {
+      finish(null, false);
+    };
+
+    const timerId = window.setTimeout(() => {
+      finish(null, false);
+    }, timeoutMs);
+
+    signal?.addEventListener('abort', handleAbort, { once: true });
+
+    offscreenMap.on('error', (ev: any) => {
+      if (settled || fellBack || !ev || ev.sourceId !== 'openmaptiles') {
+        return;
+      }
+      fellBack = true;
+      fallingBack = true;
+
+      const applyFallback = (geo: GeoJSON.FeatureCollection | null) => {
+        if (settled) {
+          return;
+        }
+        if (!geo) {
+          fallingBack = false;
+          finish(null, true);
+          return;
+        }
+        try {
+          offscreenMap.setStyle(
+            buildIpdataMapStyle({
+              theme,
+              withOpenFreeMap: false,
+              nodesGeoJson,
+              worldGeoJson: geo,
+            })
+          );
+          fallingBack = false;
+        } catch {
+          fallingBack = false;
+          finish(null, true);
+        }
+      };
+
+      if (resolvedWorldGeoJson) {
+        applyFallback(resolvedWorldGeoJson);
+        return;
+      }
+
+      fetch('/datamaps.world.json', { signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((geo) => applyFallback(geo))
+        .catch(() => {
+          fallingBack = false;
+          finish(null, false);
+        });
+    });
+
+    offscreenMap.on('idle', () => {
+      if (settled || fallingBack) {
+        return;
+      }
+      const srcCanvas = offscreenMap.getCanvas();
+      if (!srcCanvas || srcCanvas.width <= 0 || srcCanvas.height <= 0) {
+        finish(null, true);
+        return;
+      }
+
+      const snapshotCanvas = document.createElement('canvas');
+      snapshotCanvas.width = framing.dstWidth;
+      snapshotCanvas.height = framing.dstHeight;
+      const snapshotCtx = snapshotCanvas.getContext('2d');
+      if (!snapshotCtx) {
+        finish(null, true);
+        return;
+      }
+
+      try {
+        snapshotCtx.drawImage(
+          srcCanvas,
+          0,
+          0,
+          framing.dstWidth,
+          framing.dstHeight
+        );
+      } catch {
+        finish(null, true);
+        return;
+      }
+
+      finish({ canvas: snapshotCanvas, framing }, true);
+    });
+  });
+}
 
 export function maskIpAddress(ip: string | null | undefined, mask: boolean): string {
   if (!ip) {
@@ -158,13 +530,28 @@ export interface RenderPosterParams {
   countryMap: Record<string, string>;
   options: PosterOptions;
   t?: PosterTranslateFn;
+  withOpenFreeMap?: boolean;
+  worldGeoJson?: GeoJSON.FeatureCollection | null;
+  globalSnapshotCache?: Map<string, GlobalMapSnapshot>;
+  signal?: AbortSignal;
 }
 
 export async function renderVisitorMapPoster(
   params: RenderPosterParams
 ): Promise<{ blob: Blob; width: number; height: number }> {
-  const { map, data, theme, selectedNode, activeTab, countryMap, options } =
-    params;
+  const {
+    map,
+    data,
+    theme,
+    selectedNode,
+    activeTab,
+    countryMap,
+    options,
+    withOpenFreeMap = true,
+    worldGeoJson = null,
+    globalSnapshotCache,
+    signal,
+  } = params;
   const rawTranslate: PosterTranslateFn = params.t ?? defaultT;
   const t: PosterTranslateFn = (key, vars) => {
     const translated = rawTranslate(key, vars);
@@ -183,6 +570,7 @@ export async function renderVisitorMapPoster(
   const isDark = theme === 'dark';
   const isPortrait = options.ratio === '3:4';
   const isWeb = data.kind === 'website';
+  const viewMode = options.viewMode ?? 'global';
   const rangeLabel =
     data.range === 'live' ? t('Live').toUpperCase() : data.range.toUpperCase();
 
@@ -221,6 +609,43 @@ export async function renderVisitorMapPoster(
   const SANS = 'system-ui, -apple-system, "Segoe UI", sans-serif';
   const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 
+  let globalSnapshot: GlobalMapSnapshot | null = null;
+  if (viewMode === 'global') {
+    const cacheKey = buildGlobalSnapshotCacheKey({
+      ratio: options.ratio,
+      theme,
+      withOpenFreeMap,
+      selectedNodeId: selectedNode?.id ?? null,
+      nodes: data.nodes,
+    });
+    globalSnapshot = globalSnapshotCache?.get(cacheKey) ?? null;
+    if (!globalSnapshot) {
+      globalSnapshot = await captureStandardGlobalMapCanvas({
+        ratio: options.ratio,
+        theme,
+        nodes: data.nodes,
+        selectedNodeId: selectedNode?.id ?? null,
+        withOpenFreeMap,
+        worldGeoJson,
+        signal,
+      });
+      if (signal?.aborted) {
+        const abortError = new Error('Poster render aborted');
+        abortError.name = 'AbortError';
+        throw abortError;
+      }
+      if (globalSnapshot && globalSnapshotCache) {
+        if (globalSnapshotCache.size >= MAX_GLOBAL_SNAPSHOT_CACHE_ENTRIES) {
+          const oldestKey = globalSnapshotCache.keys().next().value;
+          if (oldestKey !== undefined) {
+            globalSnapshotCache.delete(oldestKey);
+          }
+        }
+        globalSnapshotCache.set(cacheKey, globalSnapshot);
+      }
+    }
+  }
+
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -232,19 +657,68 @@ export async function renderVisitorMapPoster(
   ctx.fillStyle = T.bg;
   ctx.fillRect(0, 0, W, H);
 
-  let cropX = 0;
-  let cropY = 0;
-  let cropW = 1;
-  let cropH = 1;
-  let dpr = 1;
+  let reticlePoint: { x: number; y: number } | null = null;
 
-  if (map) {
+  if (globalSnapshot) {
+    const { canvas: snapshotCanvas, framing } = globalSnapshot;
+    ctx.drawImage(
+      snapshotCanvas,
+      framing.dstX,
+      framing.dstY,
+      framing.dstWidth,
+      framing.dstHeight
+    );
+
+    if (framing.fadeTopPx > 0) {
+      const fadeTop = ctx.createLinearGradient(
+        0,
+        framing.dstY,
+        0,
+        framing.dstY + framing.fadeTopPx
+      );
+      fadeTop.addColorStop(0, `rgba(${T.scrimRgb}, 1)`);
+      fadeTop.addColorStop(1, `rgba(${T.scrimRgb}, 0)`);
+      ctx.fillStyle = fadeTop;
+      ctx.fillRect(0, framing.dstY, W, framing.fadeTopPx);
+    }
+
+    if (framing.fadeBottomPx > 0) {
+      const bottomEdge = framing.dstY + framing.dstHeight;
+      const fadeBottom = ctx.createLinearGradient(
+        0,
+        bottomEdge,
+        0,
+        bottomEdge - framing.fadeBottomPx
+      );
+      fadeBottom.addColorStop(0, `rgba(${T.scrimRgb}, 1)`);
+      fadeBottom.addColorStop(1, `rgba(${T.scrimRgb}, 0)`);
+      ctx.fillStyle = fadeBottom;
+      ctx.fillRect(
+        0,
+        bottomEdge - framing.fadeBottomPx,
+        W,
+        framing.fadeBottomPx
+      );
+    }
+
+    if (selectedNode) {
+      reticlePoint = projectPointOnStandardGlobal(
+        selectedNode.longitude,
+        selectedNode.latitude,
+        framing
+      );
+    }
+  } else if (map) {
     const srcCanvas = map.getCanvas();
     const sw = srcCanvas.width;
     const sh = srcCanvas.height;
     if (sw > 0 && sh > 0) {
       const srcRatio = sw / sh;
       const dstRatio = W / H;
+      let cropX = 0;
+      let cropY = 0;
+      let cropW = sw;
+      let cropH = sh;
       if (srcRatio > dstRatio) {
         cropW = sh * dstRatio;
         cropH = sh;
@@ -257,7 +731,18 @@ export async function renderVisitorMapPoster(
         cropY = (sh - cropH) / 2;
       }
       ctx.drawImage(srcCanvas, cropX, cropY, cropW, cropH, 0, 0, W, H);
-      dpr = sw / Math.max(1, map.getContainer().clientWidth);
+      const dpr = sw / Math.max(1, map.getContainer().clientWidth);
+
+      if (selectedNode && cropW > 1 && cropH > 1) {
+        const projected = map.project([
+          selectedNode.longitude,
+          selectedNode.latitude,
+        ]);
+        reticlePoint = {
+          x: ((projected.x * dpr - cropX) / cropW) * W,
+          y: ((projected.y * dpr - cropY) / cropH) * H,
+        };
+      }
     }
   }
 
@@ -277,10 +762,8 @@ export async function renderVisitorMapPoster(
   ctx.fillRect(0, H - botH, W, botH);
 
   // Precision crosshair reticle when a node is focused
-  if (selectedNode && map && cropW > 1 && cropH > 1) {
-    const projected = map.project([selectedNode.longitude, selectedNode.latitude]);
-    const px = ((projected.x * dpr - cropX) / cropW) * W;
-    const py = ((projected.y * dpr - cropY) / cropH) * H;
+  if (selectedNode && reticlePoint) {
+    const { x: px, y: py } = reticlePoint;
     if (px > 40 && px < W - 40 && py > 40 && py < H - 40) {
       ctx.save();
       ctx.strokeStyle = T.ok;

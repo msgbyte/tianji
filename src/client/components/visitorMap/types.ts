@@ -10,9 +10,11 @@ export type VisitorMapRhythmPoint = VisitorMapHudData['rhythm'][number];
 export type VisitorMapRange = VisitorMapHudData['range'];
 export type VisitorMapTheme = 'dark' | 'light';
 export type PosterRatio = '16:9' | '4:3' | '3:4';
+export type PosterViewMode = 'global' | 'current';
 
 export interface PosterOptions {
   ratio: PosterRatio;
+  viewMode?: PosterViewMode;
   maskIp: boolean;
   showFeed: boolean;
   showRhythm: boolean;
