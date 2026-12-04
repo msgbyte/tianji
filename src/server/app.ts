@@ -16,6 +16,7 @@ import { env } from './utils/env.js';
 import cors from 'cors';
 import { serverStatusRouter } from './router/serverStatus.js';
 import { logger } from './utils/logger.js';
+import { isDatabaseUnavailableError } from './utils/dbUrl.js';
 import { monitorRouter } from './router/monitor.js';
 import { healthRouter } from './router/health.js';
 import path from 'path';
@@ -200,7 +201,9 @@ app.use(((err, req, res, next) => {
   const status =
     Number.isInteger(err.status) && err.status >= 400 && err.status <= 599
       ? err.status
-      : 500;
+      : isDatabaseUnavailableError(err)
+        ? 503
+        : 500;
   // JSON parse messages can contain body excerpts; push tokens are credentials.
   logger.error(
     `[express] ${JSON.stringify({

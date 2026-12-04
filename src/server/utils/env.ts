@@ -71,6 +71,21 @@ export const env = {
   db: {
     url: process.env.DATABASE_URL,
     debug: checkEnvTrusty(process.env.DB_DEBUG),
+    connectionLimit: parsePositiveIntegerEnv(
+      process.env.PRISMA_CONNECTION_LIMIT,
+      20,
+      1000
+    ),
+    poolTimeout: parsePositiveIntegerEnv(
+      process.env.PRISMA_POOL_TIMEOUT,
+      20,
+      600
+    ),
+    connectTimeout: parsePositiveIntegerEnv(
+      process.env.PRISMA_CONNECT_TIMEOUT,
+      15,
+      600
+    ),
     transactionOptions: {
       maxWait: Number(process.env.PRISMA_TRANSACTION_MAX_WAIT) || 2000,
       timeout: Number(process.env.PRISMA_TRANSACTION_TIMEOUT) || 5000,
