@@ -83,9 +83,14 @@ RUN addgroup -g 1000 node \
 COPY --from=build /app/runtime /app/tianji
 COPY --from=reporter /app/reporter/tianji-reporter /usr/local/bin/tianji-reporter
 
+# Bound Rust/Tokio and libuv worker threads inside cgroup-constrained containers
+# so high-core hosts do not spawn hundreds of competing threads per pod.
+ENV TOKIO_WORKER_THREADS=4
+ENV UV_THREADPOOL_SIZE=4
+
 EXPOSE 12345
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-  CMD wget -qO- http://localhost:12345/health > /dev/null || exit 1
+  CMD wget -qO- http://localhost:12345/health?db > /dev/null || exit 1
 
 CMD ["sh", "./scripts/start-tianji-container.sh"]

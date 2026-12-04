@@ -1,5 +1,8 @@
 #!/bin/sh
 
+export TOKIO_WORKER_THREADS="${TOKIO_WORKER_THREADS:-4}"
+export UV_THREADPOOL_SIZE="${UV_THREADPOOL_SIZE:-4}"
+
 cd ./src/server || exit 1
 
 (
