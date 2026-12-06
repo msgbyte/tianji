@@ -449,4 +449,26 @@ describe('feed write permissions', () => {
     expect(mocks.prisma.feedChannel.create).not.toHaveBeenCalled();
     expect(mocks.prisma.feedChannel.update).not.toHaveBeenCalled();
   });
+
+  test('marks protected feed archive mutations with protect: true in OpenAPI metadata', async () => {
+    const { feedRouter } = await import('./index.js');
+    const procedures = feedRouter._def.procedures as Record<string, any>;
+
+    for (const [name, expectedPath] of [
+      ['archiveEvent', '/workspace/{workspaceId}/feed/{channelId}/{eventId}/archive'],
+      [
+        'unarchiveEvent',
+        '/workspace/{workspaceId}/feed/{channelId}/{eventId}/unarchive',
+      ],
+      [
+        'clearAllArchivedEvents',
+        '/workspace/{workspaceId}/feed/{channelId}/clearAllArchivedEvents',
+      ],
+    ] as const) {
+      expect(procedures[name]?._def?.meta?.openapi).toMatchObject({
+        protect: true,
+        path: expectedPath,
+      });
+    }
+  });
 });

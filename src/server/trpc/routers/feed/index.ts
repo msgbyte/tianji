@@ -610,7 +610,7 @@ export const feedRouter = router({
     }),
   archiveEvent: workspaceAdminProcedure
     .meta(
-      buildFeedPublicOpenapi({
+      buildFeedOpenapi({
         method: 'PATCH',
         path: '/{channelId}/{eventId}/archive',
       })
@@ -639,7 +639,7 @@ export const feedRouter = router({
     }),
   unarchiveEvent: workspaceWriteProcedure
     .meta(
-      buildFeedPublicOpenapi({
+      buildFeedOpenapi({
         method: 'PATCH',
         path: '/{channelId}/{eventId}/unarchive',
       })
@@ -668,7 +668,7 @@ export const feedRouter = router({
     }),
   clearAllArchivedEvents: workspaceAdminProcedure
     .meta(
-      buildFeedPublicOpenapi({
+      buildFeedOpenapi({
         method: 'PATCH',
         path: '/{channelId}/clearAllArchivedEvents',
       })
