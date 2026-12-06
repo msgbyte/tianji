@@ -121,34 +121,28 @@ const rateLimit = middleware(async (opts) => {
 
 export const publicProcedure = t.procedure.use(prom).use(rateLimit);
 
-const isUser = middleware(async (opts) => {
+export async function resolveAuthUser(ctx: Context): Promise<{
+  id: string;
+  username?: string | null;
+  role: string;
+} | null> {
   // auth with token
-  const token = opts.ctx.token;
+  const token = ctx.token;
 
   if (token) {
     if (token.startsWith('sk_')) {
       // auth with api key
       const user = await verifyUserApiKey(token);
 
-      return opts.next({
-        ctx: {
-          user: {
-            id: user.id,
-            username: user.username,
-            role: user.role,
-          },
-        },
-      });
+      return {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+      };
     } else {
       // auth with jwt
       try {
-        const user = jwtVerify(token);
-
-        return opts.next({
-          ctx: {
-            user,
-          },
-        });
+        return jwtVerify(token);
       } catch (err) {
         throw new TRPCError({ code: 'UNAUTHORIZED', message: 'TokenInvalid' });
       }
@@ -156,17 +150,26 @@ const isUser = middleware(async (opts) => {
   }
 
   // auth with session
-  const req = opts.ctx.req;
+  const req = ctx.req;
   const session = await getSession(req, authConfig);
 
-  if (session) {
+  if (session?.user?.id) {
+    return {
+      id: session.user.id,
+      username: session.user.name,
+      role: SYSTEM_ROLES.user,
+    };
+  }
+
+  return null;
+}
+
+const isUser = middleware(async (opts) => {
+  const user = await resolveAuthUser(opts.ctx);
+  if (user) {
     return opts.next({
       ctx: {
-        user: {
-          id: session.user?.id,
-          username: session.user?.name,
-          role: SYSTEM_ROLES.user,
-        },
+        user,
       },
     });
   }

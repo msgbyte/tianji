@@ -105,17 +105,25 @@ export const ServerCard: React.FC<ServerCardProps> = React.memo(
               )}
             </div>
           </CardTitle>
-          <div className="text-muted-foreground truncate text-sm">
-            {server.hostname}
-            {server.payload?.country && (
-              <SimpleTooltip content={server.payload?.ip}>
-                <div className="text-muted-foreground ml-1">
-                  (
-                  <CountryName country={server.payload?.country} />)
-                </div>
-              </SimpleTooltip>
-            )}
-          </div>
+          {(server.hostname || server.payload?.country) && (
+            <div className="text-muted-foreground truncate text-sm">
+              {server.hostname}
+              {server.payload?.country &&
+                (server.payload?.ip ? (
+                  <SimpleTooltip content={server.payload.ip}>
+                    <div className="text-muted-foreground ml-1 inline-block">
+                      (
+                      <CountryName country={server.payload.country} />)
+                    </div>
+                  </SimpleTooltip>
+                ) : (
+                  <div className="text-muted-foreground ml-1 inline-block">
+                    (
+                    <CountryName country={server.payload.country} />)
+                  </div>
+                ))}
+            </div>
+          )}
         </CardHeader>
 
         <CardContent className="space-y-4">

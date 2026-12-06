@@ -12,11 +12,12 @@ import { ServerStatusInfo } from '../../../../types';
 interface StatusItemServerProps {
   name: string;
   workspaceId: string;
+  slug: string;
   showDetail?: boolean;
 }
 
 export const StatusItemServer: React.FC<StatusItemServerProps> = React.memo(
-  ({ name, workspaceId, showDetail = true }) => {
+  ({ name, workspaceId, slug, showDetail = true }) => {
     const { t } = useTranslation();
     const updateLastUpdatedAt = useStatusPageStore(
       (s) => s.updateLastUpdatedAt
@@ -26,6 +27,7 @@ export const StatusItemServer: React.FC<StatusItemServerProps> = React.memo(
       trpc.serverStatus.publicInfo.useQuery(
         {
           workspaceId,
+          slug,
           serverNames: [name],
         },
         {

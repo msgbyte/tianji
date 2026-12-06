@@ -81,6 +81,7 @@ export const StatusPageBody: React.FC<StatusPageBodyProps> = React.memo(
                       <StatusItemServer
                         name={item.id}
                         workspaceId={props.workspaceId}
+                        slug={info.slug}
                         showDetail={item.showDetail ?? true}
                       />
                     </React.Fragment>

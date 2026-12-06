@@ -136,6 +136,7 @@ export const StatusPageHeader: React.FC<StatusPageHeaderProps> = React.memo(
           ? trpcUtils.serverStatus.publicInfo
               .fetch({
                 workspaceId,
+                slug: info.slug,
                 serverNames: serverContexts.map((ctx) => ctx.id),
               })
               .then((serverMap) => {
