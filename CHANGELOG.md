@@ -1,5 +1,13 @@
 
 
+## [2.2.2](https://github.com/msgbyte/tianji/compare/v2.2.1...v2.2.2) (2026-12-06)
+
+### Bug Fixes
+
+* **auth:** prevent username enumeration and return 401 on login failure ([f1597b8](https://github.com/msgbyte/tianji/commit/f1597b8ba171fc6d9b73c077c4241033d05bb0b2))
+* **openapi:** mark protected feed archive mutations as protected ([bb78ce8](https://github.com/msgbyte/tianji/commit/bb78ce82e050511739e5139d4e9c1929bf57bf98))
+* **security:** authorize and scope serverStatus.publicInfo reads ([e43edc6](https://github.com/msgbyte/tianji/commit/e43edc6cff0657fc705efe7505ad89bade98eeaa))
+
 ## [2.2.1](https://github.com/msgbyte/tianji/compare/v2.2.0...v2.2.1) (2026-12-04)
 
 ### Features
