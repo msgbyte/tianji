@@ -58,6 +58,10 @@ export const MonitorTimeSeriesChart: React.FC<MonitorTimeSeriesChartProps> =
     } = props;
     const { colors } = useTheme();
     const gradientId = React.useId().replace(/:/g, '');
+    const barSize =
+      data.length <= 1
+        ? 12
+        : Math.max(4, Math.min(12, Math.floor(320 / data.length)));
 
     const commonChildren = (
       <>
@@ -111,6 +115,8 @@ export const MonitorTimeSeriesChart: React.FC<MonitorTimeSeriesChartProps> =
             {commonChildren}
             <Bar
               dataKey="value"
+              barSize={barSize}
+              maxBarSize={14}
               fill={colors.chart.monitor}
               radius={[2, 2, 0, 0]}
               isAnimationActive={false}

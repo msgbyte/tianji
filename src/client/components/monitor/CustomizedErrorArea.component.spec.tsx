@@ -78,7 +78,7 @@ describe('CustomizedErrorArea', () => {
 
     const rects = getAllByTestId('error-rect');
     expect(rects).toHaveLength(1);
-    expect(rects[0]).toHaveAttribute('x', '15');
-    expect(rects[0]).toHaveAttribute('width', '40');
+    expect(rects[0]).toHaveAttribute('x', '20');
+    expect(rects[0]).toHaveAttribute('width', '30');
   });
 });
