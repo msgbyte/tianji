@@ -1,35 +1,19 @@
 import { Select } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
-import { get, takeRight, uniqBy } from 'lodash-es';
+import { takeRight, uniqBy } from 'lodash-es';
 import React, { useState, useMemo } from 'react';
 import { useSocketSubscribeList } from '../../api/socketio';
 import { trpc } from '../../api/trpc';
 import { useCurrentWorkspaceId } from '../../store/user';
-import { getMonitorProvider, getProviderDisplay } from './provider';
-import { t, useTranslation } from '@i18next-toolkit/react';
+import { getMonitorProvider } from './provider';
+import { useTranslation } from '@i18next-toolkit/react';
 import {
-  ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from '../ui/chart';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Customized,
-  Rectangle,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { useTheme } from '@/hooks/useTheme';
-import { CustomizedErrorArea } from './CustomizedErrorArea';
-
-const chartConfig = {
-  value: {
-    label: <span className="text-sm font-bold">{t('Result')}</span>,
-  },
-} satisfies ChartConfig;
+  MonitorChartType,
+  updateMonitorChartType,
+  useSettingsStore,
+} from '@/store/settings';
+import { ChartTypeSelection } from '../insights/ChartTypeSelection';
+import { MonitorTimeSeriesChart } from './MonitorTimeSeriesChart';
 
 export const MonitorDataChart: React.FC<{ monitorId: string }> = React.memo(
   (props) => {
@@ -37,7 +21,9 @@ export const MonitorDataChart: React.FC<{ monitorId: string }> = React.memo(
     const workspaceId = useCurrentWorkspaceId();
     const { monitorId } = props;
     const [rangeType, setRangeType] = useState('recent');
-    const { colors } = useTheme();
+    const monitorChartType = useSettingsStore(
+      (state) => state.monitorChartType
+    );
     const subscribedDataList = useSocketSubscribeList(
       'onMonitorReceiveNewData',
       {
@@ -106,7 +92,13 @@ export const MonitorDataChart: React.FC<{ monitorId: string }> = React.memo(
 
     return (
       <div>
-        <div className="mb-4 text-right">
+        <div className="mb-4 flex items-center justify-end gap-2">
+          <ChartTypeSelection
+            className="h-7 w-[56px]"
+            value={monitorChartType}
+            options={['area', 'line', 'bar']}
+            onChange={(val) => updateMonitorChartType(val as MonitorChartType)}
+          />
           <Select
             className="w-20 text-center"
             size="small"
@@ -121,76 +113,17 @@ export const MonitorDataChart: React.FC<{ monitorId: string }> = React.memo(
           </Select>
         </div>
 
-        <ChartContainer className="h-[200px] w-full" config={chartConfig}>
-          <AreaChart
-            data={data}
-            margin={{ top: 10, right: 0, left: 0, bottom: 0 }}
-          >
-            <defs>
-              <linearGradient id="color" x1="0" y1="0" x2="0" y2="1">
-                <stop
-                  offset="5%"
-                  stopColor={colors.chart.monitor}
-                  stopOpacity={0.3}
-                />
-                <stop
-                  offset="95%"
-                  stopColor={colors.chart.monitor}
-                  stopOpacity={0}
-                />
-              </linearGradient>
-            </defs>
-            <XAxis
-              dataKey="time"
-              type="number"
-              domain={['dataMin', 'dataMax']}
-              tickFormatter={(date) =>
-                dayjs(date).format(rangeType === '1w' ? 'MM-DD HH:mm' : 'HH:mm')
-              }
-            />
-            <YAxis
-              mirror
-              domain={[isTrendingMode ? 'dataMin' : 0, 'dataMax']}
-            />
-            <CartesianGrid vertical={false} />
-            <ChartTooltip
-              labelFormatter={(label, payload) =>
-                dayjs(get(payload, [0, 'payload', 'time'])).format(
-                  'YYYY-MM-DD HH:mm:ss'
-                )
-              }
-              formatter={(value, defaultText, item, index, payload) => {
-                if (typeof value !== 'number') {
-                  return defaultText;
-                }
-                const { name, text } = getProviderDisplay(
-                  Number(value),
-                  providerInfo
-                );
-
-                return (
-                  <div>
-                    <span className="mr-2">{name}:</span>
-                    <span>{text}</span>
-                  </div>
-                );
-              }}
-              content={<ChartTooltipContent />}
-            />
-
-            <Customized component={CustomizedErrorArea} />
-
-            <Area
-              type="monotone"
-              dataKey="value"
-              stroke={colors.chart.monitor}
-              fillOpacity={1}
-              fill="url(#color)"
-              strokeWidth={2}
-              isAnimationActive={false}
-            />
-          </AreaChart>
-        </ChartContainer>
+        <MonitorTimeSeriesChart
+          className="h-[200px] w-full"
+          data={data}
+          providerInfo={providerInfo}
+          isTrendingMode={isTrendingMode}
+          chartType={monitorChartType}
+          mirrorYAxis={true}
+          xTickFormatter={(date) =>
+            dayjs(date).format(rangeType === '1w' ? 'MM-DD HH:mm' : 'HH:mm')
+          }
+        />
       </div>
     );
   }

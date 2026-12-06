@@ -8,10 +8,40 @@ export const CustomizedErrorArea: React.FC = (props) => {
   const { colors } = useTheme();
   const y = get(props, 'offset.top', 10);
   const height = get(props, 'offset.height', 160);
-  const points = get(props, 'formattedGraphicalItems.0.props.points', []) as {
-    x: number;
-    y: number | null;
-  }[];
+  const rawPoints = get(props, 'formattedGraphicalItems.0.props.points') as
+    | {
+        x: number;
+        y: number | null;
+      }[]
+    | undefined;
+  const rawBars = get(props, 'formattedGraphicalItems.0.props.data') as
+    | {
+        x: number;
+        y: number | null;
+        width?: number;
+        value?: number | [number, number | null] | null;
+      }[]
+    | undefined;
+
+  const points = useMemo(() => {
+    if (Array.isArray(rawPoints) && rawPoints.length > 0) {
+      return rawPoints;
+    }
+
+    if (Array.isArray(rawBars) && rawBars.length > 0) {
+      return rawBars.map((bar) => {
+        const hasValue = Array.isArray(bar.value)
+          ? bar.value[1] !== null && bar.value[1] !== undefined
+          : bar.value !== null && bar.value !== undefined;
+        return {
+          x: bar.x + (bar.width ?? 0) / 2,
+          y: hasValue ? bar.y : null,
+        };
+      });
+    }
+
+    return [];
+  }, [rawPoints, rawBars]);
 
   const errorArea = useMemo(() => {
     const _errorArea: { x: number; width: number }[] = [];

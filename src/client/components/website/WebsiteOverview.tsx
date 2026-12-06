@@ -15,8 +15,13 @@ import { MonitorHealthBar } from '../monitor/MonitorHealthBar';
 import { AppRouterOutput, trpc } from '../../api/trpc';
 import { getUserTimezone } from '../../api/model/user';
 import { useGlobalStateStore } from '../../store/global';
+import {
+  updateOverviewChartType,
+  useSettingsStore,
+} from '../../store/settings';
 import { useTranslation } from '@i18next-toolkit/react';
 import { TimeEventChart } from '../chart/TimeEventChart';
+import { ChartTypeSelection } from '../insights/ChartTypeSelection';
 import { Link } from '@tanstack/react-router';
 import { LoadingView } from '../LoadingView';
 import { toast } from 'sonner';
@@ -34,6 +39,9 @@ export const WebsiteOverview: React.FC<{
   const queryClient = useQueryClient();
   const showPreviousPeriod = useGlobalStateStore(
     (state) => state.showPreviousPeriod
+  );
+  const overviewChartType = useSettingsStore(
+    (state) => state.overviewChartType
   );
 
   const { data: chartData = [], isLoading: isLoadingPageview } =
@@ -194,12 +202,22 @@ export const WebsiteOverview: React.FC<{
       {stats && <MetricsBar stats={stats} />}
       <div className="dashboard-grid">
         <section className="dashboard-panel dashboard-chart-panel">
-          <h2>{t('Traffic over time')}</h2>
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className="!mb-0">{t('Traffic over time')}</h2>
+            <ChartTypeSelection
+              className="h-8 w-[60px]"
+              value={overviewChartType}
+              options={['area', 'line', 'bar']}
+              onChange={updateOverviewChartType}
+            />
+          </div>
           <div className="dashboard-chart-frame">
             <TimeEventChart
               className="dashboard-chart absolute inset-0 aspect-auto h-full w-full"
               data={chartData}
               unit={unit}
+              chartType={overviewChartType}
+              barStacked={false}
               chartConfig={{
                 pv: { label: t('Page views'), color: '#0d9488' },
                 uv: { label: t('Visitors'), color: '#94a3b8' },

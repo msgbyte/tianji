@@ -1,34 +1,12 @@
 import dayjs from 'dayjs';
-import { get } from 'lodash-es';
 import React, { useMemo } from 'react';
 import { trpc } from '../../api/trpc';
-import { getMonitorProvider, getProviderDisplay } from './provider';
-import { t, useTranslation } from '@i18next-toolkit/react';
-import {
-  ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from '../ui/chart';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Customized,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { useTheme } from '@/hooks/useTheme';
-import { CustomizedErrorArea } from './CustomizedErrorArea';
+import { getMonitorProvider } from './provider';
 import { refetchInterval } from './StatusPage/const';
 import { useWatch } from '@/hooks/useWatch';
 import { useStatusPageStore } from './StatusPage/store';
-
-const chartConfig = {
-  value: {
-    label: <span className="text-sm font-bold">{t('Result')}</span>,
-  },
-} satisfies ChartConfig;
+import { useSettingsStore } from '@/store/settings';
+import { MonitorTimeSeriesChart } from './MonitorTimeSeriesChart';
 
 interface MonitorPublicDataChartProps {
   workspaceId: string;
@@ -39,7 +17,9 @@ interface MonitorPublicDataChartProps {
 export const MonitorPublicDataChart: React.FC<MonitorPublicDataChartProps> =
   React.memo((props) => {
     const { workspaceId, monitorId } = props;
-    const { colors } = useTheme();
+    const monitorChartType = useSettingsStore(
+      (state) => state.monitorChartType
+    );
     const updateLastUpdatedAt = useStatusPageStore(
       (state) => state.updateLastUpdatedAt
     );
@@ -90,71 +70,14 @@ export const MonitorPublicDataChart: React.FC<MonitorPublicDataChartProps> =
 
     return (
       <div>
-        <ChartContainer className="h-[120px] w-full" config={chartConfig}>
-          <AreaChart
-            data={data}
-            margin={{ top: 10, right: 0, left: 0, bottom: 0 }}
-          >
-            <defs>
-              <linearGradient id="color" x1="0" y1="0" x2="0" y2="1">
-                <stop
-                  offset="5%"
-                  stopColor={colors.chart.monitor}
-                  stopOpacity={0.3}
-                />
-                <stop
-                  offset="95%"
-                  stopColor={colors.chart.monitor}
-                  stopOpacity={0}
-                />
-              </linearGradient>
-            </defs>
-            <XAxis
-              dataKey="time"
-              type="number"
-              domain={['dataMin', 'dataMax']}
-              tickFormatter={(date) => dayjs(date).format('HH:mm')}
-            />
-            <YAxis domain={[isTrendingMode ? 'dataMin' : 0, 'dataMax']} />
-            <CartesianGrid vertical={false} />
-            <ChartTooltip
-              labelFormatter={(label, payload) =>
-                dayjs(get(payload, [0, 'payload', 'time'])).format(
-                  'YYYY-MM-DD HH:mm:ss'
-                )
-              }
-              formatter={(value, defaultText, item, index, payload) => {
-                if (typeof value !== 'number') {
-                  return defaultText;
-                }
-                const { name, text } = getProviderDisplay(
-                  Number(value),
-                  providerInfo
-                );
-
-                return (
-                  <div>
-                    <span className="mr-2">{name}:</span>
-                    <span>{text}</span>
-                  </div>
-                );
-              }}
-              content={<ChartTooltipContent />}
-            />
-
-            <Customized component={CustomizedErrorArea} />
-
-            <Area
-              type="monotone"
-              dataKey="value"
-              stroke={colors.chart.monitor}
-              fillOpacity={1}
-              fill="url(#color)"
-              strokeWidth={2}
-              isAnimationActive={false}
-            />
-          </AreaChart>
-        </ChartContainer>
+        <MonitorTimeSeriesChart
+          className="h-[120px] w-full"
+          data={data}
+          providerInfo={providerInfo}
+          isTrendingMode={isTrendingMode}
+          chartType={monitorChartType}
+          xTickFormatter={(date) => dayjs(date).format('HH:mm')}
+        />
       </div>
     );
   });

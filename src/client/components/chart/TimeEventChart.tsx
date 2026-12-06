@@ -51,6 +51,7 @@ export interface TimeEventChartProps {
   drawGradientArea?: boolean;
   drawDashLine?: boolean;
   chartType?: TimeEventChartType;
+  barStacked?: boolean;
   isTrendingMode?: boolean;
   showDifference?: boolean;
   hideLegend?: boolean;
@@ -67,6 +68,7 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
       drawDashLine = true,
       chartConfig = defaultChartConfig,
       chartType = 'area',
+      barStacked = true,
       isTrendingMode = false,
       showDifference = false,
       hideLegend = false,
@@ -113,7 +115,7 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
           unit={props.unit}
           yAxisDomain={yAxisDomain}
           chartConfig={chartConfig}
-          stacked={true}
+          stacked={barStacked}
           isTrendingMode={isTrendingMode}
           showDifference={showDifference}
           hideLegend={hideLegend}
