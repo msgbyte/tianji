@@ -10,6 +10,11 @@ import { logger } from '../utils/logger.js';
 import { promUserCounter } from '../utils/prometheus/client.js';
 import { env } from '../utils/env.js';
 
+// Precomputed cost-10 bcrypt hash used when a username is not found so
+// authentication performs equivalent work regardless of account existence.
+const DUMMY_PASSWORD_HASH =
+  '$2a$10$SIyHbe7EOjJLUOdn3oGpCudB7ay4Gv72qzb.P.MKf6MKBXW9WHqO2';
+
 async function hashPassword(password: string) {
   return await bcryptjs.hash(password, 10);
 }
@@ -247,13 +252,15 @@ export async function authUser(username: string, password: string) {
     select: { ...createUserSelect, password: true },
   });
 
-  if (!user) {
-    throw new Error('User not existed');
-  }
-
-  const checkPassword = await comparePassword(password, user.password);
-  if (!checkPassword) {
-    throw new Error('Password incorrected');
+  const checkPassword = await comparePassword(
+    password,
+    user?.password || DUMMY_PASSWORD_HASH
+  );
+  if (!user || !checkPassword) {
+    throw new TRPCError({
+      code: 'UNAUTHORIZED',
+      message: 'Invalid credentials',
+    });
   }
 
   delete (user as any)['password'];

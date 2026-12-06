@@ -13,6 +13,7 @@ import type {
   AdapterSession,
   AdapterUser,
 } from '@auth/core/adapters';
+import { TRPCError } from '@trpc/server';
 import { authUser, createUserWithAuthjs } from './user.js';
 import { createTransport } from 'nodemailer';
 import { Theme } from '@auth/core/types';
@@ -46,19 +47,20 @@ export const authConfig: Omit<AuthConfig, 'raw'> = {
         password: { label: 'Password', type: 'password' },
       },
       authorize: async (credentials) => {
-        const user = await authUser(
-          String(credentials.username),
-          String(credentials.password)
-        );
+        try {
+          const user = await authUser(
+            String(credentials.username),
+            String(credentials.password)
+          );
 
-        if (!user) {
-          // No user found, so this is their first attempt to login
-          // meaning this is also the place you could do registration
-          throw new Error('User not found.');
+          // return user object with the their profile data
+          return toAdapterUser(user);
+        } catch (err) {
+          if (err instanceof TRPCError && err.code === 'UNAUTHORIZED') {
+            return null;
+          }
+          throw err;
         }
-
-        // return user object with the their profile data
-        return toAdapterUser(user);
       },
     }),
     env.auth.provider.includes('email') &&

@@ -1,6 +1,8 @@
+import { TRPCError } from '@trpc/server';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  authUser: vi.fn(),
   authUserWithToken: vi.fn(),
   createAuditLog: vi.fn(),
   createUser: vi.fn(),
@@ -9,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../model/user.js', () => ({
-  authUser: vi.fn(),
+  authUser: mocks.authUser,
   authUserWithToken: mocks.authUserWithToken,
   changeUserPassword: vi.fn(),
   createAdminUser: vi.fn(),
@@ -82,4 +84,29 @@ test('records token login and registration without exposing credentials', async 
       input: { username: 'user' },
     })
   );
+});
+
+test('propagates UNAUTHORIZED without distinguishing account existence on user.login', async () => {
+  mocks.authUser.mockRejectedValue(
+    new TRPCError({
+      code: 'UNAUTHORIZED',
+      message: 'Invalid credentials',
+    })
+  );
+
+  const caller = userRouter.createCaller({
+    token: '',
+    timezone: 'utc',
+    language: 'en',
+    req: {} as any,
+    origin: '',
+  });
+
+  await expect(
+    caller.login({ username: 'admin', password: 'wrong-password' })
+  ).rejects.toMatchObject({
+    code: 'UNAUTHORIZED',
+    message: 'Invalid credentials',
+  });
+  expect(mocks.createAuditLog).not.toHaveBeenCalled();
 });
