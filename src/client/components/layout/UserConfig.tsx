@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { useEvent } from '@/hooks/useEvent';
+import { useKeyboardFocusReturn } from '@/hooks/useKeyboardFocusReturn';
 import { updateColorScheme, useSettingsStore } from '@/store/settings';
 import {
   changeUserCurrentWorkspace,
@@ -71,7 +72,15 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
   const workspaceId = useCurrentWorkspaceId();
   const currentWorkspace = useCurrentWorkspace();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const openingNewWorkspaceDialogRef = useRef(false);
   const [showNewWorkspaceDialog, setShowNewWorkspaceDialog] = useState(false);
+  const { triggerProps, contentProps } = useKeyboardFocusReturn(triggerRef, {
+    shouldSkipRestore: () => {
+      const openingDialog = openingNewWorkspaceDialogRef.current;
+      openingNewWorkspaceDialogRef.current = false;
+      return openingDialog;
+    },
+  });
   const switchWorkspaceMutation = trpc.workspace.switch.useMutation({
     onSuccess: (userInfo) => {
       setUserInfo(userInfo);
@@ -134,6 +143,7 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
             variant="ghost"
             aria-label={t('Workspace and account menu')}
             title={`${currentWorkspace.name} · ${nickname}`}
+            {...triggerProps}
             className={cn(
               'data-[state=open]:bg-accent h-auto w-full justify-start gap-2.5 px-2 py-2 text-left',
               props.isCollapsed && 'justify-center px-0'
@@ -161,9 +171,7 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
 
         <DropdownMenuContent
           container={props.menuPortalContainer}
-          onCloseAutoFocus={(event) => {
-            if (showNewWorkspaceDialog) event.preventDefault();
-          }}
+          {...contentProps}
           side="top"
           align="start"
           sideOffset={8}
@@ -227,7 +235,10 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
           </DropdownMenuSub>
           <DropdownMenuItem
             className={rowClass}
-            onSelect={() => setShowNewWorkspaceDialog(true)}
+            onSelect={() => {
+              openingNewWorkspaceDialogRef.current = true;
+              setShowNewWorkspaceDialog(true);
+            }}
           >
             <LuPlus className={iconClass} aria-hidden />
             {t('Create Workspace')}

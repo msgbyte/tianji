@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Sheet,
   SheetContent,
@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/popover';
 import { useRouterState } from '@tanstack/react-router';
 import { useWatch } from '@/hooks/useWatch';
+import { useKeyboardFocusReturn } from '@/hooks/useKeyboardFocusReturn';
 import { useGlobalEventSubscribe } from '@/utils/event';
 import { useTranslation } from '@i18next-toolkit/react';
 import { LayoutProps } from './types';
@@ -27,6 +28,8 @@ export const ResourceSelector: React.FC<
     Pick<LayoutProps, 'resources'> & { mobile?: boolean }
 > = React.memo(({ renderList, resources = [], mobile = false }) => {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const { triggerProps, contentProps } = useKeyboardFocusReturn(triggerRef);
   const href = useRouterState({ select: (state) => state.location.href });
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -37,8 +40,10 @@ export const ResourceSelector: React.FC<
   useGlobalEventSubscribe('commonListSelected', () => setOpen(false));
   const trigger = (
     <Button
+      ref={triggerRef}
       variant="ghost"
       size="sm"
+      {...triggerProps}
       className="max-w-full gap-2.5 px-2 text-sm md:max-w-80"
       aria-label={t('Select resource')}
       title={selected?.title ?? t('Select resource')}
@@ -63,6 +68,7 @@ export const ResourceSelector: React.FC<
           <SheetTrigger asChild>{trigger}</SheetTrigger>
           <SheetContent
             side="left"
+            {...contentProps}
             className="workspace-shell workspace-resource-sheet w-[320px] max-w-[90vw] p-0 pt-12"
             aria-describedby={undefined}
           >
@@ -82,6 +88,7 @@ export const ResourceSelector: React.FC<
             side="bottom"
             sideOffset={8}
             collisionPadding={12}
+            {...contentProps}
             className="workspace-shell workspace-resource-popover w-[320px] max-w-[calc(100vw-24px)] p-0"
             aria-label={t('Resources')}
           >

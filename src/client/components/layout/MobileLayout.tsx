@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { LuMenu } from 'react-icons/lu';
 import { useTranslation } from '@i18next-toolkit/react';
 import { useRouterState, Outlet } from '@tanstack/react-router';
@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { CommandPanel } from '@/components/CommandPanel';
 import { useWatch } from '@/hooks/useWatch';
+import { useKeyboardFocusReturn } from '@/hooks/useKeyboardFocusReturn';
 import { LayoutProps } from './types';
 import { ResourceSelector } from './Menu';
 import { SelectedResourceTitleProvider } from './selectedResource';
@@ -21,6 +22,9 @@ import { AIPanel } from '../ai/AIPanel';
 export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const navTriggerRef = useRef<HTMLButtonElement>(null);
+  const { triggerProps: navTriggerProps, contentProps: navContentProps } =
+    useKeyboardFocusReturn(navTriggerRef);
   const [menuPortalContainer, setMenuPortalContainer] =
     useState<HTMLDivElement | null>(null);
   const href = useRouterState({ select: (state) => state.location.href });
@@ -34,9 +38,11 @@ export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>
             <Button
+              ref={navTriggerRef}
               variant="ghost"
               size="icon"
               aria-label={t('Open navigation')}
+              {...navTriggerProps}
             >
               <LuMenu size={20} />
             </Button>
@@ -44,6 +50,7 @@ export const MobileLayout: React.FC<LayoutProps> = React.memo((props) => {
           <SheetContent
             ref={setMenuPortalContainer}
             side="left"
+            {...navContentProps}
             className="workspace-shell workspace-mobile-nav w-[280px] max-w-[90vw] p-0"
             aria-describedby={undefined}
           >

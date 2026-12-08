@@ -3,6 +3,7 @@ import { useTranslation } from '@i18next-toolkit/react';
 import { trpc } from '@/api/trpc';
 import { setUserInfo } from '@/store/user';
 import { useEventWithLoading } from '@/hooks/useEvent';
+import { useKeyboardFocusReturn } from '@/hooks/useKeyboardFocusReturn';
 import { showErrorToast } from '@/utils/error';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -24,6 +25,9 @@ export const CreateWorkspaceDialog: React.FC<{
   const { t } = useTranslation();
   const nameId = useId();
   const [name, setName] = useState('');
+  const { contentProps } = useKeyboardFocusReturn(returnFocusRef, {
+    defaultRestore: true,
+  });
   const createWorkspaceMutation = trpc.workspace.create.useMutation({
     onSuccess: setUserInfo,
   });
@@ -38,12 +42,7 @@ export const CreateWorkspaceDialog: React.FC<{
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          returnFocusRef.current?.focus();
-        }}
-      >
+      <DialogContent {...contentProps}>
         <DialogHeader>
           <DialogTitle>{t('Create Workspace')}</DialogTitle>
           <DialogDescription>
