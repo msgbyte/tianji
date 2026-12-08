@@ -1,4 +1,4 @@
-import { ROLES } from '@tianji/shared';
+import { ROLES, resolveScopedWorkspaceRole } from '@tianji/shared';
 import {
   router,
   workspaceAdminProcedure,
@@ -42,13 +42,18 @@ export const notificationRouter = router({
   all: workspaceProcedure.query(async ({ input, ctx }) => {
     const workspaceId = input.workspaceId;
     const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
+    const effectiveRole = resolveScopedWorkspaceRole(
+      workspaceId,
+      workspaceUser?.role,
+      ctx.user
+    );
     const notifications = await prisma.notification.findMany({
       where: {
         workspaceId,
       },
     });
 
-    if (canViewNotificationSecrets(workspaceUser?.role)) {
+    if (canViewNotificationSecrets(effectiveRole ?? undefined)) {
       return notifications;
     }
 

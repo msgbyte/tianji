@@ -1,6 +1,11 @@
 import { WorkspaceAuditLogType } from '@prisma/client';
 import { TRPCError } from '@trpc/server';
-import { ROLES } from '@tianji/shared';
+import {
+  ROLES,
+  hasWriteLevelApiKeyRole,
+  resolveScopedWorkspaceRole,
+  type ApiKeyAuthScope,
+} from '@tianji/shared';
 import { z } from 'zod';
 import { createAuditLog } from '../../model/auditLog.js';
 import { prisma } from '../../model/_client.js';
@@ -65,8 +70,13 @@ export const sharedModuleRouter = router({
     .input(z.object({ source: z.string().min(1), moduleId: z.cuid2().optional() }))
     .mutation(async ({ input, ctx }) => {
       const workspaceUser = await getWorkspaceUser(input.workspaceId, ctx.user.id);
-      const isAdmin = isWorkspaceAdmin(workspaceUser?.role);
-      const canWrite = isAdmin || workspaceUser?.role === ROLES.write;
+      const effectiveRole = resolveScopedWorkspaceRole(
+        input.workspaceId,
+        workspaceUser?.role,
+        ctx.user
+      );
+      const isAdmin = isWorkspaceAdmin(effectiveRole ?? undefined);
+      const canWrite = isAdmin || effectiveRole === ROLES.write;
       if (input.moduleId) {
         const module = await prisma.sharedModule.findUnique({
           where: { id: input.moduleId, workspaceId: input.workspaceId },
@@ -75,7 +85,7 @@ export const sharedModuleRouter = router({
         if (!module) {
           throw new TRPCError({ code: 'NOT_FOUND', message: 'Shared module not found' });
         }
-        assertCanEditSharedModule(canWrite, ctx.user.id, module.ownerId);
+        assertCanEditSharedModule(canWrite, ctx.user.id, module.ownerId, ctx.user);
       } else if (!canWrite) {
         throw new TRPCError({ code: 'FORBIDDEN' });
       }
@@ -88,8 +98,13 @@ export const sharedModuleRouter = router({
     .mutation(async ({ input, ctx }) => {
       const { workspaceId, id, ownerId, source, ...data } = input;
       const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
-      const isAdmin = isWorkspaceAdmin(workspaceUser?.role);
-      const canWrite = isAdmin || workspaceUser?.role === ROLES.write;
+      const effectiveRole = resolveScopedWorkspaceRole(
+        workspaceId,
+        workspaceUser?.role,
+        ctx.user
+      );
+      const isAdmin = isWorkspaceAdmin(effectiveRole ?? undefined);
+      const canWrite = isAdmin || effectiveRole === ROLES.write;
 
       if (!id && !canWrite) {
         throw new TRPCError({ code: 'FORBIDDEN' });
@@ -113,7 +128,12 @@ export const sharedModuleRouter = router({
             message: 'Shared module not found',
           });
         }
-        assertCanEditSharedModule(canWrite, ctx.user.id, existing.ownerId);
+        assertCanEditSharedModule(
+          canWrite,
+          ctx.user.id,
+          existing.ownerId,
+          ctx.user
+        );
         if (existing.archivedAt) {
           throw new TRPCError({
             code: 'BAD_REQUEST',
@@ -316,8 +336,13 @@ async function assertModuleInWorkspace(workspaceId: string, moduleId: string) {
 function assertCanEditSharedModule(
   canWrite: boolean,
   userId: string,
-  ownerId: string | null
+  ownerId: string | null,
+  scope?: ApiKeyAuthScope
 ) {
+  if (!hasWriteLevelApiKeyRole(scope)) {
+    throw new TRPCError({ code: 'FORBIDDEN' });
+  }
+
   if (!canWrite && ownerId !== userId) {
     throw new TRPCError({ code: 'FORBIDDEN' });
   }

@@ -19,7 +19,12 @@ import { Prisma } from '@prisma/client';
 import { OPENAPI_TAG } from '../../utils/const.js';
 import { OpenApiMeta } from 'trpc-to-openapi';
 import { getServerCount } from '../../model/serverStatus.js';
-import { ROLES } from '@tianji/shared';
+import {
+  ROLES,
+  hasWriteLevelApiKeyRole,
+  resolveScopedWorkspaceRole,
+  type ApiKeyAuthScope,
+} from '@tianji/shared';
 import {
   createUserSelect,
   joinWorkspace,
@@ -46,6 +51,23 @@ import { workspaceConfigRouter } from './workspaceConfig.js';
 import Cron from 'croner';
 import { checkWorkspaceUsageAndUpdateStatus } from '../../model/billing/workspace.js';
 
+function assertCanMutateUserWorkspaces(user: ApiKeyAuthScope) {
+  if (user.apiKeyWorkspaceId != null) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message:
+        'Workspace-scoped API keys cannot perform account-level workspace mutations',
+    });
+  }
+
+  if (!hasWriteLevelApiKeyRole(user)) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'API key does not have write permission',
+    });
+  }
+}
+
 export const workspaceRouter = router({
   create: protectProedure
     .meta(
@@ -62,6 +84,8 @@ export const workspaceRouter = router({
     )
     .output(userInfoSchema)
     .mutation(async ({ input, ctx }) => {
+      assertCanMutateUserWorkspaces(ctx.user);
+
       const { name } = input;
       const userId = ctx.user.id;
 
@@ -129,6 +153,8 @@ export const workspaceRouter = router({
     )
     .output(userInfoSchema)
     .mutation(async ({ input, ctx }) => {
+      assertCanMutateUserWorkspaces(ctx.user);
+
       const userId = ctx.user.id;
       const { workspaceId } = input;
 
@@ -373,7 +399,13 @@ export const workspaceRouter = router({
           },
         });
 
-        if (userWorkspace?.role !== ROLES.owner) {
+        const effectiveRole = resolveScopedWorkspaceRole(
+          input.workspaceId,
+          userWorkspace?.role,
+          ctx.user
+        );
+
+        if (effectiveRole !== ROLES.owner) {
           throw new TRPCError({
             code: 'FORBIDDEN',
             message:
@@ -433,6 +465,8 @@ export const workspaceRouter = router({
   acceptInvitation: protectProedure
     .input(z.object({ token: z.string() }))
     .mutation(async ({ ctx, input }) => {
+      assertCanMutateUserWorkspaces(ctx.user);
+
       const result = await acceptInvitation(input.token, ctx.user.id);
 
       await createWorkspaceMutationAuditLog({

@@ -11,7 +11,7 @@ import { auth } from '../middleware/authjs.js';
 import { INIT_ADMIN_USER_ID } from '../utils/const.js';
 import { last } from 'lodash-es';
 import { getWorkspaceUser } from '../model/workspace.js';
-import { ROLES } from '@tianji/shared';
+import { ROLES, resolveScopedWorkspaceRole } from '@tianji/shared';
 
 interface HtmlEditorChatMetadata {
   currentHtmlCode?: string;
@@ -60,11 +60,15 @@ pageRouter.post('/:workspaceId/chat', auth(), async (req, res) => {
   }
 
   const workspaceUser = await getWorkspaceUser(workspaceId, userId);
+  const effectiveRole = resolveScopedWorkspaceRole(
+    workspaceId,
+    workspaceUser?.role,
+    req.user
+  );
   if (
     !workspaceUser ||
-    ![ROLES.owner, ROLES.admin, ROLES.write].includes(
-      workspaceUser.role as ROLES
-    )
+    !effectiveRole ||
+    ![ROLES.owner, ROLES.admin, ROLES.write].includes(effectiveRole as ROLES)
   ) {
     res.status(403).end('Forbidden');
     return;

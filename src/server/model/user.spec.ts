@@ -1,5 +1,6 @@
 import bcryptjs from 'bcryptjs';
 import { TRPCError } from '@trpc/server';
+import { ROLES } from '@tianji/shared';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { md5, sha256 } from '../utils/common.js';
 
@@ -9,6 +10,10 @@ const mocks = vi.hoisted(() => ({
   userFindUnique: vi.fn(),
   workspaceCreate: vi.fn(),
   userApiKeyCreate: vi.fn(),
+  userApiKeyFindUnique: vi.fn(),
+  userApiKeyUpdate: vi.fn(),
+  workspacesOnUsersFindFirst: vi.fn(),
+  workspacesOnUsersFindMany: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -24,6 +29,12 @@ vi.mock('./_client.js', () => ({
     },
     userApiKey: {
       create: mocks.userApiKeyCreate,
+      findUnique: mocks.userApiKeyFindUnique,
+      update: mocks.userApiKeyUpdate,
+    },
+    workspacesOnUsers: {
+      findFirst: mocks.workspacesOnUsersFindFirst,
+      findMany: mocks.workspacesOnUsersFindMany,
     },
     $transaction: mocks.transaction,
   },
@@ -33,7 +44,13 @@ vi.mock('../utils/prometheus/client.js', () => ({
   promUserCounter: { inc: vi.fn() },
 }));
 
-import { authUser, createUserWithAuthjs, generateUserApiKey } from './user.js';
+import {
+  assertUserCanAssignApiKeyScope,
+  authUser,
+  createUserWithAuthjs,
+  generateUserApiKey,
+  verifyUserApiKey,
+} from './user.js';
 
 describe('user credential generation', () => {
   beforeEach(() => {
@@ -166,5 +183,125 @@ describe('authUser credential verification', () => {
       role: 'admin',
     });
     expect('password' in authenticated).toBe(false);
+  });
+});
+
+describe('API key permissions and scope', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    mocks.userApiKeyCreate.mockImplementation(async ({ data }) => data);
+    mocks.userApiKeyUpdate.mockResolvedValue({});
+  });
+
+  test('generateUserApiKey defaults to readOnly role and all workspaces', async () => {
+    await generateUserApiKey('user-1');
+
+    expect(mocks.userApiKeyCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: 'user-1',
+        role: ROLES.readOnly,
+        workspaceId: null,
+      }),
+    });
+  });
+
+  test('generateUserApiKey stores explicit role, workspaceId, description, and expiredAt', async () => {
+    const expiredAt = new Date('2027-01-01T00:00:00.000Z');
+    await generateUserApiKey('user-1', {
+      role: ROLES.write,
+      workspaceId: 'ws-1',
+      description: 'CI deploy key',
+      expiredAt,
+    });
+
+    expect(mocks.userApiKeyCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: 'user-1',
+        role: ROLES.write,
+        workspaceId: 'ws-1',
+        description: 'CI deploy key',
+        expiredAt,
+      }),
+    });
+  });
+
+  test('verifyUserApiKey returns stored role and workspaceId and treats missing fields as null for legacy keys', async () => {
+    mocks.userApiKeyFindUnique.mockResolvedValueOnce({
+      user: { id: 'user-1', username: 'alice', role: 'admin' },
+      expiredAt: null,
+      role: ROLES.write,
+      workspaceId: 'ws-1',
+    });
+
+    const scopedUser = await verifyUserApiKey('sk_scoped');
+    expect(scopedUser).toEqual({
+      id: 'user-1',
+      username: 'alice',
+      role: 'admin',
+      apiKeyRole: ROLES.write,
+      apiKeyWorkspaceId: 'ws-1',
+    });
+
+    mocks.userApiKeyFindUnique.mockResolvedValueOnce({
+      user: { id: 'user-1', username: 'alice', role: 'admin' },
+      expiredAt: null,
+      role: null,
+      workspaceId: null,
+    });
+
+    const legacyUser = await verifyUserApiKey('sk_legacy');
+    expect(legacyUser).toEqual({
+      id: 'user-1',
+      username: 'alice',
+      role: 'admin',
+      apiKeyRole: null,
+      apiKeyWorkspaceId: null,
+    });
+  });
+
+  test('assertUserCanAssignApiKeyScope enforces upper bound in a specific workspace', async () => {
+    mocks.workspacesOnUsersFindFirst.mockResolvedValueOnce(null);
+    await expect(
+      assertUserCanAssignApiKeyScope('user-1', ROLES.readOnly, 'ws-foreign')
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    mocks.workspacesOnUsersFindFirst.mockResolvedValueOnce({ role: ROLES.write });
+    await expect(
+      assertUserCanAssignApiKeyScope('user-1', ROLES.write, 'ws-1')
+    ).resolves.toBeUndefined();
+
+    mocks.workspacesOnUsersFindFirst.mockResolvedValueOnce({ role: ROLES.write });
+    await expect(
+      assertUserCanAssignApiKeyScope('user-1', ROLES.admin, 'ws-1')
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  test('assertUserCanAssignApiKeyScope enforces upper bound across all workspaces when unscoped', async () => {
+    mocks.workspacesOnUsersFindMany.mockResolvedValueOnce([
+      { role: ROLES.readOnly },
+      { role: ROLES.admin },
+    ]);
+    await expect(
+      assertUserCanAssignApiKeyScope('user-1', ROLES.admin, null)
+    ).resolves.toBeUndefined();
+
+    mocks.workspacesOnUsersFindMany.mockResolvedValueOnce([
+      { role: ROLES.readOnly },
+      { role: ROLES.admin },
+    ]);
+    await expect(
+      assertUserCanAssignApiKeyScope('user-1', ROLES.owner, null)
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    mocks.workspacesOnUsersFindMany.mockResolvedValueOnce([]);
+    await expect(
+      assertUserCanAssignApiKeyScope('user-1', ROLES.readOnly, null)
+    ).resolves.toBeUndefined();
+
+    mocks.workspacesOnUsersFindMany.mockResolvedValueOnce([]);
+    await expect(
+      assertUserCanAssignApiKeyScope('user-1', ROLES.write, null)
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 });

@@ -30,7 +30,12 @@ import {
 } from '../../model/worker/environment.js';
 import { createId } from '@paralleldrive/cuid2';
 import { getWorkspaceUser } from '../../model/workspace.js';
-import { ROLES } from '@tianji/shared';
+import {
+  ROLES,
+  hasWriteLevelApiKeyRole,
+  resolveScopedWorkspaceRole,
+  type ApiKeyAuthScope,
+} from '@tianji/shared';
 import {
   loadModuleArtifactsForBindings,
   loadWorkerModuleArtifacts,
@@ -200,9 +205,15 @@ export const workerRouter = router({
       } = input;
 
       const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
-      const hasAdminPermission = isWorkspaceAdmin(workspaceUser?.role);
+      const effectiveRole = resolveScopedWorkspaceRole(
+        workspaceId,
+        workspaceUser?.role,
+        ctx.user
+      );
+      const hasAdminPermission = isWorkspaceAdmin(effectiveRole ?? undefined);
       const hasWritePermission =
-        hasAdminPermission || workspaceUser?.role === ROLES.write;
+        hasAdminPermission || effectiveRole === ROLES.write;
+      const canEditOwned = hasWriteLevelApiKeyRole(ctx.user);
       let currentOwnerId: string | null = null;
       let currentModuleBindings: Array<{
         moduleId: string;
@@ -231,7 +242,10 @@ export const workerRouter = router({
 
         currentOwnerId = existingWorker.ownerId;
         currentModuleBindings = existingWorker.moduleBindings ?? [];
-        if (!hasWritePermission && currentOwnerId !== ctx.user.id) {
+        if (
+          !hasWritePermission &&
+          (!canEditOwned || currentOwnerId !== ctx.user.id)
+        ) {
           throw new TRPCError({ code: 'FORBIDDEN' });
         }
       } else if (!hasWritePermission) {
@@ -414,7 +428,12 @@ export const workerRouter = router({
         throw new Error('Worker not found');
       }
 
-      await assertCanEditWorker(workspaceId, ctx.user.id, worker.ownerId);
+      await assertCanEditWorker(
+        workspaceId,
+        ctx.user.id,
+        worker.ownerId,
+        ctx.user
+      );
 
       // Use workerCronManager.upsert to update both database and cron manager state
       const updatedWorker = await workerCronManager.upsert({
@@ -827,12 +846,17 @@ export const workerRouter = router({
           throw new Error('Worker not found');
         }
 
-        await assertCanEditWorker(workspaceId, ctx.user.id, worker.ownerId);
+        await assertCanEditWorker(
+          workspaceId,
+          ctx.user.id,
+          worker.ownerId,
+          ctx.user
+        );
         currentModuleBindings = worker.moduleBindings ?? [];
       } else {
         // Draft code is not associated with a worker owner, so testing it
         // remains restricted to workspace administrators.
-        await assertCanEditWorker(workspaceId, ctx.user.id, null);
+        await assertCanEditWorker(workspaceId, ctx.user.id, null, ctx.user);
       }
 
       const { environment, secretValues } =
@@ -843,7 +867,12 @@ export const workerRouter = router({
 
       if (workerId && secretValues.length > 0) {
         const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
-        if (!isWorkspaceAdmin(workspaceUser?.role)) {
+        const effectiveRole = resolveScopedWorkspaceRole(
+          workspaceId,
+          workspaceUser?.role,
+          ctx.user
+        );
+        if (!isWorkspaceAdmin(effectiveRole ?? undefined)) {
           throw new TRPCError({
             code: 'FORBIDDEN',
             message:
@@ -916,7 +945,12 @@ export const workerRouter = router({
         throw new Error('Worker not found');
       }
 
-      await assertCanEditWorker(workspaceId, ctx.user.id, worker.ownerId);
+      await assertCanEditWorker(
+        workspaceId,
+        ctx.user.id,
+        worker.ownerId,
+        ctx.user
+      );
 
       const revision = await prisma.functionWorkerRevision.findUnique({
         where: {
@@ -1102,16 +1136,26 @@ function formatModuleBindingAudit(
 async function assertCanEditWorker(
   workspaceId: string,
   userId: string,
-  ownerId: string | null
+  ownerId: string | null,
+  scope?: ApiKeyAuthScope
 ): Promise<void> {
+  if (!hasWriteLevelApiKeyRole(scope)) {
+    throw new TRPCError({ code: 'FORBIDDEN' });
+  }
+
   if (ownerId === userId) {
     return;
   }
 
   const workspaceUser = await getWorkspaceUser(workspaceId, userId);
+  const effectiveRole = resolveScopedWorkspaceRole(
+    workspaceId,
+    workspaceUser?.role,
+    scope
+  );
   if (
-    !isWorkspaceAdmin(workspaceUser?.role) &&
-    workspaceUser?.role !== ROLES.write
+    !isWorkspaceAdmin(effectiveRole ?? undefined) &&
+    effectiveRole !== ROLES.write
   ) {
     throw new TRPCError({ code: 'FORBIDDEN' });
   }

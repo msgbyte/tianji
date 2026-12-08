@@ -14,6 +14,7 @@ import {
 } from '../../model/serverStatus.js';
 import { OPENAPI_TAG } from '../../utils/const.js';
 import { prisma } from '../../model/_client.js';
+import { isApiKeyWorkspaceAuthorized } from '@tianji/shared';
 import { getWorkspaceUser } from '../../model/workspace.js';
 import type { ServerStatusInfo } from '../../../types/index.js';
 
@@ -197,6 +198,13 @@ export const serverStatusRouter = router({
         throw new TRPCError({
           code: 'UNAUTHORIZED',
           message: 'No Token or Session',
+        });
+      }
+
+      if (!isApiKeyWorkspaceAuthorized(workspaceId, user)) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'API key is not authorized for this workspace',
         });
       }
 

@@ -7,7 +7,7 @@ import {
   workspaceWriteProcedure,
 } from '../trpc.js';
 import { TRPCError } from '@trpc/server';
-import { ROLES } from '@tianji/shared';
+import { ROLES, resolveScopedWorkspaceRole } from '@tianji/shared';
 import { prisma } from '../../model/_client.js';
 import { getWorkspaceUser } from '../../model/workspace.js';
 import { z } from 'zod';
@@ -78,6 +78,11 @@ export const monitorRouter = router({
     .query(async ({ input, ctx }) => {
       const workspaceId = input.workspaceId;
       const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
+      const effectiveRole = resolveScopedWorkspaceRole(
+        workspaceId,
+        workspaceUser?.role,
+        ctx.user
+      );
       const monitors = await prisma.monitor.findMany({
         where: {
           workspaceId,
@@ -94,7 +99,7 @@ export const monitorRouter = router({
         },
       });
 
-      if (canViewMonitorSecrets(workspaceUser?.role)) {
+      if (canViewMonitorSecrets(effectiveRole ?? undefined)) {
         return monitors as MonitorInfoWithNotificationIds[];
       }
 
@@ -120,6 +125,11 @@ export const monitorRouter = router({
     .query(async ({ input, ctx }) => {
       const { monitorId, workspaceId } = input;
       const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
+      const effectiveRole = resolveScopedWorkspaceRole(
+        workspaceId,
+        workspaceUser?.role,
+        ctx.user
+      );
       const monitor = await prisma.monitor.findUnique({
         where: {
           id: monitorId,
@@ -134,7 +144,7 @@ export const monitorRouter = router({
         },
       });
 
-      if (!monitor || canViewMonitorSecrets(workspaceUser?.role)) {
+      if (!monitor || canViewMonitorSecrets(effectiveRole ?? undefined)) {
         return monitor;
       }
 

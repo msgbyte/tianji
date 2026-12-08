@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getWorkspaceUser: vi.fn(),
+  verifyUserApiKey: vi.fn(),
   findUser: vi.fn(),
   findMember: vi.fn(),
   updateMember: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock('../../model/user.js', () => ({
   createUserSelect: {},
   joinWorkspace: mocks.joinWorkspace,
   leaveWorkspace: vi.fn(),
-  verifyUserApiKey: vi.fn(),
+  verifyUserApiKey: mocks.verifyUserApiKey,
 }));
 vi.mock('../../model/_client.js', () => ({
   prisma: {
@@ -229,4 +230,71 @@ test('non-owner admin cannot invite a member with the admin role', async () => {
   expect(mocks.findUser).not.toHaveBeenCalled();
   expect(mocks.joinWorkspace).not.toHaveBeenCalled();
   expect(mocks.audit).not.toHaveBeenCalled();
+});
+
+test('owner using an admin API key cannot invite another admin', async () => {
+  const workspaceId = createId();
+  mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.owner });
+  mocks.findMember.mockResolvedValue({ role: ROLES.owner });
+  mocks.verifyUserApiKey.mockResolvedValueOnce({
+    id: 'actor-id',
+    username: 'actor',
+    role: 'admin',
+    apiKeyRole: ROLES.admin,
+    apiKeyWorkspaceId: null,
+  });
+
+  const apiKeyCaller = router({ workspace: workspaceRouter }).createCaller({
+    token: 'sk_admin_key',
+    timezone: 'utc',
+    language: 'en',
+    req: {} as any,
+    origin: '',
+  }).workspace;
+
+  await expect(
+    apiKeyCaller.invite({
+      workspaceId,
+      emailOrId: createId(),
+      role: ROLES.admin,
+    })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+});
+
+test('readOnly or workspace-scoped API keys cannot perform account-level workspace mutations', async () => {
+  mocks.verifyUserApiKey.mockResolvedValueOnce({
+    id: 'actor-id',
+    username: 'actor',
+    role: 'admin',
+    apiKeyRole: ROLES.readOnly,
+    apiKeyWorkspaceId: null,
+  });
+  const readOnlyCaller = router({ workspace: workspaceRouter }).createCaller({
+    token: 'sk_ro_key',
+    timezone: 'utc',
+    language: 'en',
+    req: {} as any,
+    origin: '',
+  }).workspace;
+  await expect(
+    readOnlyCaller.create({ name: 'New Workspace' })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+  mocks.verifyUserApiKey.mockResolvedValueOnce({
+    id: 'actor-id',
+    username: 'actor',
+    role: 'admin',
+    apiKeyRole: ROLES.owner,
+    apiKeyWorkspaceId: createId(),
+  });
+  const scopedCaller = router({ workspace: workspaceRouter }).createCaller({
+    token: 'sk_ws_key',
+    timezone: 'utc',
+    language: 'en',
+    req: {} as any,
+    origin: '',
+  }).workspace;
+  await expect(
+    scopedCaller.switch({ workspaceId: createId() })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 });

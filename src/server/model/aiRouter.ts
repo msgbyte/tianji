@@ -44,6 +44,7 @@ import {
 } from './aiRouter/failoverSink.js';
 import { prisma } from './_client.js';
 import { logger } from '../utils/logger.js';
+import { isApiKeyWorkspaceAuthorized } from '@tianji/shared';
 import { verifyUserApiKey } from './user.js';
 import { getWorkspaceUser } from './workspace.js';
 import {
@@ -1396,7 +1397,10 @@ export async function resolveAIRouterAuthorizedUser(
     throw error;
   }
 
-  if (!(await getWorkspaceUser(workspaceId, user.id))) {
+  if (
+    !isApiKeyWorkspaceAuthorized(workspaceId, user) ||
+    !(await getWorkspaceUser(workspaceId, user.id))
+  ) {
     throw new AIRouterRuntimeError(
       403,
       'forbidden',

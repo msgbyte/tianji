@@ -5,7 +5,11 @@ import {
 import { validateAIGatewayUrl } from '../../utils/aiGatewayUrl.js';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { ROLES } from '@tianji/shared';
+import {
+  ROLES,
+  resolveScopedWorkspaceRole,
+  type ApiKeyAuthScope,
+} from '@tianji/shared';
 import {
   OpenApiMetaInfo,
   router,
@@ -159,6 +163,7 @@ function isWorkspaceAdmin(role?: string): boolean {
 async function validateAllowedUserIds(args: {
   workspaceId: string;
   actorUserId: string;
+  actorScope?: ApiKeyAuthScope;
   allowedUserIds?: string[];
   requireAdminOnEmpty?: boolean;
 }): Promise<string[] | undefined> {
@@ -174,7 +179,12 @@ async function validateAllowedUserIds(args: {
       args.workspaceId,
       args.actorUserId
     );
-    if (!isWorkspaceAdmin(workspaceUser?.role)) {
+    const effectiveRole = resolveScopedWorkspaceRole(
+      args.workspaceId,
+      workspaceUser?.role,
+      args.actorScope
+    );
+    if (!isWorkspaceAdmin(effectiveRole ?? undefined)) {
       throw new TRPCError({
         code: 'FORBIDDEN',
         message:
@@ -309,6 +319,7 @@ export const aiGatewayRouter = router({
       const normalizedAllowedUserIds = await validateAllowedUserIds({
         workspaceId,
         actorUserId: ctx.user.id,
+        actorScope: ctx.user,
         allowedUserIds,
       });
       validateProviderConnection(
@@ -372,6 +383,7 @@ export const aiGatewayRouter = router({
       const normalizedAllowedUserIds = await validateAllowedUserIds({
         workspaceId,
         actorUserId: ctx.user.id,
+        actorScope: ctx.user,
         allowedUserIds,
         requireAdminOnEmpty: true,
       });
@@ -490,7 +502,12 @@ export const aiGatewayRouter = router({
             workspaceId,
             ctx.user.id
           );
-          if (!isWorkspaceAdmin(workspaceUser?.role)) {
+          const effectiveRole = resolveScopedWorkspaceRole(
+            workspaceId,
+            workspaceUser?.role,
+            ctx.user
+          );
+          if (!isWorkspaceAdmin(effectiveRole ?? undefined)) {
             throw new TRPCError({
               code: 'FORBIDDEN',
               message: 'You do not have permission to use this AI Gateway',

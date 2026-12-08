@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { getSession } from '@auth/express';
-import { ROLES } from '@tianji/shared';
+import {
+  ROLES,
+  isApiKeyWorkspaceAuthorized,
+  resolveScopedWorkspaceRole,
+  type ApiKeyAuthScope,
+} from '@tianji/shared';
 import {
   OpenApiMetaInfo,
   publicProcedure,
@@ -73,24 +78,32 @@ async function requireWorkspaceSurvey(workspaceId: string, surveyId: string) {
   return survey;
 }
 
-async function resolveOptionalUserId(ctx: {
+async function resolveOptionalAuthUser(ctx: {
   token: string;
   req: any;
-}): Promise<string | null> {
+}): Promise<({ id: string } & ApiKeyAuthScope) | null> {
   try {
     if (ctx.token) {
       if (ctx.token.startsWith('sk_')) {
         const user = await verifyUserApiKey(ctx.token);
-        return user?.id ?? null;
+        if (!user?.id) {
+          return null;
+        }
+
+        return {
+          id: user.id,
+          apiKeyRole: user.apiKeyRole ?? null,
+          apiKeyWorkspaceId: user.apiKeyWorkspaceId ?? null,
+        };
       }
 
       const payload = jwtVerify(ctx.token);
-      return payload?.id ?? null;
+      return payload?.id ? { id: payload.id } : null;
     }
 
     if (ctx.req) {
       const session = await getSession(ctx.req, authConfig);
-      return session?.user?.id ?? null;
+      return session?.user?.id ? { id: session.user.id } : null;
     }
   } catch {
     return null;
@@ -174,10 +187,11 @@ export const surveyRouter = router({
         return null;
       }
 
-      const userId = await resolveOptionalUserId(ctx);
-      const workspaceUser = userId
-        ? await getWorkspaceUser(workspaceId, userId)
-        : null;
+      const authUser = await resolveOptionalAuthUser(ctx);
+      const workspaceUser =
+        authUser && isApiKeyWorkspaceAuthorized(workspaceId, authUser)
+          ? await getWorkspaceUser(workspaceId, authUser.id)
+          : null;
 
       if (!workspaceUser) {
         return {
@@ -189,7 +203,12 @@ export const surveyRouter = router({
         };
       }
 
-      if (!SURVEY_INTERNAL_FIELDS_ROLES.includes(workspaceUser.role as ROLES)) {
+      const effectiveRole = resolveScopedWorkspaceRole(
+        workspaceId,
+        workspaceUser.role,
+        authUser
+      );
+      if (!SURVEY_INTERNAL_FIELDS_ROLES.includes(effectiveRole as ROLES)) {
         return {
           ...res,
           webhookUrl: '',

@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { prisma } from './_client.js';
 import bcryptjs from 'bcryptjs';
-import { ROLES, SYSTEM_ROLES } from '@tianji/shared';
+import {
+  ROLES,
+  SYSTEM_ROLES,
+  getMaxWorkspaceRole,
+  isRoleAtMost,
+  isValidWorkspaceRole,
+} from '@tianji/shared';
 import { jwtVerify } from '../middleware/auth.js';
 import { TRPCError } from '@trpc/server';
 import { Prisma } from '@prisma/client';
@@ -394,12 +400,85 @@ export async function leaveWorkspace(userId: string, workspaceId: string) {
 }
 
 /**
+ * Ensure the user is allowed to grant the requested API key permission and workspace scope.
+ * The assigned permission must not exceed the user's own workspace role.
+ */
+export async function assertUserCanAssignApiKeyScope(
+  userId: string,
+  role: ROLES | null,
+  workspaceId: string | null
+) {
+  if (workspaceId !== null) {
+    const membership = await prisma.workspacesOnUsers.findFirst({
+      where: {
+        userId,
+        workspaceId,
+      },
+      select: {
+        role: true,
+      },
+    });
+
+    if (!membership) {
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: 'You are not a member of the selected workspace',
+      });
+    }
+
+    if (
+      role !== null &&
+      (!isValidWorkspaceRole(membership.role) ||
+        !isRoleAtMost(role, membership.role))
+    ) {
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message:
+          'API key permission cannot exceed your role in the selected workspace',
+      });
+    }
+
+    return;
+  }
+
+  if (role === null) {
+    return;
+  }
+
+  const memberships = await prisma.workspacesOnUsers.findMany({
+    where: {
+      userId,
+    },
+    select: {
+      role: true,
+    },
+  });
+
+  const maxRole =
+    getMaxWorkspaceRole(memberships.map((membership) => membership.role)) ??
+    ROLES.readOnly;
+
+  if (!isRoleAtMost(role, maxRole)) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'API key permission cannot exceed your highest workspace role',
+    });
+  }
+}
+
+export interface GenerateUserApiKeyOptions {
+  expiredAt?: Date | null;
+  description?: string | null;
+  role?: ROLES;
+  workspaceId?: string | null;
+}
+
+/**
  * Generate User Api Key, for user to call api
  */
 export async function generateUserApiKey(
   userId: string,
-  expiredAt?: Date,
-  description?: string | null
+  options?: GenerateUserApiKeyOptions
 ) {
   const apiKey = `sk_${randomBytes(32).toString('hex')}`;
 
@@ -407,8 +486,10 @@ export async function generateUserApiKey(
     data: {
       apiKey,
       userId,
-      expiredAt,
-      description,
+      expiredAt: options?.expiredAt ?? undefined,
+      description: options?.description ?? undefined,
+      role: options?.role ?? ROLES.readOnly,
+      workspaceId: options?.workspaceId ?? null,
     },
   });
 
@@ -426,6 +507,8 @@ export async function verifyUserApiKey(apiKey: string) {
     select: {
       user: true,
       expiredAt: true,
+      role: true,
+      workspaceId: true,
     },
   });
 
@@ -452,5 +535,9 @@ export async function verifyUserApiKey(apiKey: string) {
       logger.error('Failed to update API key usage', err);
     });
 
-  return result.user;
+  return {
+    ...result.user,
+    apiKeyRole: result.role ?? null,
+    apiKeyWorkspaceId: result.workspaceId ?? null,
+  };
 }

@@ -13,7 +13,7 @@ import { get, last } from 'lodash-es';
 import { getWarehouseScopes } from '../model/insights/warehouse/utils.js';
 import { prisma } from '../model/_client.js';
 import { getWorkspaceUser } from '../model/workspace.js';
-import { ROLES } from '@tianji/shared';
+import { ROLES, resolveScopedWorkspaceRole } from '@tianji/shared';
 
 interface WarehouseChatMetadata {
   scopes: Array<{
@@ -65,11 +65,15 @@ insightsRouter.post('/:workspaceId/chat', auth(), async (req, res) => {
   }
 
   const workspaceUser = await getWorkspaceUser(workspaceId, userId);
+  const effectiveRole = resolveScopedWorkspaceRole(
+    workspaceId,
+    workspaceUser?.role,
+    req.user
+  );
   if (
     !workspaceUser ||
-    ![ROLES.owner, ROLES.admin, ROLES.write].includes(
-      workspaceUser.role as ROLES
-    )
+    !effectiveRole ||
+    ![ROLES.owner, ROLES.admin, ROLES.write].includes(effectiveRole as ROLES)
   ) {
     res.status(403).end('Forbidden');
     return;

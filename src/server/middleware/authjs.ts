@@ -3,7 +3,7 @@ import { getSession } from '@auth/express';
 import { authConfig } from '../model/auth.js';
 import { verifyUserApiKey } from '../model/user.js';
 import { jwtVerify } from './auth.js';
-import { SYSTEM_ROLES } from '@tianji/shared';
+import { SYSTEM_ROLES, resolveEffectiveSystemRole } from '@tianji/shared';
 import { INIT_ADMIN_USER_ID } from '../utils/const.js';
 
 export function auth(): Handler {
@@ -15,10 +15,15 @@ export function auth(): Handler {
       if (token) {
         if (token.startsWith('sk_')) {
           const user = await verifyUserApiKey(token);
+          const apiKeyScope = {
+            apiKeyRole: user.apiKeyRole ?? null,
+            apiKeyWorkspaceId: user.apiKeyWorkspaceId ?? null,
+          };
           req.user = {
             id: user.id,
             username: user.username,
-            role: user.role,
+            role: resolveEffectiveSystemRole(user.role, apiKeyScope),
+            ...apiKeyScope,
           };
           return next();
         }
@@ -48,7 +53,11 @@ export function auth(): Handler {
 
       return res.status(401).json({ message: 'No Token or Session' });
     } catch (err: any) {
-      return res.status(500).json({ message: err?.message ?? 'Auth Failed' });
+      const status =
+        typeof err?.status === 'number' && err.status >= 400 && err.status < 500
+          ? err.status
+          : 500;
+      return res.status(status).json({ message: err?.message ?? 'Auth Failed' });
     }
   };
 }

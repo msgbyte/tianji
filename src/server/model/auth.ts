@@ -28,6 +28,8 @@ export interface UserAuthPayload {
   id: string;
   username: string;
   role: string;
+  apiKeyRole?: string | null;
+  apiKeyWorkspaceId?: string | null;
 }
 
 export const authConfig: Omit<AuthConfig, 'raw'> = {

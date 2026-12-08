@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getWorkspaceUser: vi.fn(),
+  verifyUserApiKey: vi.fn(),
   findMonitor: vi.fn(),
   findMonitors: vi.fn(),
   findNotifications: vi.fn(),
@@ -18,7 +19,9 @@ vi.mock('../../middleware/auth.js', () => ({
   jwtVerify: () => ({ id: 'user-id', username: 'user', role: 'user' }),
 }));
 vi.mock('../../model/auth.js', () => ({ authConfig: {} }));
-vi.mock('../../model/user.js', () => ({ verifyUserApiKey: vi.fn() }));
+vi.mock('../../model/user.js', () => ({
+  verifyUserApiKey: mocks.verifyUserApiKey,
+}));
 vi.mock('../../model/workspace.js', () => ({
   getWorkspaceUser: mocks.getWorkspaceUser,
 }));
@@ -181,6 +184,33 @@ test('all and get redact sensitive monitor payload fields for readOnly members',
   mocks.getWorkspaceUser.mockResolvedValue({ role: 'write' });
   const writeGetResult = await caller.get({ workspaceId, monitorId });
   expect(writeGetResult?.payload).toEqual(storedMonitor.payload);
+
+  mocks.getWorkspaceUser.mockResolvedValue({ role: 'owner' });
+  mocks.verifyUserApiKey.mockResolvedValueOnce({
+    id: 'user-id',
+    username: 'user',
+    role: 'admin',
+    apiKeyRole: 'readOnly',
+    apiKeyWorkspaceId: null,
+  });
+  const readOnlyKeyCaller = monitorRouter.createCaller({
+    token: 'sk_readonly_owner',
+    timezone: 'utc',
+    language: 'en',
+    req: {} as any,
+    origin: '',
+  });
+  const readOnlyKeyResult = await readOnlyKeyCaller.get({
+    workspaceId,
+    monitorId,
+  });
+  expect(readOnlyKeyResult?.payload).toMatchObject({
+    headers: '[REDACTED]',
+    pushToken: '[REDACTED]',
+    apiKey: '[REDACTED]',
+    code: '[REDACTED]',
+    bodyValue: '[REDACTED]',
+  });
 });
 
 test('triggerMonitor rejects readOnly members and allows write members', async () => {

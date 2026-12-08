@@ -8,7 +8,10 @@ import type {
 
 declare global {
   namespace Express {
-    interface User extends JWTPayload {}
+    interface User extends JWTPayload {
+      apiKeyRole?: string | null;
+      apiKeyWorkspaceId?: string | null;
+    }
 
     interface Request {
       rawBody: unknown;

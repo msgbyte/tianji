@@ -6,6 +6,7 @@ import { z } from 'zod';
 const mocks = vi.hoisted(() => ({
   createAuditLog: vi.fn(),
   getWorkspaceUser: vi.fn(),
+  verifyUserApiKey: vi.fn(),
   jwtVerify: vi.fn(() => ({
     id: 'user-id',
     username: 'user',
@@ -16,7 +17,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../middleware/auth.js', () => ({ jwtVerify: mocks.jwtVerify }));
 vi.mock('../model/auth.js', () => ({ authConfig: {} }));
-vi.mock('../model/user.js', () => ({ verifyUserApiKey: vi.fn() }));
+vi.mock('../model/user.js', () => ({
+  verifyUserApiKey: mocks.verifyUserApiKey,
+}));
 vi.mock('../model/workspace.js', () => ({
   getWorkspaceUser: mocks.getWorkspaceUser,
 }));
@@ -29,6 +32,7 @@ vi.mock('../utils/prometheus/client.js', () => ({
 
 const {
   router,
+  systemAdminProcedure,
   workspaceAdminProcedure,
   workspaceWriteProcedure,
   workspaceOwnerProcedure,
@@ -36,7 +40,11 @@ const {
 } = await import('./trpc.js');
 
 const testRouter = router({
+  system: router({
+    ping: systemAdminProcedure.query(() => 'pong'),
+  }),
   permissions: router({
+    read: workspaceProcedure.query(() => 'read'),
     create: workspaceWriteProcedure.mutation(() => 'created'),
     update: workspaceWriteProcedure.mutation(() => 'updated'),
     delete: workspaceAdminProcedure.mutation(() => 'deleted'),
@@ -70,9 +78,9 @@ const testRouter = router({
   }),
 });
 
-const createCaller = () =>
+const createCaller = (token = 'jwt-token') =>
   testRouter.createCaller({
-    token: 'jwt-token',
+    token,
     timezone: 'utc',
     language: 'en',
     req: {} as any,
@@ -194,5 +202,164 @@ describe('workspace role permissions', () => {
       createCaller().permissions.create({ workspaceId: createId() })
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+});
+
+describe('API key combined permissions and workspace scope', () => {
+  test.each([
+    ['owner', 'readOnly', true, false, false, false],
+    ['owner', 'write', true, true, false, false],
+    ['owner', 'admin', true, true, true, false],
+    ['owner', 'owner', true, true, true, true],
+    ['admin', 'owner', true, true, true, false],
+    ['write', 'admin', true, true, false, false],
+    ['readOnly', 'admin', true, false, false, false],
+    ['owner', null, true, true, true, true],
+    ['admin', null, true, true, true, false],
+    ['owner', 'invalid', false, false, false, false],
+  ] as const)(
+    'user role %s + API key role %s enforces effective permissions',
+    async (
+      userRole,
+      apiKeyRole,
+      canRead,
+      canWrite,
+      canDelete,
+      canManage
+    ) => {
+      mocks.getWorkspaceUser.mockResolvedValue({ role: userRole });
+      mocks.verifyUserApiKey.mockResolvedValue({
+        id: 'user-id',
+        username: 'user',
+        role: 'admin',
+        apiKeyRole,
+        apiKeyWorkspaceId: null,
+      });
+
+      const caller = createCaller('sk_test_key');
+      const input = { workspaceId: createId() };
+
+      if (canRead) {
+        await expect(caller.permissions.read(input)).resolves.toBe('read');
+      } else {
+        await expect(caller.permissions.read(input)).rejects.toMatchObject({
+          code: 'FORBIDDEN',
+        });
+      }
+
+      for (const [operation, allowed, result] of [
+        [caller.permissions.create, canWrite, 'created'],
+        [caller.permissions.delete, canDelete, 'deleted'],
+        [caller.permissions.manage, canManage, 'managed'],
+      ] as const) {
+        if (allowed) {
+          await expect(operation(input)).resolves.toBe(result);
+        } else {
+          await expect(operation(input)).rejects.toMatchObject({
+            code: 'FORBIDDEN',
+          });
+        }
+      }
+    }
+  );
+
+  test('restricts workspace-scoped API keys to their bound workspace', async () => {
+    const allowedWorkspaceId = createId();
+    const otherWorkspaceId = createId();
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'owner' });
+    mocks.verifyUserApiKey.mockResolvedValue({
+      id: 'user-id',
+      username: 'user',
+      role: 'admin',
+      apiKeyRole: 'write',
+      apiKeyWorkspaceId: allowedWorkspaceId,
+    });
+
+    const caller = createCaller('sk_workspace_bound');
+
+    await expect(
+      caller.permissions.read({ workspaceId: allowedWorkspaceId })
+    ).resolves.toBe('read');
+    await expect(
+      caller.permissions.create({ workspaceId: allowedWorkspaceId })
+    ).resolves.toBe('created');
+    await expect(
+      caller.permissions.delete({ workspaceId: allowedWorkspaceId })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    await expect(
+      caller.permissions.read({ workspaceId: otherWorkspaceId })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(
+      caller.permissions.create({ workspaceId: otherWorkspaceId })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  test('downgrades systemAdminProcedure for non-admin or workspace-scoped API keys', async () => {
+    const workspaceId = createId();
+
+    mocks.verifyUserApiKey.mockResolvedValueOnce({
+      id: 'admin-id',
+      username: 'admin',
+      role: 'admin',
+      apiKeyRole: 'readOnly',
+      apiKeyWorkspaceId: null,
+    });
+    await expect(createCaller('sk_ro').system.ping()).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+
+    mocks.verifyUserApiKey.mockResolvedValueOnce({
+      id: 'admin-id',
+      username: 'admin',
+      role: 'admin',
+      apiKeyRole: 'owner',
+      apiKeyWorkspaceId: workspaceId,
+    });
+    await expect(createCaller('sk_scoped').system.ping()).rejects.toMatchObject(
+      { code: 'FORBIDDEN' }
+    );
+
+    mocks.verifyUserApiKey.mockResolvedValueOnce({
+      id: 'admin-id',
+      username: 'admin',
+      role: 'admin',
+      apiKeyRole: null,
+      apiKeyWorkspaceId: null,
+    });
+    await expect(createCaller('sk_legacy').system.ping()).resolves.toBe('pong');
+
+    mocks.verifyUserApiKey.mockResolvedValueOnce({
+      id: 'admin-id',
+      username: 'admin',
+      role: 'admin',
+      apiKeyRole: 'admin',
+      apiKeyWorkspaceId: null,
+    });
+    await expect(createCaller('sk_admin').system.ping()).resolves.toBe('pong');
+  });
+
+  test('returns UNAUTHORIZED for invalid or expired API keys', async () => {
+    mocks.verifyUserApiKey.mockRejectedValueOnce(
+      Object.assign(new Error('Invalid API key.'), { status: 401 })
+    );
+
+    await expect(
+      createCaller('sk_invalid').permissions.read({ workspaceId: createId() })
+    ).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+      message: 'Invalid API key.',
+    });
+
+    mocks.verifyUserApiKey.mockRejectedValueOnce(
+      Object.assign(new Error('API key has expired.'), { status: 401 })
+    );
+
+    await expect(
+      createCaller('sk_expired').permissions.read({ workspaceId: createId() })
+    ).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+      message: 'API key has expired.',
+    });
   });
 });

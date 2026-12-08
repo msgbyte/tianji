@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => {
     getWorkspaceUser: vi.fn(
       async (_workspaceId: string, _userId: string) => ({ role: 'owner' })
     ),
+    verifyUserApiKey: vi.fn(),
     promStartTimer: vi.fn(() => endRequest),
     findWorker: vi.fn(),
     findWorkers: vi.fn(),
@@ -48,7 +49,7 @@ vi.mock('../../middleware/auth.js', () => ({
 vi.mock('../../model/auth.js', () => ({ authConfig: {} }));
 
 vi.mock('../../model/user.js', () => ({
-  verifyUserApiKey: vi.fn(),
+  verifyUserApiKey: mocks.verifyUserApiKey,
 }));
 
 vi.mock('../../model/workspace.js', () => ({
@@ -812,5 +813,48 @@ describe('worker write role', () => {
       code: 'return context.env.PUBLIC_URL;',
     });
     expect(mocks.execWorker).toHaveBeenCalledOnce();
+  });
+
+  test('readOnly API key cannot edit owned worker via upsert or toggleActive', async () => {
+    const workspaceId = createId();
+    const storedWorker = { ...worker(workspaceId), ownerId: 'user-id' };
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'owner' });
+    mocks.findWorker.mockResolvedValue({
+      ...storedWorker,
+      moduleBindings: [],
+    });
+    mocks.verifyUserApiKey.mockResolvedValue({
+      id: 'user-id',
+      username: 'user',
+      role: 'admin',
+      apiKeyRole: 'readOnly',
+      apiKeyWorkspaceId: null,
+    });
+
+    const { workerRouter } = await import('./worker.js');
+    const apiKeyCaller = workerRouter.createCaller({
+      token: 'sk_ro_worker',
+      timezone: 'utc',
+      language: 'en',
+      req: {} as any,
+      origin: '',
+    });
+
+    await expect(
+      apiKeyCaller.upsert({
+        id: storedWorker.id,
+        workspaceId,
+        name: 'Updated',
+        code: 'return 1;',
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(
+      apiKeyCaller.toggleActive({
+        workspaceId,
+        workerId: storedWorker.id,
+        active: false,
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(mocks.upsertWorker).not.toHaveBeenCalled();
   });
 });

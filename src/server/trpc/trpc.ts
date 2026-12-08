@@ -2,7 +2,13 @@ import { initTRPC, TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { jwtVerify } from '../middleware/auth.js';
 import { getWorkspaceUser } from '../model/workspace.js';
-import { ROLES, SYSTEM_ROLES } from '@tianji/shared';
+import {
+  ROLES,
+  SYSTEM_ROLES,
+  isApiKeyWorkspaceAuthorized,
+  resolveEffectiveSystemRole,
+  resolveScopedWorkspaceRole,
+} from '@tianji/shared';
 import { OpenApiMeta } from 'trpc-to-openapi';
 import { getSession } from '@auth/express';
 import { authConfig } from '../model/auth.js';
@@ -125,6 +131,8 @@ export async function resolveAuthUser(ctx: Context): Promise<{
   id: string;
   username?: string | null;
   role: string;
+  apiKeyRole?: string | null;
+  apiKeyWorkspaceId?: string | null;
 } | null> {
   // auth with token
   const token = ctx.token;
@@ -132,12 +140,29 @@ export async function resolveAuthUser(ctx: Context): Promise<{
   if (token) {
     if (token.startsWith('sk_')) {
       // auth with api key
-      const user = await verifyUserApiKey(token);
+      let user: Awaited<ReturnType<typeof verifyUserApiKey>>;
+      try {
+        user = await verifyUserApiKey(token);
+      } catch (err) {
+        const status = (err as { status?: unknown })?.status;
+        if (status === 401) {
+          throw new TRPCError({
+            code: 'UNAUTHORIZED',
+            message: err instanceof Error ? err.message : 'Invalid API key.',
+          });
+        }
+        throw err;
+      }
+      const apiKeyScope = {
+        apiKeyRole: user.apiKeyRole ?? null,
+        apiKeyWorkspaceId: user.apiKeyWorkspaceId ?? null,
+      };
 
       return {
         id: user.id,
         username: user.username,
-        role: user.role,
+        role: resolveEffectiveSystemRole(user.role, apiKeyScope),
+        ...apiKeyScope,
       };
     } else {
       // auth with jwt
@@ -251,6 +276,13 @@ function createWorkspacePermissionMiddleware(
       });
     }
 
+    if (!isApiKeyWorkspaceAuthorized(workspaceId, ctx.user)) {
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: 'API key is not authorized for this workspace',
+      });
+    }
+
     const info = await getWorkspaceUser(workspaceId, userId);
     if (!info) {
       throw new TRPCError({
@@ -260,7 +292,12 @@ function createWorkspacePermissionMiddleware(
     }
 
     if (Array.isArray(roles) && roles.length > 0) {
-      if (!roles.includes(info.role as ROLES)) {
+      const effectiveRole = resolveScopedWorkspaceRole(
+        workspaceId,
+        info.role,
+        ctx.user
+      );
+      if (!effectiveRole || !roles.includes(effectiveRole as ROLES)) {
         throw new TRPCError({
           code: 'FORBIDDEN',
           message: `Workspace roles not has this permission, need ${roles}`,

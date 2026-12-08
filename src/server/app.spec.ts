@@ -125,6 +125,30 @@ test.each([
   }
 );
 
+test('returns 403 when a workspace-scoped API key targets a different workspace AI Gateway', async () => {
+  vi.mocked(prisma.userApiKey.findUnique).mockResolvedValue({
+    user: { id: 'user' },
+    role: 'write',
+    workspaceId: 'other-workspace',
+  } as any);
+  vi.mocked(prisma.workspacesOnUsers.findFirst).mockResolvedValue({
+    userId: 'user',
+    role: 'owner',
+  } as any);
+
+  const result = await request(app)
+    .post('/api/ai/workspace/gateway/custom/v1/chat/completions')
+    .set('Authorization', 'Bearer caller-secret')
+    .send({
+      model: 'model',
+      messages: [{ role: 'user', content: 'Hola' }],
+    });
+
+  expect(result.status).toBe(403);
+  expect(result.text).not.toContain('caller-secret');
+  expect(result.text).not.toContain('upstream-secret');
+});
+
 test.each(['GET', 'POST', 'PUT', 'OPTIONS'])(
   'unknown API %s returns JSON 404, not the SPA',
   async (method) => {

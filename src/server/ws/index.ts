@@ -23,6 +23,10 @@ import { isCuid } from '../utils/common.js';
 import { logger } from '../utils/logger.js';
 import { redactUrlCredentials } from '../utils/url.js';
 import { getAuthSession, UserAuthPayload } from '../model/auth.js';
+import {
+  isApiKeyWorkspaceAuthorized,
+  resolveEffectiveSystemRole,
+} from '@tianji/shared';
 import { verifyUserApiKey } from '../model/user.js';
 import { getWorkspaceUser } from '../model/workspace.js';
 import { env } from '../utils/env.js';
@@ -632,7 +636,10 @@ export function initAIGatewayResponsesWebSocket(
             cause: error,
           });
         }
-        if (!(await getWorkspaceUser(path.workspaceId, user.id))) {
+        if (
+          !isApiKeyWorkspaceAuthorized(path.workspaceId, user) ||
+          !(await getWorkspaceUser(path.workspaceId, user.id))
+        ) {
           throw Object.assign(new Error('Forbidden'), {
             statusCode: 403,
           });
@@ -1051,11 +1058,16 @@ export function initSocketio(
         if (token.startsWith('sk_')) {
           // auth with api key
           const _user = await verifyUserApiKey(token);
+          const apiKeyScope = {
+            apiKeyRole: _user.apiKeyRole ?? null,
+            apiKeyWorkspaceId: _user.apiKeyWorkspaceId ?? null,
+          };
 
           user = {
             id: _user.id,
             username: _user.username,
-            role: _user.role,
+            role: resolveEffectiveSystemRole(_user.role, apiKeyScope),
+            ...apiKeyScope,
           };
         } else {
           user = jwtVerify(token);
@@ -1086,7 +1098,11 @@ export function initSocketio(
         );
       }
 
-      if (!user.id || !(await getWorkspaceUser(workspaceId, user.id))) {
+      if (
+        !user.id ||
+        !isApiKeyWorkspaceAuthorized(workspaceId, user) ||
+        !(await getWorkspaceUser(workspaceId, user.id))
+      ) {
         throw new Error('Forbidden');
       }
 

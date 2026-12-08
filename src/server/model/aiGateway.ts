@@ -24,6 +24,7 @@ import {
   regularInputTokens,
 } from '../utils/llm.js';
 import { get } from 'lodash-es';
+import { isApiKeyWorkspaceAuthorized } from '@tianji/shared';
 import { verifyUserApiKey } from '../model/user.js';
 import { getWorkspaceUser } from './workspace.js';
 import {
@@ -917,7 +918,10 @@ export async function resolveAIGatewayModelApiKey(args: {
       }
       throw error;
     }
-    if (!(await getWorkspaceUser(args.workspaceId, user.id))) {
+    if (
+      !isApiKeyWorkspaceAuthorized(args.workspaceId, user) ||
+      !(await getWorkspaceUser(args.workspaceId, user.id))
+    ) {
       throw new AIGatewayAuthError(403, 'Workspace access denied.');
     }
     if (!isAIGatewayUserAllowed(gatewayInfo, user.id)) {
