@@ -50,11 +50,17 @@ model UserApiKey {
   userId      String
   usage       Int       @default(0)
   description String?
+  role        String?   @db.VarChar(50)
+  workspaceId String?   @db.VarChar(30)
   createdAt   DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
   expiredAt   DateTime?
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([workspaceId])
 }
 
 model Account {
@@ -144,6 +150,7 @@ model Workspace {
   workspaceConfigs       WorkspaceConfig[]
   shortLinks             ShortLink[]
   artifacts              Artifact[]
+  apiKeys                UserApiKey[]
 }
 
 model Artifact {

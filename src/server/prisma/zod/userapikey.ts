@@ -1,12 +1,14 @@
 import * as z from "zod"
 import * as imports from "./schemas/index.js"
-import { CompleteUser, RelatedUserModelSchema } from "./index.js"
+import { CompleteUser, RelatedUserModelSchema, CompleteWorkspace, RelatedWorkspaceModelSchema } from "./index.js"
 
 export const UserApiKeyModelSchema = z.object({
   apiKey: z.string(),
   userId: z.string(),
   usage: z.number().int(),
   description: z.string().nullish(),
+  role: z.string().nullish(),
+  workspaceId: z.string().nullish(),
   createdAt: z.date(),
   updatedAt: z.date(),
   expiredAt: z.date().nullish(),
@@ -14,6 +16,7 @@ export const UserApiKeyModelSchema = z.object({
 
 export interface CompleteUserApiKey extends z.infer<typeof UserApiKeyModelSchema> {
   user: CompleteUser
+  workspace?: CompleteWorkspace | null
 }
 
 /**
@@ -23,4 +26,5 @@ export interface CompleteUserApiKey extends z.infer<typeof UserApiKeyModelSchema
  */
 export const RelatedUserApiKeyModelSchema: z.ZodSchema<CompleteUserApiKey> = z.lazy(() => UserApiKeyModelSchema.extend({
   user: RelatedUserModelSchema,
+  workspace: RelatedWorkspaceModelSchema.nullish(),
 }))
