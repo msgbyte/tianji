@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/select';
 import { Typography } from 'antd';
 import { cn } from '@/utils/style';
+import { isInternalAuthAddress } from '@/utils/common';
 
 type MemberInfo = AppRouterOutput['workspace']['members'][number];
 const columnHelper = createColumnHelper<MemberInfo>();
@@ -140,8 +141,6 @@ export function useWorkspaceMembers() {
           cell: (props) => {
             const { user, userId: memberUserId } = props.row.original;
             const displayName = user.nickname || user.username;
-            const showUsernameSub =
-              Boolean(user.nickname) && user.nickname !== user.username;
             const isCurrentUser = memberUserId === userId;
 
             return (
@@ -157,22 +156,15 @@ export function useWorkspaceMembers() {
                     {getMemberInitials(displayName)}
                   </AvatarFallback>
                 </Avatar>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate font-medium">{displayName}</span>
-                    {isCurrentUser && (
-                      <Badge
-                        variant="secondary"
-                        className="px-1.5 py-0 text-[10px]"
-                      >
-                        {t('You')}
-                      </Badge>
-                    )}
-                  </div>
-                  {showUsernameSub && (
-                    <div className="text-muted-foreground truncate text-xs">
-                      @{user.username}
-                    </div>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium">{displayName}</span>
+                  {isCurrentUser && (
+                    <Badge
+                      variant="secondary"
+                      className="shrink-0 px-1.5 py-0 text-[10px]"
+                    >
+                      {t('You')}
+                    </Badge>
                   )}
                 </div>
               </div>
@@ -193,7 +185,7 @@ export function useWorkspaceMembers() {
             emailEl = (
               <span className="text-muted-foreground">{t('(None)')}</span>
             );
-          } else if (String(email).endsWith('@auth.tianji.com')) {
+          } else if (isInternalAuthAddress(email)) {
             emailEl = (
               <span className="text-muted-foreground">{t('(Internal)')}</span>
             );
