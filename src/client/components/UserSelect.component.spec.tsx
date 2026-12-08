@@ -104,4 +104,60 @@ describe('UserMultiSelect', () => {
     expect(screen.getByText('user_alice')).toBeInTheDocument();
     expect(screen.queryByText(/Former member/)).not.toBeInTheDocument();
   });
+
+  test('hides internal auth placeholder and blank usernames and avoids double @ for email usernames', () => {
+    render(
+      <UserMultiSelect
+        users={[
+          ...users,
+          {
+            id: 'user_internal',
+            username: '56731e80-e20c-4442-be47-ddef0c3d0828@auth.tianji.com',
+            nickname: 'Mateo Ruiz',
+            email: '56731e80-e20c-4442-be47-ddef0c3d0828@auth.tianji.com',
+            avatar: null,
+          },
+          {
+            id: 'user_oauth_email',
+            username: 'sofia@example.com',
+            nickname: 'Sofia Gomez',
+            email: 'sofia@example.com',
+            avatar: null,
+          },
+          {
+            id: 'user_blank_username',
+            username: '   ',
+            nickname: 'Lucia Vega',
+            email: null,
+            avatar: null,
+          },
+        ]}
+        value={[]}
+        onValueChange={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button'));
+
+    expect(screen.getByText('@alice')).toBeInTheDocument();
+    expect(screen.getByText('Mateo Ruiz')).toBeInTheDocument();
+    expect(
+      screen.queryByText(/@auth\.tianji\.com/i)
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('sofia@example.com')).toBeInTheDocument();
+    expect(screen.queryByText('@sofia@example.com')).not.toBeInTheDocument();
+    expect(screen.getByText('Lucia Vega')).toBeInTheDocument();
+    expect(screen.queryByText('@')).not.toBeInTheDocument();
+
+    const searchInput = screen.getByPlaceholderText('Search members...');
+    fireEvent.change(searchInput, {
+      target: { value: 'auth.tianji' },
+    });
+    expect(screen.queryByText('Mateo Ruiz')).not.toBeInTheDocument();
+
+    fireEvent.change(searchInput, {
+      target: { value: 'Mateo' },
+    });
+    expect(screen.getByText('Mateo Ruiz')).toBeInTheDocument();
+  });
 });

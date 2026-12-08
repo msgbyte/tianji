@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/utils/style';
+import { isInternalAuthAddress } from '@/utils/common';
 
 export interface UserSelectOption {
   id: string;
@@ -134,9 +135,11 @@ export const UserMultiSelect = React.memo(
 
       return users.filter(
         (user) =>
-          user.username.toLowerCase().includes(keyword) ||
+          ((!user.nickname?.trim() || !isInternalAuthAddress(user.username)) &&
+            user.username.toLowerCase().includes(keyword)) ||
           user.nickname?.toLowerCase().includes(keyword) ||
-          user.email?.toLowerCase().includes(keyword) ||
+          (!isInternalAuthAddress(user.email) &&
+            user.email?.toLowerCase().includes(keyword)) ||
           user.id.toLowerCase().includes(keyword)
       );
     }, [users, searchText]);
@@ -304,6 +307,17 @@ export const UserMultiSelect = React.memo(
                 <div className="space-y-1 p-2">
                   {filteredUsers.map((user) => {
                     const isSelected = value.includes(user.id);
+                    const trimmedNickname = user.nickname?.trim();
+                    const trimmedUsername = user.username.trim();
+                    const showSecondaryText =
+                      Boolean(trimmedNickname) &&
+                      Boolean(trimmedUsername) &&
+                      trimmedNickname !== trimmedUsername &&
+                      !isInternalAuthAddress(trimmedUsername);
+                    const secondaryText = trimmedUsername.includes('@')
+                      ? trimmedUsername
+                      : `@${trimmedUsername}`;
+
                     return (
                       <div
                         key={user.id}
@@ -319,12 +333,11 @@ export const UserMultiSelect = React.memo(
                         />
                         <div className="min-w-0 flex-1">
                           <UserIdentity user={user} />
-                          {user.nickname &&
-                            user.nickname.trim() !== user.username && (
-                              <div className="text-muted-foreground pl-8 text-xs">
-                                @{user.username}
-                              </div>
-                            )}
+                          {showSecondaryText && (
+                            <div className="text-muted-foreground truncate pl-8 text-xs">
+                              {secondaryText}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
