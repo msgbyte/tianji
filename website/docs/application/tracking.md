@@ -78,15 +78,17 @@ You can track custom events in your application to monitor user actions and beha
 import { reportApplicationEvent } from 'tianji-react-native';
 
 // Track a simple event
-reportApplicationEvent('Button Clicked');
+reportApplicationEvent('home_button_click');
 
 // Track an event with additional data
-reportApplicationEvent('Purchase Completed', {
+reportApplicationEvent('checkout_purchase_complete', {
   productId: 'product-123',
   price: 29.99,
   currency: 'USD'
 });
 ```
+
+> **Naming tip:** Use lowercase `snake_case` names in `<location>_<object>_<action>` or `<location>_<object>` format (for example, `home_button_click`, `checkout_purchase_complete`, `app_error`). See the [Event Naming Convention](../events/naming.md) for details.
 
 ## Screen Tracking
 
@@ -215,7 +217,7 @@ identifyApplicationUser({ id: 'user-123', joinedGroup: false });
 
 ## Common Scenarios
 
-Use a fixed name for each kind of event and put the variable parts in the event data. The dashboard groups events by name, so a name like `GET /users/123` would split one metric into thousands. Never include passwords, tokens, request bodies, or other secrets in event data.
+Use fixed lowercase `snake_case` names following `<location>_<object>_<action>` or `<location>_<object>` (for example, `api_request`, `api_request_fail`, `app_error`) and put variable parts in the event data. The dashboard groups events by name, so a name like `GET /users/123` would split one metric into thousands. Never include passwords, tokens, request bodies, or other secrets in event data. See the [Event Naming Convention](../events/naming.md) for more guidelines.
 
 ### API Request Monitoring
 
@@ -242,11 +244,11 @@ export async function apiFetch(url: string, init?: RequestInit) {
 
   try {
     const response = await fetch(url, init);
-    report('API Request', { status: response.status });
+    report('api_request', { status: response.status });
     return response;
   } catch (error) {
     if (!(error instanceof Error && error.name === 'AbortError')) {
-      report('API Request Failed', { message: String(error).slice(0, 500) });
+      report('api_request_fail', { message: String(error).slice(0, 500) });
     }
     throw error;
   }
@@ -269,7 +271,7 @@ function reportRequest(config?: TimedConfig, status?: number) {
     return;
   }
 
-  reportApplicationEvent(status ? 'API Request' : 'API Request Failed', {
+  reportApplicationEvent(status ? 'api_request' : 'api_request_fail', {
     method: (config.method ?? 'get').toUpperCase(),
     path: config.url?.split('?')[0].slice(0, 500),
     status,
@@ -309,7 +311,7 @@ const defaultHandler = ErrorUtils.getGlobalHandler();
 
 ErrorUtils.setGlobalHandler((error, isFatal) => {
   try {
-    reportApplicationEvent('App Error', {
+    reportApplicationEvent('app_error', {
       name: String(error?.name ?? 'Error').slice(0, 500),
       message: String(error?.message ?? error).slice(0, 500),
       isFatal: Boolean(isFatal),
@@ -321,7 +323,7 @@ ErrorUtils.setGlobalHandler((error, isFatal) => {
 });
 ```
 
-Run this once at app startup from a module that rarely changes; Fast Refresh re-runs edited modules and would wrap the handler again. Fatal errors may close the app before the event is sent, so this is best effort. For render errors, call `reportApplicationEvent('App Error', ...)` from an error boundary's `componentDidCatch`. Native crashes are not covered.
+Run this once at app startup from a module that rarely changes; Fast Refresh re-runs edited modules and would wrap the handler again. Fatal errors may close the app before the event is sent, so this is best effort. For render errors, call `reportApplicationEvent('app_error', ...)` from an error boundary's `componentDidCatch`. Native crashes are not covered.
 
 ### App Lifecycle
 
@@ -336,13 +338,13 @@ let wasInBackground = false;
 AppState.addEventListener('change', (state) => {
   if (state === 'background') {
     wasInBackground = true;
-    reportApplicationEvent('App Background');
+    reportApplicationEvent('app_background');
     flushApplicationBatchQueue();
   }
 
   if (state === 'active' && wasInBackground) {
     wasInBackground = false;
-    reportApplicationEvent('App Foreground');
+    reportApplicationEvent('app_foreground');
   }
 });
 ```
@@ -358,7 +360,7 @@ curl -X POST 'https://tianji.example.com/api/application/send' \
   "type": "event",
   "payload": {
     "application": "your-application-id",
-    "name": "Button Clicked",
+    "name": "home_button_click",
     "data": { "button": "signup" },
     "screen": "Home",
     "params": {},
@@ -394,7 +396,7 @@ Sends an application event to the Tianji server.
 
 **Parameters:**
 
-- `eventName`: Name of the event (max 50 chars)
+- `eventName`: Name of the event (max 50 chars; recommended format: `<location>_<object>_<action>` or `<location>_<object>`, see [Event Naming Convention](../events/naming.md))
 - `eventData`: (Optional) Event data object
 - `screenName`: (Optional) Screen name to override current screen
 - `screenParams`: (Optional) Screen parameters to override current screen params

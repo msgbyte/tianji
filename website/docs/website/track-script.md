@@ -63,6 +63,8 @@ localStorage.setItem('tianji.disabled', '1');
 
 This is a very common method in website analysis. You can use it quickly get it by using **Tianji**.
 
+> **Naming tip:** Use lowercase `snake_case` names in `<location>_<object>_<action>` or `<location>_<object>` format (for example, `login_form_submit`, `nav_pricing_click`, `checkout_purchase`). See the [Event Naming Convention](../events/naming.md) for guidelines.
+
 ### Basic Usage
 
 After you inject script code into your website, you just need add a `data-tianji-event` in dom attribute.
@@ -70,7 +72,7 @@ After you inject script code into your website, you just need add a `data-tianji
 for example:
 
 ```html
-<button data-tianji-event="submit-login-form">Login</button>
+<button data-tianji-event="login_form_submit">Login</button>
 ```
 
 Now, when user click this button, your dashboard will receive new event
@@ -81,7 +83,7 @@ You can attach additional data to your events by using `data-tianji-event-{key}`
 
 ```html
 <button 
-  data-tianji-event="purchase" 
+  data-tianji-event="checkout_purchase" 
   data-tianji-event-product="Premium Plan"
   data-tianji-event-price="99"
   data-tianji-event-currency="USD">
@@ -89,7 +91,7 @@ You can attach additional data to your events by using `data-tianji-event-{key}`
 </button>
 ```
 
-This will send an event named `purchase` with the following data:
+This will send an event named `checkout_purchase` with the following data:
 ```json
 {
   "product": "Premium Plan",
@@ -103,7 +105,7 @@ This will send an event named `purchase` with the following data:
 When using `data-tianji-event` on anchor (`<a>`) tags, **Tianji** handles them specially to ensure the event is tracked before navigation:
 
 ```html
-<a href="/pricing" data-tianji-event="view-pricing">Check Pricing</a>
+<a href="/pricing" data-tianji-event="nav_pricing_click">Check Pricing</a>
 ```
 
 For internal links (not opening in new tab), the tracker will:
@@ -121,10 +123,10 @@ After the tracker script is loaded, you can also track events programmatically u
 
 ```javascript
 // Simple event tracking
-window.tianji.track('button-clicked');
+window.tianji.track('home_button_click');
 
 // Event with custom data
-window.tianji.track('purchase', {
+window.tianji.track('checkout_purchase_complete', {
   product: 'Premium Plan',
   price: 99,
   currency: 'USD'
@@ -133,14 +135,14 @@ window.tianji.track('purchase', {
 // Track with custom payload object
 window.tianji.track({
   website: 'your-website-id',
-  name: 'custom-event',
-  data: { key: 'value' }
+  name: 'settings_theme_change',
+  data: { theme: 'dark' }
 });
 
 // Track using a function (receives current page info)
 window.tianji.track((payload) => ({
   ...payload,
-  name: 'dynamic-event',
+  name: 'page_load_complete',
   data: { timestamp: Date.now() }
 }));
 ```
