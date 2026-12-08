@@ -262,4 +262,47 @@ describe('Resource selector', () => {
       );
     }
   );
+
+  it.each([false, true])(
+    'skips returning focus to the trigger after pointer selection but restores it on Escape (mobile: %s)',
+    async (mobile) => {
+      render(
+        <ResourceSelector
+          mobile={mobile}
+          renderList={() => (
+            <button onClick={() => globalEventBus.emit('commonListSelected')}>
+              Current resource
+            </button>
+          )}
+        />
+      );
+
+      const trigger = screen.getByRole('button', { name: 'Select resource' });
+
+      // Pointer selection closes without focusing the trigger.
+      fireEvent.pointerDown(trigger);
+      fireEvent.click(trigger, { detail: 1 });
+      const resourceButton = await screen.findByRole('button', {
+        name: 'Current resource',
+      });
+      fireEvent.pointerDown(resourceButton);
+      fireEvent.click(resourceButton, { detail: 1 });
+
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      );
+      expect(trigger).not.toHaveFocus();
+
+      // Keyboard Escape restores focus to the trigger.
+      fireEvent.keyDown(trigger, { key: 'Enter' });
+      fireEvent.click(trigger);
+      const dialog = await screen.findByRole('dialog', { name: 'Resources' });
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      );
+      expect(trigger).toHaveFocus();
+    }
+  );
 });

@@ -191,6 +191,18 @@ function dispatchTouchScroll(target: Element, startY: number, endY: number) {
   return moveEvent;
 }
 
+function dispatchPointerDown(target: Element) {
+  fireEvent(
+    target,
+    new MouseEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      ctrlKey: false,
+    })
+  );
+}
+
 function openAccountMenu() {
   const trigger = screen.getByRole('button', {
     name: 'Workspace and account menu',
@@ -414,5 +426,174 @@ describe('MobileLayout account dropdown menu', () => {
     });
     const subMenu = workspaceItem.closest('[role="menu"]') as HTMLElement;
     expect(sidebar.contains(subMenu)).toBe(false);
+  });
+
+  it('preserves keyboard focus rings and restores focus on keyboard close without focusing the trigger after pointer selection', async () => {
+    render(
+      <div className="App">
+        <div data-testid="outside-area">Outside</div>
+        <UserConfig isCollapsed={false} />
+      </div>
+    );
+
+    const trigger = screen.getByRole('button', {
+      name: 'Workspace and account menu',
+    });
+
+    expect(trigger).toHaveClass('focus-visible:ring-1');
+    expect(trigger).not.toHaveClass('focus-visible:ring-0');
+
+    // Pointer open + pointer select in main menu: do not leave focus on trigger.
+    dispatchPointerDown(trigger);
+    const pointerMenu = await screen.findByRole('menu');
+    const settingsItem = within(pointerMenu).getByRole('menuitem', {
+      name: 'Settings',
+    });
+    dispatchPointerDown(settingsItem);
+    fireEvent.click(settingsItem, { detail: 1 });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    });
+    expect(trigger).not.toHaveFocus();
+
+    // Pointer select inside a portaled submenu also avoids focusing the trigger.
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const keyboardMenu = await screen.findByRole('menu');
+    fireEvent.click(
+      within(keyboardMenu).getByRole('menuitem', { name: /Theme/ })
+    );
+    const darkItem = await screen.findByRole('menuitemradio', { name: 'Dark' });
+    dispatchPointerDown(darkItem);
+    fireEvent.click(darkItem, { detail: 1 });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    });
+    expect(trigger).not.toHaveFocus();
+
+    // Dismissing via an outside pointer click does not break subsequent keyboard focus return.
+    dispatchPointerDown(trigger);
+    await screen.findByRole('menu');
+    dispatchPointerDown(screen.getByTestId('outside-area'));
+    await waitFor(() => {
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    });
+    expect(trigger).not.toHaveFocus();
+
+    // Keyboard dismiss with Escape restores focus to the trigger.
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const escapeMenu = await screen.findByRole('menu');
+    fireEvent.keyDown(escapeMenu, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    });
+    expect(trigger).toHaveFocus();
+  });
+
+  it('restores trigger focus when CreateWorkspaceDialog closes via keyboard but not pointer click', async () => {
+    render(
+      <div className="App">
+        <UserConfig isCollapsed={false} />
+      </div>
+    );
+
+    const trigger = screen.getByRole('button', {
+      name: 'Workspace and account menu',
+    });
+
+    // Pointer close on Cancel does not focus the sidebar trigger.
+    dispatchPointerDown(trigger);
+    const pointerMenu = await screen.findByRole('menu');
+    const createMenuItem = within(pointerMenu).getByRole('menuitem', {
+      name: 'Create Workspace',
+    });
+    dispatchPointerDown(createMenuItem);
+    fireEvent.click(createMenuItem, { detail: 1 });
+
+    const pointerDialog = await screen.findByRole('dialog', {
+      name: 'Create Workspace',
+    });
+    const cancelButton = within(pointerDialog).getByRole('button', {
+      name: 'Cancel',
+    });
+    dispatchPointerDown(cancelButton);
+    fireEvent.click(cancelButton, { detail: 1 });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Create Workspace' })
+      ).not.toBeInTheDocument();
+    });
+    expect(trigger).not.toHaveFocus();
+
+    // Keyboard Escape returns focus to the sidebar trigger.
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const keyboardMenu = await screen.findByRole('menu');
+    fireEvent.click(
+      within(keyboardMenu).getByRole('menuitem', { name: 'Create Workspace' })
+    );
+
+    const keyboardDialog = await screen.findByRole('dialog', {
+      name: 'Create Workspace',
+    });
+    fireEvent.keyDown(keyboardDialog, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Create Workspace' })
+      ).not.toBeInTheDocument();
+    });
+    expect(trigger).toHaveFocus();
+  });
+
+  it('skips returning focus to the mobile navigation trigger after pointer navigation but restores it on Escape', async () => {
+    render(
+      <MobileLayout>
+        <div>Main page</div>
+      </MobileLayout>
+    );
+
+    const navTrigger = screen.getByRole('button', { name: 'Open navigation' });
+
+    // Pointer open + pointer navigation closes the sheet without focusing Open navigation.
+    dispatchPointerDown(navTrigger);
+    fireEvent.click(navTrigger, { detail: 1 });
+    const pointerSheet = await screen.findByRole('dialog', {
+      name: 'Navigation',
+    });
+    const accountTrigger = within(pointerSheet).getByRole('button', {
+      name: 'Workspace and account menu',
+    });
+    dispatchPointerDown(accountTrigger);
+    const pointerMenu = await screen.findByRole('menu');
+    const settingsItem = within(pointerMenu).getByRole('menuitem', {
+      name: 'Settings',
+    });
+    dispatchPointerDown(settingsItem);
+    fireEvent.click(settingsItem, { detail: 1 });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Navigation' })
+      ).not.toBeInTheDocument();
+    });
+    expect(navTrigger).not.toHaveFocus();
+
+    // Keyboard open + Escape restores focus to Open navigation.
+    fireEvent.keyDown(navTrigger, { key: 'Enter' });
+    fireEvent.click(navTrigger);
+    const keyboardSheet = await screen.findByRole('dialog', {
+      name: 'Navigation',
+    });
+    fireEvent.keyDown(keyboardSheet, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Navigation' })
+      ).not.toBeInTheDocument();
+    });
+    expect(navTrigger).toHaveFocus();
   });
 });
