@@ -76,3 +76,11 @@ export function cleanObject(
     {} as Record<string, any>
   );
 }
+
+const INTERNAL_AUTH_EMAIL_SUFFIX = '@auth.tianji.com';
+
+export function isInternalAuthAddress(value?: string | null): boolean {
+  return Boolean(
+    value?.trim().toLowerCase().endsWith(INTERNAL_AUTH_EMAIL_SUFFIX)
+  );
+}
