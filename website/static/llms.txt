@@ -13,6 +13,7 @@ OpenAPI SDK Usage Guide - https://tianji.dev/docs/api/openapi-sdk
 Application Tracking - https://tianji.dev/docs/application/tracking
 Artifacts - https://tianji.dev/docs/artifacts
 Prepare To Develop - https://tianji.dev/docs/dev/prepare
+Event Naming Convention - https://tianji.dev/docs/events/naming
 Event Tracking - https://tianji.dev/docs/events/track
 Channels - https://tianji.dev/docs/feed/channels
 Integrations - https://tianji.dev/docs/feed/integrations

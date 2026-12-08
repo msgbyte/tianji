@@ -25,6 +25,20 @@ JSON and multipart requests retain their body, query parameters, and multipart b
 
 Image requests are direct passthrough calls. They do not create AI Gateway log entries, record payloads, calculate usage or cost, or trigger quota alerts. No database migration is required. Existing chat logging and pricing are unchanged.
 
+## Remote images in Cloudflare chat completions
+
+When the custom gateway points to `https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1`, Tianji automatically downloads remote `image_url` parts in chat completions and sends them to Cloudflare as Base64 data URLs. Callers can send image links from any public host without configuring the gateway. This works for streaming and non-streaming requests. Existing data URLs pass through, and gateway logs keep the original request.
+
+Supply a direct HTTP or HTTPS link on the default port that serves JPEG, PNG, WebP, or GIF. Tianji rejects private addresses, embedded credentials, and redirects. Image hosts receive no gateway credentials. Signed image URLs, including their query parameters, are part of the original request in the gateway log.
+
+When the gateway uses a caller-supplied Cloudflare token, Tianji checks the token against the account's Workers AI model catalog before downloading any images. Gateways with a stored key use the existing workspace member check.
+
+Within each request, Tianji downloads one image at a time, up to 4 MiB per image, 8 MiB and eight images per request. Requests over the size or image count limit receive HTTP 413. The access check and downloads share a 15-second timeout once a slot is available.
+
+Each server process has eight slots for requests requiring conversion by default. A streaming request releases its slot when Cloudflare returns response headers and can continue streaming while the next request uploads its images. A non-streaming request holds its slot until the response completes. Set `AI_GATEWAY_CF_IMAGE_CONCURRENCY` to a positive integer to tune this for the process's memory budget. Each active upload can hold both Base64 data and the SDK's serialized request body.
+
+When all slots are busy, up to 32 more requests wait in arrival order for up to 30 seconds. Image downloads start only after admission. Disconnecting removes a waiting request. A full queue or an expired wait returns HTTP 503.
+
 
 ===== FILE: docs/ai-router/intro.md =====
 
@@ -167,6 +181,7 @@ AI Router always treats network errors, timeouts, and these status codes as retr
 - `502`
 - `503`
 - `504`
+- `529`
 
 Use **Retryable Status Codes** to add more status codes for a route. For example, you can add `408` if a provider often reports request timeout as an HTTP response.
 
@@ -409,7 +424,7 @@ Check that:
 
 AI Router only continues after retryable failures.
 
-Network errors, timeouts, `429`, `500`, `502`, `503`, and `504` are retryable by default. Add route-specific retryable status codes if a provider uses other temporary failure codes.
+Network errors, timeouts, `429`, `500`, `502`, `503`, `504`, and `529` are retryable by default. Add route-specific retryable status codes if a provider uses other temporary failure codes.
 
 ### The wrong model is being used
 
@@ -758,7 +773,7 @@ pnpm add tianji-react-native react-native-device-info
 
 `react-native-device-info` is a native module, so Expo projects need a [development build](https://docs.expo.dev/develop/development-builds/introduction/) (or `expo prebuild`); importing it in Expo Go crashes the app.
 
-In Expo Go and other JavaScript runtimes, install `tianji-client-sdk` instead. It exposes the same API, but `initApplication` does not report the OS and app version automatically; call `identifyApplicationUser({ os, version })` yourself after initialization. For other platforms (Flutter, native iOS/Android, etc.), use the [HTTP API](#http-api).
+In Expo Go and other JavaScript runtimes, install `tianji-client-sdk` instead. It exposes the same API, but `initApplication` does not report the OS and app version automatically; call `identifyApplicationUser({ os, osVersion, version })` yourself after initialization. For other platforms (Flutter, native iOS/Android, etc.), use the [HTTP API](#http-api).
 
 ## Initialization
 
@@ -776,6 +791,18 @@ You can find the server URL and application ID in the **Usage** dialog of your a
 
 Events are sent in batches by default. Use `batchDelay` (default `2000` ms) to change the batch window, or `disableBatch: true` to send each event immediately.
 
+## Operating System Version
+
+The React Native SDK automatically records `os` and `osVersion` at initialization. `osVersion` is the operating system release (for example, `"14"` for Android 14), while `version` remains the application version. The dashboard's OS chart can switch to **OS Version**.
+
+When using `tianji-client-sdk` directly, supply these values after initialization:
+
+```ts
+identifyApplicationUser({ os: 'android', osVersion: '14', version: '2.0.0' });
+```
+
+The SDK includes the OS metadata in subsequent events. For direct HTTP requests, include `os` and `osVersion` in the payload of each request. Omit `osVersion` when unavailable; existing records without a version remain unknown until the client reports one.
+
 ## Tracking Events
 
 You can track custom events in your application to monitor user actions and behaviors:
@@ -783,15 +810,17 @@ You can track custom events in your application to monitor user actions and beha
 ```ts
 
 // Track a simple event
-reportApplicationEvent('Button Clicked');
+reportApplicationEvent('home_button_click');
 
 // Track an event with additional data
-reportApplicationEvent('Purchase Completed', {
+reportApplicationEvent('checkout_purchase_complete', {
   productId: 'product-123',
   price: 29.99,
   currency: 'USD'
 });
 ```
+
+> **Naming tip:** Use lowercase `snake_case` names in `<location>_<object>_<action>` or `<location>_<object>` format (for example, `home_button_click`, `checkout_purchase_complete`, `app_error`). See the [Event Naming Convention](../events/naming.md) for details.
 
 ## Screen Tracking
 
@@ -837,9 +866,34 @@ identifyApplicationUser({
 });
 ```
 
+### Count users by Identify properties
+
+Enable **Alpha Mode** in **Settings → General** to show the experimental **User properties** tab. This setting is saved in the current browser.
+
+Open **Application → User properties**, select or enter an Identify field, choose its value type and value, and click **Apply filter**. Field suggestions come from the 1,000 most recently identified users; enter a field name directly if it is missing from the suggestions or suggestions are unavailable. **Matching users** is the full count of distinct user IDs across all identified users, independent of field suggestions, pagination, and the overview date range. Expand a user row to inspect all saved Identify fields.
+
+The user list supports up to 1,000,000 pages. If more users match, the interface shows a notice; counts still include all matches.
+
+```ts
+// Join a group: filter joinedGroup = Boolean true in Tianji.
+identifyApplicationUser({ id: 'user-123', joinedGroup: true });
+
+// A partial update preserves joinedGroup.
+identifyApplicationUser({ id: 'user-123', plan: 'premium' });
+
+// Leave the group: this user no longer matches joinedGroup = true.
+identifyApplicationUser({ id: 'user-123', joinedGroup: false });
+```
+
+- Include a stable, non-empty string `id` (up to 500 characters) in **every** Identify profile update. `userId` is accepted when `id` is absent; if both are supplied, `id` takes precedence. The SDK does not remember the user ID between calls.
+- Each application counts an ID once, even across devices or repeated calls. Device metadata without an ID does not create an identified user.
+- The last received value for each field wins; omitted fields retain their values. `null` clears a field's value and is distinct from `false`, a missing field, and the string `"true"`.
+- Nested properties use dotted field names, such as `groups.beta`. Updates merge by flattened field name; to clear a nested field, send that leaf as `null`. Avoid mixing nested objects with literal dotted keys of the same name.
+- These are current-state counts, not historical join events. Existing Identify sessions are not backfilled on upgrade. A user appears after their next Identify update with an ID, and only newly reported fields are available; send a complete profile update to include all current membership properties.
+
 ## Common Scenarios
 
-Use a fixed name for each kind of event and put the variable parts in the event data. The dashboard groups events by name, so a name like `GET /users/123` would split one metric into thousands. Never include passwords, tokens, request bodies, or other secrets in event data.
+Use fixed lowercase `snake_case` names following `<location>_<object>_<action>` or `<location>_<object>` (for example, `api_request`, `api_request_fail`, `app_error`) and put variable parts in the event data. The dashboard groups events by name, so a name like `GET /users/123` would split one metric into thousands. Never include passwords, tokens, request bodies, or other secrets in event data. See the [Event Naming Convention](../events/naming.md) for more guidelines.
 
 ### API Request Monitoring
 
@@ -863,11 +917,11 @@ With a `fetch` wrapper:
 
   try {
     const response = await fetch(url, init);
-    report('API Request', { status: response.status });
+    report('api_request', { status: response.status });
     return response;
   } catch (error) {
     if (!(error instanceof Error && error.name === 'AbortError')) {
-      report('API Request Failed', { message: String(error).slice(0, 500) });
+      report('api_request_fail', { message: String(error).slice(0, 500) });
     }
     throw error;
   }
@@ -886,7 +940,7 @@ function reportRequest(config?: TimedConfig, status?: number) {
     return;
   }
 
-  reportApplicationEvent(status ? 'API Request' : 'API Request Failed', {
+  reportApplicationEvent(status ? 'api_request' : 'api_request_fail', {
     method: (config.method ?? 'get').toUpperCase(),
     path: config.url?.split('?')[0].slice(0, 500),
     status,
@@ -925,7 +979,7 @@ const defaultHandler = ErrorUtils.getGlobalHandler();
 
 ErrorUtils.setGlobalHandler((error, isFatal) => {
   try {
-    reportApplicationEvent('App Error', {
+    reportApplicationEvent('app_error', {
       name: String(error?.name ?? 'Error').slice(0, 500),
       message: String(error?.message ?? error).slice(0, 500),
       isFatal: Boolean(isFatal),
@@ -937,7 +991,7 @@ ErrorUtils.setGlobalHandler((error, isFatal) => {
 });
 ```
 
-Run this once at app startup from a module that rarely changes; Fast Refresh re-runs edited modules and would wrap the handler again. Fatal errors may close the app before the event is sent, so this is best effort. For render errors, call `reportApplicationEvent('App Error', ...)` from an error boundary's `componentDidCatch`. Native crashes are not covered.
+Run this once at app startup from a module that rarely changes; Fast Refresh re-runs edited modules and would wrap the handler again. Fatal errors may close the app before the event is sent, so this is best effort. For render errors, call `reportApplicationEvent('app_error', ...)` from an error boundary's `componentDidCatch`. Native crashes are not covered.
 
 ### App Lifecycle
 
@@ -950,13 +1004,13 @@ let wasInBackground = false;
 AppState.addEventListener('change', (state) => {
   if (state === 'background') {
     wasInBackground = true;
-    reportApplicationEvent('App Background');
+    reportApplicationEvent('app_background');
     flushApplicationBatchQueue();
   }
 
   if (state === 'active' && wasInBackground) {
     wasInBackground = false;
-    reportApplicationEvent('App Foreground');
+    reportApplicationEvent('app_foreground');
   }
 });
 ```
@@ -972,11 +1026,12 @@ curl -X POST 'https://tianji.example.com/api/application/send' \
   "type": "event",
   "payload": {
     "application": "your-application-id",
-    "name": "Button Clicked",
+    "name": "home_button_click",
     "data": { "button": "signup" },
     "screen": "Home",
     "params": {},
     "os": "ios",
+    "osVersion": "17.4.1",
     "language": "en-US"
   }
 }'
@@ -1007,7 +1062,7 @@ Sends an application event to the Tianji server.
 
 **Parameters:**
 
-- `eventName`: Name of the event (max 50 chars)
+- `eventName`: Name of the event (max 50 chars; recommended format: `<location>_<object>_<action>` or `<location>_<object>`, see [Event Naming Convention](../events/naming.md))
 - `eventData`: (Optional) Event data object
 - `screenName`: (Optional) Screen name to override current screen
 - `screenParams`: (Optional) Screen parameters to override current screen params
@@ -1045,7 +1100,7 @@ Sends all pending batched events immediately.
 ## Payload Limitations
 
 - Language information: max 35 characters
-- Operating system information: max 20 characters
+- Operating system name and version: max 20 characters each; `osVersion` must be a string
 - URL information: max 500 characters
 - Screen name: max 500 characters
 - Event name: max 50 characters
@@ -1230,6 +1285,59 @@ cd src/server && pnpm db:migrate:apply
 Default Account is `admin`/`admin`
 
 
+===== FILE: docs/events/naming.md =====
+
+# Event Naming Convention
+
+Consistent event names make analytics dashboards, funnels, filters, and queries easier to read and maintain across **Website**, **Application**, and **Telemetry** tracking.
+
+## Recommended Format
+
+Use lowercase `snake_case` separated by underscores (`_`), following one of two patterns:
+
+- **`<location>_<object>_<action>`** — Use when a specific user action or state transition happens.
+  - `<location>`: Where the event occurs (page, screen, component, feature, or module, e.g., `home`, `login`, `nav`, `checkout`, `api`, `app`).
+  - `<object>`: The target element, entity, or concept involved (e.g., `button`, `form`, `pricing`, `purchase`, `request`).
+  - `<action>`: A base-form verb describing what happened (e.g., `click`, `submit`, `view`, `complete`, `fail`, `change`).
+- **`<location>_<object>`** — Use for lifecycle, status, or system events where the noun itself is already clear without a trailing verb (e.g., `app_error`, `app_background`, `app_foreground`, `api_request`).
+
+## Examples
+
+| Event Name | Pattern | Scenario |
+| --- | --- | --- |
+| `app_error` | `<location>_<object>` | Uncaught runtime or render error in an app |
+| `app_background` | `<location>_<object>` | App moved to the background |
+| `app_foreground` | `<location>_<object>` | App returned to the foreground |
+| `api_request` | `<location>_<object>` | API request completed |
+| `api_request_fail` | `<location>_<object>_<action>` | API request failed before receiving a response |
+| `home_button_click` | `<location>_<object>_<action>` | User clicked a button on the home page or screen |
+| `login_form_submit` | `<location>_<object>_<action>` | User submitted the login form |
+| `nav_pricing_click` | `<location>_<object>_<action>` | User clicked the pricing link in navigation |
+| `checkout_purchase` | `<location>_<object>` | User triggered a purchase action on checkout |
+| `checkout_purchase_complete` | `<location>_<object>_<action>` | User completed a purchase |
+| `settings_theme_change` | `<location>_<object>_<action>` | User changed theme in settings |
+| `readme_badge_view` | `<location>_<object>_<action>` | Telemetry badge loaded in a README |
+
+## Guidelines
+
+1. **Use lowercase letters, numbers, and underscores only.** Avoid spaces, Title Case, camelCase, or hyphens so event names stay uniform across HTML attributes, SDK calls, HTTP payloads, and dashboard filters.
+2. **Use base-form verbs consistently.** Prefer `click`, `submit`, `view`, `complete`, `fail` rather than mixing tenses (`clicked`, `failed`, `submitting`).
+3. **Keep event names fixed and put variable values in event data.** Tianji groups metrics by event name, so embedding dynamic IDs or paths into the name fragments one metric into thousands. For example, report `api_request` with `{ method: 'GET', path: '/users/123' }` instead of `GET /users/123`.
+4. **Stay within the 50-character limit.** Application and website event names are capped at 50 characters; keep each segment concise.
+5. **Never include secrets or PII in event names or event data.** Omit passwords, tokens, API keys, and raw request bodies.
+
+## Good vs. Avoid
+
+| Avoid | Recommended | Reason |
+| --- | --- | --- |
+| `App Error` | `app_error` | Uses lowercase `snake_case` instead of spaces and Title Case |
+| `API Request Failed` | `api_request_fail` | Uses underscores and a base-form verb |
+| `submit-login-form` | `login_form_submit` | Follows `<location>_<object>_<action>` order with underscores |
+| `Button Clicked` | `home_button_click` | Includes location context and uses a base-form verb |
+| `GET /users/123` | `api_request` + `{ method, path }` | Keeps dynamic values in event data so events aggregate cleanly |
+| `myEvent` | `readme_badge_view` | Descriptive `snake_case` instead of ambiguous camelCase |
+
+
 ===== FILE: docs/events/track.md =====
 
 # Event Tracking
@@ -1241,7 +1349,9 @@ You can track user actions on your website. Tianji provides a simple way to do t
 if you are using script tag, you just need to call `track` function in any where after you inject script
 
 ```ts
-tianji.track(eventName, data);
+tianji.track('home_button_click', {
+  button: 'signup',
+});
 ```
 
 ## Using SDK
@@ -1255,10 +1365,14 @@ initTianjiTracker({
   websiteId,
 });
     
-reportEvent('Demo Event', {
-  foo: 'bar',
+reportEvent('home_button_click', {
+  button: 'signup',
 });
 ```
+
+## Event Naming
+
+We recommend naming events in lowercase `snake_case` using `<location>_<object>_<action>` or `<location>_<object>` (for example, `home_button_click`, `checkout_purchase_complete`, `app_error`). See the [Event Naming Convention](./naming.md) for the full guide.
 
 
 ===== FILE: docs/feed/channels.md =====
@@ -1557,6 +1671,7 @@ Tianji supports various environment variables to customize its behavior. You can
 | `WEBSITE_ID` | Website identifier | - | `your-website-id` |
 | `DISABLE_AUTO_CLEAR` | Disable automatic data cleanup | `false` | `true` |
 | `AUDIT_LOG_RETENTION_DAYS` | Number of days to retain audit logs | `30` | `90` |
+| `ANALYTICS_EVENT_RETENTION_DAYS` | Number of days to retain PostgreSQL `WebsiteEvent` and `ApplicationEvent` records (cascades event data only; does not delete sessions or ClickHouse data; ignores `DISABLE_AUTO_CLEAR`; positive integer up to `36500`, disabled by default) | `0` (disabled) | `90` |
 | `DISABLE_ACCESS_LOGS` | Disable access logs | `false` | `true` |
 | `DB_DEBUG` | Enable database debugging | `false` | `true` |
 | `ALPHA_MODE` | Enable alpha features | `false` | `true` |
@@ -1955,6 +2070,32 @@ histogram_quantile(0.95,
 Procedure errors include validation and authorization failures, not just server errors. These metrics have no HTTP `code` label. A mixed-result HTTP batch can return `207`, and a streaming batch can return `200` even when a procedure fails; use `status="error"` to find those failures. Requests rejected before the procedure metrics middleware runs, such as calls to unknown procedures, are only visible in HTTP metrics.
 
 After deploying the change, new procedure failures are recorded as `status="error"`. Historical samples previously recorded as successful are not rewritten.
+
+## Cloudflare Workers AI Chat Images
+
+In Grafana, open **Dashboards → New → Import**, upload the <a href="/grafana/cloudflare-chat-images.json" download>Cloudflare chat images dashboard JSON</a> and select the Prometheus data source that scrapes Tianji.
+
+The **Processing and queued images** panel counts remote `image_url` parts on the Cloudflare Workers AI chat route. It excludes images already supplied as data URLs.
+
+- **processing** counts all remote images in requests holding an image slot. A request with three images contributes three from admission until it releases the slot, even though it downloads one image at a time.
+- **queued** counts all remote images in requests waiting for a slot. They leave the queue when admitted, cancelled, or timed out.
+
+Configure Prometheus to scrape each Tianji instance individually. The dashboard sums their gauges by state. Activity that starts and ends between scrapes can go unobserved.
+
+```promql
+sum by (state) (tianji_ai_gateway_cloudflare_chat_images)
+```
+
+**Cloudflare chat image download time (5m average)** shows the mean time per successful remote image across all instances over the last five minutes. Each image is timed from the start of its download through reading and base64-encoding the last byte. Queueing, Cloudflare authentication, upload and inference are outside this interval. The graph shows a gap when there are no successful downloads or too few scrapes.
+
+## AI Gateway usage
+
+The <a href="/grafana/cloudflare-chat-images.json" download>dashboard JSON</a> includes two stacked bar charts you can copy into an existing dashboard. Each bar shows one time interval, with a colored segment for each gateway across all scraped Tianji instances. Intervals start at five minutes and grow for longer time ranges.
+
+- **Requests by gateway** counts metered attempts on the OpenAI Chat, OpenAI Responses, Anthropic Messages and Gemini routes, including upstream failures. Each metered WebSocket `response.create` counts once. AI Router attributes each attempt to the gateway handling it.
+- **Cost by gateway (USD)** sums the USD prices saved in gateway logs, including fractional cents. The cost appears when the log is finalized, which can fall in a later time range than the request.
+
+Prometheus estimates these totals from counter increases between scrapes. Per-gateway history starts with the first scrape of the updated server. Activity before a series is first scraped can be missed.
 
 
 ===== FILE: docs/install/telemetry.md =====
@@ -2987,7 +3128,7 @@ All is optional. its will improve your usage in different place.
 | name | description |
 | -------- | --------- |
 | url | default will get referrer url which auto generate by browser, but in some website will dont allow carry this header, so you have to bring it by your self. if Tianji cannot get url in any where, system will ignore and not record this visit |
-| name | define telemetry event name, its can be use for distinguish different event but in same telemetry record. |
+| name | define telemetry event name, its can be use for distinguish different event but in same telemetry record. Recommended format: `<location>_<object>_<action>` or `<location>_<object>` (see [Event Naming Convention](../events/naming.md)). |
 | title | **[Badge ONLY]**, define badge title |
 | start | **[Badge ONLY]**, define badge start count number |
 | fullNum | **[Badge ONLY]**, define badge will show full number, default is abbreviated digits(for example: `12345` and `12.3k`) |
@@ -2999,7 +3140,7 @@ Its easy to carry params on url
 for example:
 
 ```
-https://tianji.example.com/telemetry/<workspaceId>/<telemetryId>/badge.svg?name=myEvent&url=https://google.com&title=My+Counter&start=100000&fullNum=true
+https://tianji.example.com/telemetry/<workspaceId>/<telemetryId>/badge.svg?name=readme_badge_view&url=https://google.com&title=My+Counter&start=100000&fullNum=true
 ```
 
 If you dont familiar with this, you can check wiki page about this: [https://en.wikipedia.org/wiki/Query_string](https://en.wikipedia.org/wiki/Query_string)
@@ -3187,6 +3328,12 @@ the script look like below:
 
 you can get this script code from your **Tianji** website list
 
+## Operating System Version
+
+The tracker records `osVersion` when the browser provides it through User-Agent Client Hints. The server also reads Android and iOS versions from user agents that expose them. Windows client hints are mapped to Windows 10 or 11; reduced user agents such as `Windows NT 10.0` and `Android 10; K` are not treated as reliable versions.
+
+Switch the OS table to **OS Version** to see the distribution. Browsers that hide this information and historical records without a version are shown as unknown. Deploy the updated tracker and server migrations to start collecting this field.
+
 ## Script Attributes
 
 The tracker script supports the following `data-*` attributes on the `<script>` tag:
@@ -3228,6 +3375,8 @@ localStorage.setItem('tianji.disabled', '1');
 
 This is a very common method in website analysis. You can use it quickly get it by using **Tianji**.
 
+> **Naming tip:** Use lowercase `snake_case` names in `<location>_<object>_<action>` or `<location>_<object>` format (for example, `login_form_submit`, `nav_pricing_click`, `checkout_purchase`). See the [Event Naming Convention](../events/naming.md) for guidelines.
+
 ### Basic Usage
 
 After you inject script code into your website, you just need add a `data-tianji-event` in dom attribute.
@@ -3235,7 +3384,7 @@ After you inject script code into your website, you just need add a `data-tianji
 for example:
 
 ```html
-<button data-tianji-event="submit-login-form">Login</button>
+<button data-tianji-event="login_form_submit">Login</button>
 ```
 
 Now, when user click this button, your dashboard will receive new event
@@ -3246,7 +3395,7 @@ You can attach additional data to your events by using `data-tianji-event-{key}`
 
 ```html
 <button 
-  data-tianji-event="purchase" 
+  data-tianji-event="checkout_purchase" 
   data-tianji-event-product="Premium Plan"
   data-tianji-event-price="99"
   data-tianji-event-currency="USD">
@@ -3254,7 +3403,7 @@ You can attach additional data to your events by using `data-tianji-event-{key}`
 </button>
 ```
 
-This will send an event named `purchase` with the following data:
+This will send an event named `checkout_purchase` with the following data:
 ```json
 {
   "product": "Premium Plan",
@@ -3268,7 +3417,7 @@ This will send an event named `purchase` with the following data:
 When using `data-tianji-event` on anchor (`<a>`) tags, **Tianji** handles them specially to ensure the event is tracked before navigation:
 
 ```html
-<a href="/pricing" data-tianji-event="view-pricing">Check Pricing</a>
+<a href="/pricing" data-tianji-event="nav_pricing_click">Check Pricing</a>
 ```
 
 For internal links (not opening in new tab), the tracker will:
@@ -3286,10 +3435,10 @@ After the tracker script is loaded, you can also track events programmatically u
 
 ```javascript
 // Simple event tracking
-window.tianji.track('button-clicked');
+window.tianji.track('home_button_click');
 
 // Event with custom data
-window.tianji.track('purchase', {
+window.tianji.track('checkout_purchase_complete', {
   product: 'Premium Plan',
   price: 99,
   currency: 'USD'
@@ -3298,14 +3447,14 @@ window.tianji.track('purchase', {
 // Track with custom payload object
 window.tianji.track({
   website: 'your-website-id',
-  name: 'custom-event',
-  data: { key: 'value' }
+  name: 'settings_theme_change',
+  data: { theme: 'dark' }
 });
 
 // Track using a function (receives current page info)
 window.tianji.track((payload) => ({
   ...payload,
-  name: 'dynamic-event',
+  name: 'page_load_complete',
   data: { timestamp: Date.now() }
 }));
 ```
