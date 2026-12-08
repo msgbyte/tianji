@@ -105,13 +105,13 @@ Steps:
    - expo-router: use \`useSegments()\` and \`useGlobalSearchParams()\` in the root layout.
    - React Navigation: use the \`onReady\` and \`onStateChange\` callbacks of \`NavigationContainer\`, and report only when the current route key changes.
 4. After the user signs in, call \`identifyApplicationUser({ id, ...profile })\`. Include the same stable string id on every profile update. To count group membership, send \`{ id, joinedGroup: true }\` on joining and \`{ id, joinedGroup: false }\` on leaving; enable Alpha Mode in Settings > General, then filter joinedGroup = true in the User properties tab. Omitted fields keep their previous values.
-5. Report API requests from the app's own API client (fetch wrapper or axios interceptors) as an \`API Request\` event with uppercase method, path without query string, status, and duration. Skip cancelled requests. Do not patch the global \`fetch\`: the SDK uses it to send events.
-6. Report uncaught errors as an \`App Error\` event (React Native: \`ErrorUtils.setGlobalHandler\`). Wrap the tracking code in try/finally so the default handler always runs.
+5. Report API requests from the app's own API client (fetch wrapper or axios interceptors) as \`api_request\` (and \`api_request_fail\` when a request fails without a response) with uppercase method, path without query string, status, and duration. Skip cancelled requests. Do not patch the global \`fetch\`: the SDK uses it to send events.
+6. Report uncaught errors as an \`app_error\` event (React Native: \`ErrorUtils.setGlobalHandler\`). Wrap the tracking code in try/finally so the default handler always runs.
 7. Call \`flushApplicationBatchQueue()\` when the app moves to the background.
 8. Propose a short list of key business events to me, then track the approved ones with \`reportApplicationEvent(name, data)\`.
 
 Rules:
-- Use fixed event names (max 50 characters) and put variable values in the event data.
+- Use fixed lowercase \`snake_case\` event names following \`<location>_<object>_<action>\` or \`<location>_<object>\` (max 50 characters, e.g. \`app_error\`, \`api_request\`, \`home_button_click\`), and put variable values in the event data.
 - The server rejects event data string values longer than 500 characters; truncate values such as error messages and paths.
 - Never send passwords, tokens, request bodies, or other secrets.
 - Tracking must never crash or block the app.
@@ -137,7 +137,7 @@ initApplication({
 reportApplicationScreenView('Home');
 
 // Custom event
-reportApplicationEvent('Button Clicked', { button: 'signup' });
+reportApplicationEvent('home_button_click', { button: 'signup' });
 
 // Identify user after sign in
 identifyApplicationUser({ id: 'user-123', name: 'John Doe' });
@@ -156,7 +156,7 @@ identifyApplicationUser({ id: 'user-123', joinedGroup: false });`,
   "type": "event",
   "payload": {
     "application": "${applicationId}",
-    "name": "Button Clicked",
+    "name": "home_button_click",
     "data": { "button": "signup" },
     "screen": "Home",
     "os": "ios",
