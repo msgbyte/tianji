@@ -1,6 +1,7 @@
 import { protectProedure, publicProcedure, router } from '../trpc.js';
 import { z } from 'zod';
 import {
+  assertUserCanAssignApiKeyScope,
   authUser,
   authUserWithToken,
   changeUserPassword,
@@ -21,6 +22,22 @@ import {
   createAuditLog,
   createWorkspaceMutationAuditLog,
 } from '../../model/auditLog.js';
+import {
+  ROLES,
+  isScopedApiKey,
+  isValidWorkspaceRole,
+  resolveEffectiveWorkspaceRole,
+  type ApiKeyAuthScope,
+} from '@tianji/shared';
+
+function assertNotScopedApiKey(user: ApiKeyAuthScope) {
+  if (isScopedApiKey(user)) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'Scoped API keys cannot manage account credentials or API keys',
+    });
+  }
+}
 
 export const userRouter = router({
   login: publicProcedure
@@ -167,6 +184,8 @@ export const userRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      assertNotScopedApiKey(ctx.user);
+
       const userId = ctx.user.id;
       const { oldPassword, newPassword } = input;
 
@@ -191,12 +210,63 @@ export const userRouter = router({
     .input(z.void())
     .output(userInfoSchema.nullable())
     .query(async ({ ctx }) => {
-      return getUserInfo(ctx.user.id);
+      if (
+        ctx.user.apiKeyRole != null &&
+        !isValidWorkspaceRole(ctx.user.apiKeyRole)
+      ) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'Invalid API key permission',
+        });
+      }
+
+      const info = await getUserInfo(ctx.user.id);
+      if (
+        !info ||
+        (!ctx.user.apiKeyWorkspaceId && ctx.user.apiKeyRole == null)
+      ) {
+        return info;
+      }
+
+      const filteredWorkspaces = ctx.user.apiKeyWorkspaceId
+        ? info.workspaces.filter(
+            (item) => item.workspace.id === ctx.user.apiKeyWorkspaceId
+          )
+        : info.workspaces;
+
+      const scopedWorkspaces = filteredWorkspaces.flatMap((item) => {
+        const effectiveRole = resolveEffectiveWorkspaceRole(
+          item.role,
+          ctx.user.apiKeyRole
+        );
+        if (!effectiveRole) {
+          return [];
+        }
+
+        return [
+          {
+            ...item,
+            role: effectiveRole,
+          },
+        ];
+      });
+
+      return {
+        ...info,
+        currentWorkspaceId: ctx.user.apiKeyWorkspaceId
+          ? scopedWorkspaces.length > 0
+            ? ctx.user.apiKeyWorkspaceId
+            : null
+          : info.currentWorkspaceId,
+        workspaces: scopedWorkspaces,
+      };
     }),
   allApiKeys: protectProedure
     .input(z.void())
     .output(UserApiKeyModelSchema.array())
     .query(async ({ ctx }) => {
+      assertNotScopedApiKey(ctx.user);
+
       return prisma.userApiKey.findMany({
         where: {
           userId: ctx.user.id,
@@ -207,21 +277,52 @@ export const userRouter = router({
       });
     }),
   generateApiKey: protectProedure
-    .input(z.void())
+    .input(
+      z
+        .object({
+          description: z.string().nullable().optional(),
+          role: z.nativeEnum(ROLES).optional(),
+          workspaceId: z.string().cuid2().nullable().optional(),
+          expiredAt: z.coerce.date<Date>().nullable().optional(),
+        })
+        .optional()
+    )
     .output(z.string())
-    .mutation(async ({ ctx }) => {
-      const apiKey = await generateUserApiKey(ctx.user.id);
+    .mutation(async ({ input, ctx }) => {
+      assertNotScopedApiKey(ctx.user);
+
+      const role = input?.role ?? ROLES.readOnly;
+      const workspaceId = input?.workspaceId ?? null;
+      const description = input?.description ?? null;
+      const expiredAt = input?.expiredAt ?? null;
+
+      await assertUserCanAssignApiKeyScope(ctx.user.id, role, workspaceId);
+
+      const apiKey = await generateUserApiKey(ctx.user.id, {
+        role,
+        workspaceId,
+        description,
+        expiredAt,
+      });
 
       const user = await prisma.user.findUnique({
         where: { id: ctx.user.id },
         select: { currentWorkspaceId: true, username: true },
       });
-      if (user?.currentWorkspaceId) {
-        await createAuditLog({
-          workspaceId: user.currentWorkspaceId,
+      const auditWorkspaceId = workspaceId ?? user?.currentWorkspaceId;
+      if (auditWorkspaceId) {
+        await createWorkspaceMutationAuditLog({
+          workspaceId: auditWorkspaceId,
+          path: 'user.generateApiKey',
+          input: {
+            role,
+            scopedWorkspaceId: workspaceId,
+            description,
+            expiredAt: expiredAt ? expiredAt.toISOString() : null,
+          },
+          actor: ctx.user,
           relatedId: ctx.user.id,
           relatedType: 'User',
-          content: `User generated API key: ${user.username}`,
         });
       }
 
@@ -235,10 +336,16 @@ export const userRouter = router({
     )
     .output(z.void())
     .mutation(async ({ input, ctx }) => {
-      await prisma.userApiKey.delete({
+      assertNotScopedApiKey(ctx.user);
+
+      const deleted = await prisma.userApiKey.delete({
         where: {
           userId: ctx.user.id,
           apiKey: input.apiKey,
+        },
+        select: {
+          role: true,
+          workspaceId: true,
         },
       });
 
@@ -246,12 +353,110 @@ export const userRouter = router({
         where: { id: ctx.user.id },
         select: { currentWorkspaceId: true, username: true },
       });
-      if (user?.currentWorkspaceId) {
-        await createAuditLog({
-          workspaceId: user.currentWorkspaceId,
+      const auditWorkspaceId = deleted?.workspaceId ?? user?.currentWorkspaceId;
+      if (auditWorkspaceId) {
+        await createWorkspaceMutationAuditLog({
+          workspaceId: auditWorkspaceId,
+          path: 'user.deleteApiKey',
+          input: {
+            role: deleted?.role ?? null,
+            scopedWorkspaceId: deleted?.workspaceId ?? null,
+          },
+          actor: ctx.user,
           relatedId: ctx.user.id,
           relatedType: 'User',
-          content: `User deleted API key: ${user.username}`,
+        });
+      }
+    }),
+  updateApiKey: protectProedure
+    .input(
+      z.object({
+        apiKey: z.string(),
+        description: z.string().nullable().optional(),
+        role: z.nativeEnum(ROLES).optional(),
+        workspaceId: z.string().cuid2().nullable().optional(),
+      })
+    )
+    .output(z.void())
+    .mutation(async ({ input, ctx }) => {
+      assertNotScopedApiKey(ctx.user);
+
+      const existing = await prisma.userApiKey.findFirst({
+        where: {
+          userId: ctx.user.id,
+          apiKey: input.apiKey,
+        },
+        select: {
+          apiKey: true,
+          role: true,
+          workspaceId: true,
+        },
+      });
+
+      if (!existing) {
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'API key not found',
+        });
+      }
+
+      const nextWorkspaceId =
+        input.workspaceId !== undefined
+          ? input.workspaceId
+          : existing.workspaceId;
+      const nextRole = input.role !== undefined ? input.role : existing.role;
+
+      if (nextRole !== null && !isValidWorkspaceRole(nextRole)) {
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'Invalid API key permission',
+        });
+      }
+
+      if (nextRole !== null || nextWorkspaceId !== null) {
+        await assertUserCanAssignApiKeyScope(
+          ctx.user.id,
+          nextRole as ROLES | null,
+          nextWorkspaceId ?? null
+        );
+      }
+
+      await prisma.userApiKey.update({
+        where: {
+          userId: ctx.user.id,
+          apiKey: input.apiKey,
+        },
+        data: {
+          ...(input.description !== undefined
+            ? { description: input.description }
+            : {}),
+          ...(input.role !== undefined ? { role: input.role } : {}),
+          ...(input.workspaceId !== undefined
+            ? { workspaceId: input.workspaceId }
+            : {}),
+        },
+      });
+
+      const user = await prisma.user.findUnique({
+        where: { id: ctx.user.id },
+        select: { currentWorkspaceId: true },
+      });
+      const auditWorkspaceId =
+        nextWorkspaceId ?? existing.workspaceId ?? user?.currentWorkspaceId;
+      if (auditWorkspaceId) {
+        const { workspaceId: inputWorkspaceId, ...auditRest } = input;
+        await createWorkspaceMutationAuditLog({
+          workspaceId: auditWorkspaceId,
+          path: 'user.updateApiKey',
+          input: {
+            ...auditRest,
+            ...(inputWorkspaceId !== undefined
+              ? { scopedWorkspaceId: inputWorkspaceId }
+              : {}),
+          },
+          actor: ctx.user,
+          relatedId: ctx.user.id,
+          relatedType: 'User',
         });
       }
     }),
@@ -264,6 +469,8 @@ export const userRouter = router({
     )
     .output(z.void())
     .mutation(async ({ input, ctx }) => {
+      assertNotScopedApiKey(ctx.user);
+
       await prisma.userApiKey.update({
         where: {
           userId: ctx.user.id,
