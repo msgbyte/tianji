@@ -32,6 +32,7 @@ import {
   LuBell,
   LuBookOpen,
   LuChevronsUpDown,
+  LuKeyRound,
   LuLanguages,
   LuMessagesSquare,
   LuPlus,
@@ -258,6 +259,16 @@ export const UserConfig: React.FC<UserConfigProps> = React.memo((props) => {
               </span>
               <span className={cn(hintClass, 'block')}>{t('Profile')}</span>
             </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className={rowClass}
+            onSelect={() => {
+              navigate({ to: '/settings/apiKey' });
+              props.onNavigate?.();
+            }}
+          >
+            <LuKeyRound className={iconClass} aria-hidden />
+            {t('Api Keys')}
           </DropdownMenuItem>
           <DropdownMenuItem
             className={rowClass}

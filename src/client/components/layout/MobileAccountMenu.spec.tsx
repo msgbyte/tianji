@@ -321,6 +321,7 @@ describe('MobileLayout account dropdown menu', () => {
   it.each([
     { itemName: 'Settings', targetPath: '/settings' },
     { itemName: /Alex Rivera.*Profile/, targetPath: '/settings/profile' },
+    { itemName: 'Api Keys', targetPath: '/settings/apiKey' },
     { itemName: 'Notifications', targetPath: '/settings/notifications' },
   ])(
     'closes the mobile sheet cleanly without leaving a body pointer-events lock after clicking $targetPath',

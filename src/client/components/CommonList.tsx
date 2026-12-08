@@ -25,6 +25,7 @@ import {
 export interface CommonListItem {
   id: string;
   title: string;
+  group?: string;
   number?: number;
   content?: React.ReactNode;
   tags?: (string | React.ReactElement)[];
@@ -263,94 +264,107 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
               />
             )}
 
-            {finalList.map((item) => {
+            {finalList.map((item, index) => {
               const itemPath = item.href.split('?')[0];
               const isSelected =
                 itemPath === location.pathname ||
                 location.pathname.startsWith(`${itemPath}/`);
+              const previousGroup = index > 0 ? finalList[index - 1]?.group : undefined;
+              const showGroupHeader = Boolean(item.group && item.group !== previousGroup);
 
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={isSelected ? 'page' : undefined}
-                  className={cn(
-                    'common-list-item flex min-w-0 flex-col items-start gap-2 rounded-md border border-transparent px-3 py-2.5 text-left text-sm transition-colors',
-                    'hover:bg-muted/60 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
-                    isSelected && 'border-border bg-muted/80'
+                <React.Fragment key={item.id}>
+                  {showGroupHeader && (
+                    <div
+                      className={cn(
+                        'text-muted-foreground px-3 pb-1 text-xs font-medium uppercase tracking-wider',
+                        index === 0 ? 'pt-1' : 'pt-3'
+                      )}
+                    >
+                      {item.group}
+                    </div>
                   )}
-                  onClick={() => {
-                    globalEventBus.emit('commonListSelected');
-                    navigate({
-                      to: item.href,
-                    });
-                  }}
-                >
-                  <div
+                  <button
+                    type="button"
+                    aria-current={isSelected ? 'page' : undefined}
                     className={cn(
-                      'flex w-full gap-2',
-                      direction === 'vertical' && 'flex-col'
+                      'common-list-item flex min-w-0 flex-col items-start gap-2 rounded-md border border-transparent px-3 py-2.5 text-left text-sm transition-colors',
+                      'hover:bg-muted/60 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
+                      isSelected && 'border-border bg-muted/80'
                     )}
+                    onClick={() => {
+                      globalEventBus.emit('commonListSelected');
+                      navigate({
+                        to: item.href,
+                      });
+                    }}
                   >
                     <div
                       className={cn(
-                        'flex items-center justify-between gap-1',
-                        direction === 'vertical' && 'w-full',
-                        direction === 'horizontal' &&
-                          'flex-1 overflow-hidden text-ellipsis'
+                        'flex w-full gap-2',
+                        direction === 'vertical' && 'flex-col'
                       )}
                     >
-                      <div className="min-w-0 truncate font-medium">
-                        {item.title}
-                      </div>
-
-                      {isSelected && (
-                        <LuCheck
-                          className="ml-auto h-4 w-4 shrink-0"
-                          aria-hidden
-                        />
-                      )}
-
-                      {typeof item.number === 'number' && (
-                        <span
-                          className="text-muted-foreground tabular-nums"
-                          title={String(item.number)}
-                        >
-                          {formatNumber(item.number)}
-                        </span>
-                      )}
-                    </div>
-
-                    {item.content && (
                       <div
                         className={cn(
-                          'text-muted-foreground line-clamp-2 text-xs',
+                          'flex items-center justify-between gap-1',
                           direction === 'vertical' && 'w-full',
-                          direction === 'horizontal' && 'flex-shrink-0'
+                          direction === 'horizontal' &&
+                            'flex-1 overflow-hidden text-ellipsis'
                         )}
                       >
-                        {item.content}
-                      </div>
-                    )}
-                  </div>
+                        <div className="min-w-0 truncate font-medium">
+                          {item.title}
+                        </div>
 
-                  {Array.isArray(item.tags) && item.tags.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {item.tags.map((tag) =>
-                        React.isValidElement(tag) ? (
-                          tag
-                        ) : (
-                          <Badge
-                            key={String(tag)}
-                            variant={getBadgeVariantFromLabel(String(tag))}
+                        {isSelected && (
+                          <LuCheck
+                            className="ml-auto h-4 w-4 shrink-0"
+                            aria-hidden
+                          />
+                        )}
+
+                        {typeof item.number === 'number' && (
+                          <span
+                            className="text-muted-foreground tabular-nums"
+                            title={String(item.number)}
                           >
-                            {tag}
-                          </Badge>
-                        )
+                            {formatNumber(item.number)}
+                          </span>
+                        )}
+                      </div>
+
+                      {item.content && (
+                        <div
+                          className={cn(
+                            'text-muted-foreground line-clamp-2 text-xs',
+                            direction === 'vertical' && 'w-full',
+                            direction === 'horizontal' && 'flex-shrink-0'
+                          )}
+                        >
+                          {item.content}
+                        </div>
                       )}
                     </div>
-                  ) : null}
-                </button>
+
+                    {Array.isArray(item.tags) && item.tags.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.tags.map((tag) =>
+                          React.isValidElement(tag) ? (
+                            tag
+                          ) : (
+                            <Badge
+                              key={String(tag)}
+                              variant={getBadgeVariantFromLabel(String(tag))}
+                            >
+                              {tag}
+                            </Badge>
+                          )
+                        )}
+                      </div>
+                    ) : null}
+                  </button>
+                </React.Fragment>
               );
             })}
           </div>

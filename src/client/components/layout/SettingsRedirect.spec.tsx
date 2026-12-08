@@ -35,7 +35,19 @@ vi.mock('@/components/CommonHeader', () => ({
   CommonHeader: ({ title }: { title: string }) => <div>{title}</div>,
 }));
 vi.mock('@/components/CommonList', () => ({
-  CommonList: () => <nav aria-label="Settings navigation" />,
+  CommonList: ({
+    items = [],
+  }: {
+    items?: Array<{ id: string; group?: string; href: string }>;
+  }) => (
+    <nav aria-label="Settings navigation">
+      {items.map((item) => (
+        <span key={item.id} data-item-id={item.id} data-group={item.group}>
+          {item.href}
+        </span>
+      ))}
+    </nav>
+  ),
 }));
 vi.mock('@/components/layout', () => ({
   Layout: ({ renderList }: LayoutProps) => (
@@ -258,6 +270,34 @@ describe('Settings route redirect', () => {
         replace: true,
       })
     );
+
+    view.unmount();
+  });
+
+  it('places Api Key under Personal settings instead of Workspace settings', async () => {
+    const { view } = await renderSettingsRouter(['/settings/profile']);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Profile' })
+    ).toBeInTheDocument();
+
+    const nav = screen.getByRole('navigation', { name: 'Settings navigation' });
+    const items = Array.from(nav.querySelectorAll('[data-item-id]')).map(
+      (node) => ({
+        id: node.getAttribute('data-item-id'),
+        group: node.getAttribute('data-group'),
+      })
+    );
+
+    const apiKeyIndex = items.findIndex((item) => item.id === 'apiKey');
+    const workspaceIndex = items.findIndex((item) => item.id === 'workspace');
+    expect(items[apiKeyIndex]).toEqual({ id: 'apiKey', group: 'Personal' });
+    expect(items[workspaceIndex]).toEqual({
+      id: 'workspace',
+      group: 'Workspace',
+    });
+    expect(apiKeyIndex).toBeGreaterThan(-1);
+    expect(apiKeyIndex).toBeLessThan(workspaceIndex);
 
     view.unmount();
   });

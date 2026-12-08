@@ -31,46 +31,55 @@ function PageComponent() {
     {
       id: 'profile',
       title: t('Profile'),
+      group: t('Personal'),
       href: '/settings/profile',
-    },
-    {
-      id: 'general',
-      title: t('Settings'),
-      href: '/settings/general',
-    },
-    {
-      id: 'notifications',
-      title: t('Notifications'),
-      href: '/settings/notifications',
-    },
-    {
-      id: 'workspace',
-      title: t('Workspace'),
-      href: '/settings/workspace',
-    },
-    isDev && {
-      id: 'warehouse',
-      title: t('Warehouse'),
-      href: '/settings/warehouse',
     },
     {
       id: 'apiKey',
       title: t('Api Key'),
+      group: t('Personal'),
       href: '/settings/apiKey',
+    },
+    {
+      id: 'general',
+      title: t('Settings'),
+      group: t('Personal'),
+      href: '/settings/general',
+    },
+    {
+      id: 'workspace',
+      title: t('Workspace'),
+      group: t('Workspace'),
+      href: '/settings/workspace',
+    },
+    {
+      id: 'notifications',
+      title: t('Notifications'),
+      group: t('Workspace'),
+      href: '/settings/notifications',
+    },
+    isDev && {
+      id: 'warehouse',
+      title: t('Warehouse'),
+      group: t('Workspace'),
+      href: '/settings/warehouse',
     },
     {
       id: 'auditLog',
       title: t('Audit Log'),
+      group: t('Workspace'),
       href: '/settings/auditLog',
     },
     {
       id: 'usage',
       title: t('Usage'),
+      group: t('Workspace'),
       href: '/settings/usage',
     },
     enableBilling && {
       id: 'billing',
       title: t('Billing'),
+      group: t('Workspace'),
       href: '/settings/billing',
     },
   ]);
