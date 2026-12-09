@@ -25,17 +25,24 @@ describe('DISABLE_AUTH_RATE', () => {
 });
 
 describe('JWT_SECRET', () => {
-  test('rejects tokens signed with the example placeholder', async () => {
-    const placeholder = 'replace-me-with-a-random-string';
-    vi.stubEnv('JWT_SECRET', placeholder);
-    vi.resetModules();
+  test.each([
+    'replace-me-with-a-random-string',
+    'replace-with-random-string',
+  ])(
+    'rejects tokens signed with the example placeholder %s',
+    async (placeholder) => {
+      vi.stubEnv('JWT_SECRET', placeholder);
+      vi.resetModules();
 
-    const { env } = await import('./env.js');
-    const token = jwt.sign({ id: 'test-user' }, placeholder);
+      const { env } = await import('./env.js');
+      const token = jwt.sign({ id: 'test-user' }, placeholder);
 
-    expect(() => jwt.verify(token, env.jwtSecret)).toThrow('invalid signature');
-    expect(env.jwtSecret).toMatch(/^[a-f0-9]{64}$/);
-  });
+      expect(() => jwt.verify(token, env.jwtSecret)).toThrow(
+        'invalid signature'
+      );
+      expect(env.jwtSecret).toMatch(/^[a-f0-9]{64}$/);
+    }
+  );
 
   test.each([undefined, ''])(
     'generates a new secret on startup when configured as %s',
