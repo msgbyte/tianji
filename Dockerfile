@@ -9,7 +9,7 @@ RUN cd reporter && CGO_ENABLED=0 GOOS=linux go build -a -ldflags '-s -w -extldfl
 
 # Base ------------------------------
 # Pin below Alpine 3.24 until Docker Hub static scans handle it reliably.
-FROM node:22.22-alpine3.23 AS base
+FROM node:22.23-alpine3.23 AS base
 
 RUN npm install -g pnpm@10.27.0
 
