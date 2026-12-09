@@ -3,9 +3,13 @@ import md5 from 'md5';
 import { compact } from 'lodash-es';
 import { getLLMContextWindow } from './llm.js';
 
+const JWT_SECRET_PLACEHOLDERS = new Set([
+  'replace-me-with-a-random-string',
+  'replace-with-random-string',
+]);
+
 const jwtSecret =
-  !process.env.JWT_SECRET ||
-  process.env.JWT_SECRET === 'replace-me-with-a-random-string'
+  !process.env.JWT_SECRET || JWT_SECRET_PLACEHOLDERS.has(process.env.JWT_SECRET)
     ? randomBytes(32).toString('hex')
     : process.env.JWT_SECRET;
 
