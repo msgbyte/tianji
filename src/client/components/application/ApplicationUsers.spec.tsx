@@ -1,5 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { ApplicationUsers } from './ApplicationUsers';
 
@@ -56,6 +57,25 @@ async function select(label: string, option: string) {
   fireEvent.click(await screen.findByRole('option', { name: option }));
 }
 
+function selectIdentifyField(fieldName: string, mode: 'option' | 'specify' | 'enter' = 'option') {
+  fireEvent.click(screen.getByRole('combobox', { name: 'Identify field' }));
+  const searchInput = screen.getByLabelText('Search fields');
+
+  if (mode === 'option') {
+    fireEvent.click(screen.getByText(fieldName));
+    return;
+  }
+
+  fireEvent.change(searchInput, { target: { value: fieldName } });
+
+  if (mode === 'enter') {
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    return;
+  }
+
+  fireEvent.click(screen.getByText(fieldName));
+}
+
 test('filters typed Identify values, resets pagination, and shows full counts', async () => {
   render(<ApplicationUsers applicationId="app" />);
   expect(screen.getByText('125')).toBeInTheDocument();
@@ -66,9 +86,7 @@ test('filters typed Identify values, resets pagination, and shows full counts', 
     expect.objectContaining({ page: 2 })
   );
 
-  fireEvent.change(screen.getByLabelText('Identify field'), {
-    target: { value: 'joinedGroup' },
-  });
+  selectIdentifyField('joinedGroup', 'option');
   fireEvent.click(screen.getByRole('button', { name: 'Apply filter' }));
   expect(usersQuery).toHaveBeenLastCalledWith({
     workspaceId: 'workspace',
@@ -117,9 +135,7 @@ test.each([{ isFetching: true }, { isError: true }, { data: ['joinedGroup'] }])(
   (suggestions) => {
     fieldsQuery.mockReturnValue(suggestions);
     render(<ApplicationUsers applicationId="app" />);
-    fireEvent.change(screen.getByLabelText('Identify field'), {
-      target: { value: 'groups.rare' },
-    });
+    selectIdentifyField('groups.rare', 'specify');
     const applyButton = screen.getByRole('button', { name: 'Apply filter' });
     expect(applyButton).toBeEnabled();
     fireEvent.click(applyButton);
@@ -128,6 +144,81 @@ test.each([{ isFetching: true }, { isError: true }, { data: ['joinedGroup'] }])(
     );
   }
 );
+
+test('supports selecting a custom field with Enter from the Insights-style field picker', () => {
+  render(<ApplicationUsers applicationId="app" />);
+  selectIdentifyField('custom.tier', 'enter');
+  expect(
+    screen.getByRole('combobox', { name: 'Identify field' })
+  ).toHaveTextContent('custom.tier');
+  fireEvent.click(screen.getByRole('button', { name: 'Apply filter' }));
+  expect(usersQuery).toHaveBeenLastCalledWith(
+    expect.objectContaining({ filter: { field: 'custom.tier', value: true } })
+  );
+});
+
+test('expands user rows with DataTable chevron to show properties grid and JSON tab', async () => {
+  const user = userEvent.setup();
+  usersQuery.mockReturnValue({
+    data: {
+      total: 2,
+      totalPages: 1,
+      identifiedTotal: 2,
+      items: [
+        {
+          userId: 'member-1',
+          updatedAt: '2026-11-12T12:00:00.000Z',
+          properties: {
+            os: 'android',
+            version: '1.2.3',
+            joinedGroup: true,
+            plan: 'premium',
+          },
+        },
+        {
+          userId: 'member-2',
+          updatedAt: '2026-11-12T11:00:00.000Z',
+          properties: {},
+        },
+      ],
+    },
+    refetch: refreshUsers,
+  });
+
+  render(<ApplicationUsers applicationId="app" />);
+
+  // Collapsed row shows preview badges and +1 overflow indicator
+  expect(screen.getByText('+1')).toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: /JSON/ })).not.toBeInTheDocument();
+
+  // Expand first row via DataTable chevron button (icon rotates, button stays fixed)
+  const expandButtons = screen.getAllByRole('button', { name: 'Expand' });
+  await user.click(expandButtons[0]);
+
+  const collapseButton = screen.getByRole('button', { name: 'Collapse' });
+  expect(collapseButton).not.toHaveClass('rotate-90');
+  expect(collapseButton.querySelector('svg')).toHaveClass('rotate-90');
+
+  expect(screen.getByRole('tab', { name: /Properties/ })).toBeInTheDocument();
+  const jsonTab = screen.getByRole('tab', { name: 'JSON' });
+  expect(jsonTab).toBeInTheDocument();
+
+  const propertiesPanel = screen.getByRole('tabpanel');
+  expect(within(propertiesPanel).getByText('os')).toBeInTheDocument();
+  expect(within(propertiesPanel).getByText('android')).toBeInTheDocument();
+  expect(within(propertiesPanel).getByText('plan')).toBeInTheDocument();
+  expect(within(propertiesPanel).getByText('premium')).toBeInTheDocument();
+  expect(within(propertiesPanel).getByText('boolean')).toBeInTheDocument();
+
+  // Switch to JSON tab
+  await user.click(jsonTab);
+  const jsonPanel = screen.getByRole('tabpanel');
+  expect(jsonPanel).toHaveTextContent('"plan": "premium"');
+
+  // Expand second row with empty properties
+  await user.click(screen.getByRole('button', { name: 'Expand' }));
+  expect(screen.getByText('No Data')).toBeInTheDocument();
+});
 
 test('distinguishes empty results from query failures', () => {
   usersQuery.mockReturnValue({

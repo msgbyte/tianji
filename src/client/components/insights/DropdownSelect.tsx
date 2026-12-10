@@ -1,4 +1,5 @@
-import React, { PropsWithChildren, useState, useMemo } from 'react';
+import React, { PropsWithChildren, useMemo } from 'react';
+import { useControllableState } from '@radix-ui/react-use-controllable-state';
 import {
   Popover,
   PopoverContent,
@@ -18,6 +19,9 @@ interface DropdownSelectProps<T> extends PropsWithChildren {
   label?: string;
   dropdownHeader?: React.ReactNode;
   dropdownSize?: 'default' | 'lg';
+  popoverClassName?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   defaultIsOpen?: boolean;
   list: T[];
   value: string;
@@ -31,7 +35,11 @@ interface DropdownSelectProps<T> extends PropsWithChildren {
 export const DropdownSelect = <T extends BasicListItem>(
   props: DropdownSelectProps<T>
 ) => {
-  const [isOpen, setIsOpen] = useState(props.defaultIsOpen ?? false);
+  const [isOpen = false, setIsOpen] = useControllableState({
+    prop: props.open,
+    defaultProp: props.defaultIsOpen ?? false,
+    onChange: props.onOpenChange,
+  });
   const { t } = useTranslation();
   const dropdownSize = props.dropdownSize ?? 'default';
   const allowCustomInput = props.allowCustomInput ?? true;
@@ -89,10 +97,13 @@ export const DropdownSelect = <T extends BasicListItem>(
 
       <PopoverContent
         align="start"
-        className={cn({
-          'h-[280px] w-[310px]': dropdownSize === 'default',
-          'h-[320px] w-[380px]': dropdownSize === 'lg',
-        })}
+        className={cn(
+          {
+            'h-[280px] w-[310px]': dropdownSize === 'default',
+            'h-[320px] w-[380px]': dropdownSize === 'lg',
+          },
+          props.popoverClassName
+        )}
       >
         <div className="flex h-full flex-col">
           <div>{props.dropdownHeader}</div>
@@ -103,7 +114,7 @@ export const DropdownSelect = <T extends BasicListItem>(
                 className="hover:bg-muted flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm transition-all"
                 onClick={handleSpecifySelect}
               >
-                <span className="text-primary">
+                <span className="text-primary break-all">
                   {t('Specify')}: <strong>{props.filterText!.trim()}</strong>
                 </span>
               </div>

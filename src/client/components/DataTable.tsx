@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/table';
 import { Empty } from 'antd';
 import React, { Fragment } from 'react';
+import { useTranslation } from '@i18next-toolkit/react';
 import { Button } from './ui/button';
 import { LuChevronRight } from 'react-icons/lu';
 import { cn } from '@/utils/style';
@@ -39,6 +40,7 @@ interface DataTableProps<TData> {
   columnPinning?: ColumnPinningState;
   ExpandComponent?: React.ComponentType<{ row: TData }>;
   onRowClick?: (row: TData, index: number) => void;
+  getRowId?: (originalRow: TData, index: number) => string;
 }
 
 export function DataTable<TData>({
@@ -47,7 +49,9 @@ export function DataTable<TData>({
   columnPinning = { left: [], right: [] },
   ExpandComponent,
   onRowClick,
+  getRowId,
 }: DataTableProps<TData>) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = React.useState<ExpandedState>({});
   const canExpand = Boolean(ExpandComponent);
 
@@ -61,6 +65,7 @@ export function DataTable<TData>({
     onExpandedChange: setExpanded,
     getCoreRowModel: getCoreRowModel(),
     getRowCanExpand: () => canExpand,
+    getRowId,
   });
 
   const columnLen = canExpand ? columns.length + 1 : columns.length;
@@ -74,15 +79,25 @@ export function DataTable<TData>({
               {canExpand && (
                 <TableHead className="w-9">
                   <Button
+                    type="button"
                     variant="ghost"
                     size="icon"
-                    className={cn(
-                      'mr-1 h-5 w-5 transition-transform',
-                      table.getIsAllRowsExpanded() && 'rotate-90'
-                    )}
-                    Icon={LuChevronRight}
+                    aria-label={
+                      table.getIsAllRowsExpanded()
+                        ? t('Collapse all')
+                        : t('Expand all')
+                    }
+                    aria-expanded={table.getIsAllRowsExpanded()}
+                    className="mr-1 h-5 w-5"
                     onClick={table.getToggleAllRowsExpandedHandler()}
-                  />
+                  >
+                    <LuChevronRight
+                      className={cn(
+                        'transition-transform',
+                        table.getIsAllRowsExpanded() && 'rotate-90'
+                      )}
+                    />
+                  </Button>
                 </TableHead>
               )}
 
@@ -128,15 +143,23 @@ export function DataTable<TData>({
                   {row.getCanExpand() && (
                     <TableCell className="w-9">
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
-                        className={cn(
-                          'mr-1 h-5 w-5 transition-transform',
-                          row.getIsExpanded() && 'rotate-90'
-                        )}
-                        Icon={LuChevronRight}
+                        aria-label={
+                          row.getIsExpanded() ? t('Collapse') : t('Expand')
+                        }
+                        aria-expanded={row.getIsExpanded()}
+                        className="mr-1 h-5 w-5"
                         onClick={row.getToggleExpandedHandler()}
-                      />
+                      >
+                        <LuChevronRight
+                          className={cn(
+                            'transition-transform',
+                            row.getIsExpanded() && 'rotate-90'
+                          )}
+                        />
+                      </Button>
                     </TableCell>
                   )}
 
