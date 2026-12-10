@@ -489,19 +489,19 @@ export function ApplicationUsers({ applicationId }: { applicationId: string }) {
                 className="flex flex-wrap items-start gap-8"
                 aria-live="polite"
               >
-                <div>
-                  <p className="text-muted-foreground text-sm">
-                    {t('Matching users')}
-                  </p>
-                  <p className="text-3xl font-semibold tabular-nums">
-                    {users.data.total.toLocaleString()}
-                  </p>
-                  <p className="text-muted-foreground mt-1 break-all text-xs">
-                    {filter
-                      ? `${filter.field} = ${JSON.stringify(filter.value)}`
-                      : t('All identified users')}
-                  </p>
-                </div>
+                {filter && (
+                  <div>
+                    <p className="text-muted-foreground text-sm">
+                      {t('Matching users')}
+                    </p>
+                    <p className="text-3xl font-semibold tabular-nums">
+                      {users.data.total.toLocaleString()}
+                    </p>
+                    <p className="text-muted-foreground mt-1 break-all text-xs">
+                      {`${filter.field} = ${JSON.stringify(filter.value)}`}
+                    </p>
+                  </div>
+                )}
                 <div>
                   <p className="text-muted-foreground text-sm">
                     {t('Identified users')}

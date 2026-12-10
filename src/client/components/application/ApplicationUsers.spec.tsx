@@ -78,7 +78,9 @@ function selectIdentifyField(fieldName: string, mode: 'option' | 'specify' | 'en
 
 test('filters typed Identify values, resets pagination, and shows full counts', async () => {
   render(<ApplicationUsers applicationId="app" />);
-  expect(screen.getByText('125')).toBeInTheDocument();
+  expect(screen.queryByText('Matching users')).not.toBeInTheDocument();
+  expect(screen.queryByText('125')).not.toBeInTheDocument();
+  expect(screen.getByText('Identified users')).toBeInTheDocument();
   expect(screen.getByText('200')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Apply filter' })).toBeDisabled();
   fireEvent.click(screen.getByRole('link', { name: 'Go to next page' }));
@@ -95,7 +97,10 @@ test('filters typed Identify values, resets pagination, and shows full counts', 
     pageSize: 20,
     filter: { field: 'joinedGroup', value: true },
   });
+  expect(screen.getByText('Matching users')).toBeInTheDocument();
+  expect(screen.getByText('125')).toBeInTheDocument();
   expect(screen.getByText('joinedGroup = true')).toBeInTheDocument();
+  expect(screen.getByText('200')).toBeInTheDocument();
 
   await select('Value type', 'String');
   fireEvent.change(screen.getByLabelText('Value', { exact: true }), {
@@ -125,6 +130,9 @@ test('filters typed Identify values, resets pagination, and shows full counts', 
   expect(usersQuery).toHaveBeenLastCalledWith(
     expect.objectContaining({ filter: undefined, page: 1 })
   );
+  expect(screen.queryByText('Matching users')).not.toBeInTheDocument();
+  expect(screen.queryByText('125')).not.toBeInTheDocument();
+  expect(screen.getByText('200')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(refreshUsers).toHaveBeenCalledOnce();
   expect(refreshFields).toHaveBeenCalledOnce();
@@ -236,6 +244,7 @@ test('distinguishes empty results from query failures', () => {
   rerender(<ApplicationUsers applicationId="app" />);
   expect(screen.getAllByRole('alert')).toHaveLength(2);
   expect(screen.queryByText('Matching users')).not.toBeInTheDocument();
+  expect(screen.queryByText('Identified users')).not.toBeInTheDocument();
 });
 
 test('returns to a valid page when the current membership shrinks', () => {
@@ -274,10 +283,15 @@ test('uses the server page limit without reducing the matching user count', () =
     'aria-disabled',
     'true'
   );
-  expect(screen.getAllByText((20_000_001).toLocaleString())).toHaveLength(2);
+  expect(screen.queryByText('Matching users')).not.toBeInTheDocument();
+  expect(screen.getAllByText((20_000_001).toLocaleString())).toHaveLength(1);
   expect(screen.getByText(/Counts include all matches/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', { name: '1' }));
   expect(usersQuery).toHaveBeenLastCalledWith(
     expect.objectContaining({ page: 1 })
   );
+  selectIdentifyField('joinedGroup', 'option');
+  fireEvent.click(screen.getByRole('button', { name: 'Apply filter' }));
+  expect(screen.getByText('Matching users')).toBeInTheDocument();
+  expect(screen.getAllByText((20_000_001).toLocaleString())).toHaveLength(2);
 });
