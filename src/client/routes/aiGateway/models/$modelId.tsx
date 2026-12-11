@@ -184,7 +184,7 @@ function ModelDetails() {
         )}
 
         <Tabs
-          key={modelId + (requestId ?? '')}
+          key={`tabs:${modelId}:${requestId ?? ''}`}
           defaultValue={
             requestId || !model.data ? 'requests' : (tab ?? 'routing')
           }
@@ -320,7 +320,7 @@ function ModelDetails() {
 
         {model.data && editing && connections.data && canWrite && (
           <AIModelEditor
-            key={modelId}
+            key={`editor:${modelId}`}
             model={model.data}
             connections={connections.data}
             onClose={() => setEditing(false)}
