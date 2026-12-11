@@ -146,6 +146,12 @@ vi.mock('@/api/trpc', () => ({
       resetCircuit: {
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
       },
+      create: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+      update: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
       remove: {
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
       },
@@ -188,6 +194,14 @@ vi.mock('@/api/trpc', () => ({
       info: {
         useQuery: () => ({
           data: undefined,
+          isLoading: false,
+        }),
+      },
+    },
+    notification: {
+      all: {
+        useQuery: () => ({
+          data: [],
           isLoading: false,
         }),
       },
@@ -283,5 +297,49 @@ describe('AI Models redesigned routes', () => {
     await waitFor(() => {
       expect(screen.getByText('log_1')).toBeInTheDocument();
     });
+  });
+
+  test('does not duplicate model detail tabs when opening and closing the edit dialog', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const Component = (ModelDetailRoute as any).component;
+      const { container, rerender } = render(<Component />);
+
+      expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit model' }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+      });
+
+      // Simulate background query updates while the editor dialog is open
+      rerender(<Component />);
+      rerender(<Component />);
+      expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(1);
+
+      // Close and reopen the dialog to ensure tabs never duplicate across transitions
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit model' }));
+      await waitFor(() => {
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+      });
+      rerender(<Component />);
+      expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(1);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
