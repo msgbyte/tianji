@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { trpc } from '@/api/trpc';
 import { useGlobalRangeDate } from '@/hooks/useGlobalRangeDate';
 import { DateRange, useGlobalStateStore } from '@/store/global';
+import { useSettingsStore } from '@/store/settings';
 import { WebsiteOverview } from './WebsiteOverview';
 import { WebsiteEventAnalysis } from './WebsiteEventAnalysis';
 
@@ -37,8 +38,24 @@ vi.mock('../monitor/MonitorHealthBar', () => ({
   MonitorHealthBar: () => null,
 }));
 vi.mock('../chart/TimeEventChart', () => ({
-  TimeEventChart: ({ data }: { data: unknown }) => (
-    <output aria-label="Chart data">{JSON.stringify(data)}</output>
+  TimeEventChart: ({
+    data,
+    chartType,
+    barStacked,
+  }: {
+    data: unknown;
+    chartType?: string;
+    barStacked?: boolean;
+  }) => (
+    <output
+      aria-label="Chart data"
+      data-chart-type={chartType}
+      data-bar-stacked={
+        barStacked === undefined ? undefined : String(barStacked)
+      }
+    >
+      {JSON.stringify(data)}
+    </output>
   ),
   useTimeEventChartConfig: () => ({}),
 }));
@@ -164,6 +181,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-07-10T12:30:00Z'));
   useGlobalStateStore.setState(useGlobalStateStore.getInitialState(), true);
   useGlobalStateStore.setState({ dateRange: DateRange.Today });
+  useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -356,5 +374,27 @@ describe('WebsiteOverview refresh', () => {
           path === 'insights.query' && input.metrics[0].name !== '$page_view'
       )
     ).toHaveLength(0);
+  });
+
+  test('switches the traffic chart between area, line, and unstacked bar charts', async () => {
+    setup();
+    await waitForInitialData();
+
+    const overviewChart = () => screen.getAllByLabelText('Chart data')[0];
+    expect(overviewChart()).toHaveAttribute('data-chart-type', 'area');
+    expect(overviewChart()).toHaveAttribute('data-bar-stacked', 'false');
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Chart type' }));
+    fireEvent.click(screen.getByText('Bar Chart'));
+
+    expect(overviewChart()).toHaveAttribute('data-chart-type', 'bar');
+    expect(overviewChart()).toHaveAttribute('data-bar-stacked', 'false');
+    expect(useSettingsStore.getState().overviewChartType).toBe('bar');
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Chart type' }));
+    fireEvent.click(screen.getByText('Line Chart'));
+
+    expect(overviewChart()).toHaveAttribute('data-chart-type', 'line');
+    expect(useSettingsStore.getState().overviewChartType).toBe('line');
   });
 });

@@ -1,11 +1,16 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { TimeEventChartType } from '../components/chart/TimeEventChart';
+
+export type MonitorChartType = 'area' | 'line' | 'bar';
 
 interface SettingsState {
   colorScheme: 'light' | 'dark' | 'system';
   alphaMode: boolean;
   rememberedResources: Record<string, Record<string, string>>;
+  overviewChartType: TimeEventChartType;
+  monitorChartType: MonitorChartType;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -15,6 +20,8 @@ export const useSettingsStore = create<SettingsState>()(
         colorScheme: 'dark' as const,
         alphaMode: false,
         rememberedResources: {},
+        overviewChartType: 'area',
+        monitorChartType: 'area',
       }) as SettingsState,
     {
       name: 'settings',
@@ -99,5 +106,17 @@ export function useTheme(): 'light' | 'dark' {
 export function updateColorScheme(colorScheme: 'light' | 'dark' | 'system') {
   useSettingsStore.setState({
     colorScheme,
+  });
+}
+
+export function updateOverviewChartType(overviewChartType: TimeEventChartType) {
+  useSettingsStore.setState({
+    overviewChartType,
+  });
+}
+
+export function updateMonitorChartType(monitorChartType: MonitorChartType) {
+  useSettingsStore.setState({
+    monitorChartType,
   });
 }

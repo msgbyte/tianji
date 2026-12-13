@@ -6,6 +6,11 @@ import copy from 'copy-to-clipboard';
 import { toast } from 'sonner';
 import dayjs from 'dayjs';
 import { TimeEventChart } from '@/components/chart/TimeEventChart';
+import { ChartTypeSelection } from '@/components/insights/ChartTypeSelection';
+import {
+  updateOverviewChartType,
+  useSettingsStore,
+} from '@/store/settings';
 import type { DateUnit } from '@tianji/shared';
 import type { ChartConfig } from '@/components/ui/chart';
 import { trpc } from '@/api/trpc';
@@ -37,6 +42,9 @@ function PageComponent() {
   const { shareId } = Route.useParams<{ shareId: string }>();
   const { t } = useTranslation();
   const [range, setRange] = useState<RangeOption>('24h');
+  const overviewChartType = useSettingsStore(
+    (state) => state.overviewChartType
+  );
 
   const chartConfig = useMemo(() => {
     return {
@@ -263,8 +271,14 @@ function PageComponent() {
           </div>
 
           <Card>
-            <CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
               <CardTitle>{t('Views')}</CardTitle>
+              <ChartTypeSelection
+                className="h-8 w-[60px]"
+                value={overviewChartType}
+                options={['area', 'line', 'bar']}
+                onChange={updateOverviewChartType}
+              />
             </CardHeader>
             <CardContent className="overflow-auto pt-0">
               {pageviewsSeries.length === 0 ? (
@@ -274,6 +288,8 @@ function PageComponent() {
                   className="h-72 w-full"
                   data={pageviewsSeries}
                   unit={chartUnit}
+                  chartType={overviewChartType}
+                  barStacked={false}
                   chartConfig={chartConfig.pageviews}
                   valueFormatter={(value) => formatNumber(value)}
                   xAxisLabelFormatter={(value) =>

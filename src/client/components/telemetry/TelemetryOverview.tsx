@@ -9,8 +9,13 @@ import { useGlobalRangeDate } from '../../hooks/useGlobalRangeDate';
 import { AppRouterOutput, trpc } from '../../api/trpc';
 import { getUserTimezone } from '../../api/model/user';
 import { useGlobalStateStore } from '../../store/global';
+import {
+  updateOverviewChartType,
+  useSettingsStore,
+} from '../../store/settings';
 import { useTranslation } from '@i18next-toolkit/react';
 import { TimeEventChart } from '../chart/TimeEventChart';
+import { ChartTypeSelection } from '../insights/ChartTypeSelection';
 import { LoadingView } from '../LoadingView';
 
 export const TelemetryOverview: React.FC<{
@@ -24,6 +29,9 @@ export const TelemetryOverview: React.FC<{
   const { startDate, endDate, unit, refresh } = useGlobalRangeDate();
   const showPreviousPeriod = useGlobalStateStore(
     (state) => state.showPreviousPeriod
+  );
+  const overviewChartType = useSettingsStore(
+    (state) => state.overviewChartType
   );
 
   const { data: info } = trpc.telemetry.info.useQuery({
@@ -116,6 +124,13 @@ export const TelemetryOverview: React.FC<{
             onClick={handleRefresh}
           />
 
+          <ChartTypeSelection
+            className="h-8 w-[60px]"
+            value={overviewChartType}
+            options={['area', 'line', 'bar']}
+            onChange={updateOverviewChartType}
+          />
+
           {showDateFilter && (
             <div>
               <DateFilter />
@@ -125,7 +140,12 @@ export const TelemetryOverview: React.FC<{
       </div>
 
       <div>
-        <TimeEventChart data={chartData} unit={unit} />
+        <TimeEventChart
+          data={chartData}
+          unit={unit}
+          chartType={overviewChartType}
+          barStacked={false}
+        />
       </div>
     </LoadingView>
   );

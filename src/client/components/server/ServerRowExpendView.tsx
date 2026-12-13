@@ -23,8 +23,10 @@ import { trpc } from '@/api/trpc';
 import { useCurrentWorkspaceId } from '@/store/user';
 import {
   TimeEventChart,
+  TimeEventChartType,
   useTimeEventChartConfig,
 } from '../chart/TimeEventChart';
+import { ChartTypeSelection } from '../insights/ChartTypeSelection';
 
 const columnHelper = createColumnHelper<ServerStatusDockerContainerPayload>();
 const processColumnHelper = createColumnHelper<ProcessInfo>();
@@ -34,6 +36,8 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
     const { row } = props;
     const { t } = useTranslation();
     const [showAll, setShowAll] = useState(false);
+    const [historyChartType, setHistoryChartType] =
+      useState<TimeEventChartType>('line');
 
     const columns = useMemo(() => {
       return [
@@ -246,18 +250,29 @@ export const ServerRowExpendView: React.FC<{ row: ServerStatusInfo }> =
                 {t('No Data')}
               </div>
             ) : (
-              <TimeEventChart
-                className="h-[400px] w-full"
-                data={chartData}
-                unit="minute"
-                drawDashLine={false}
-                chartConfig={chartConfig}
-                chartType="line"
-                yAxisDomain={[0, 100]}
-                valueFormatter={(v) =>
-                  formatServerPercent(v, { fractionDigits: 2 })
-                }
-              />
+              <div>
+                <div className="mb-2 flex justify-end">
+                  <ChartTypeSelection
+                    className="h-8 w-[60px]"
+                    value={historyChartType}
+                    options={['line', 'area', 'bar']}
+                    onChange={setHistoryChartType}
+                  />
+                </div>
+                <TimeEventChart
+                  className="h-[400px] w-full"
+                  data={chartData}
+                  unit="minute"
+                  drawDashLine={false}
+                  chartConfig={chartConfig}
+                  chartType={historyChartType}
+                  barStacked={false}
+                  yAxisDomain={[0, 100]}
+                  valueFormatter={(v) =>
+                    formatServerPercent(v, { fractionDigits: 2 })
+                  }
+                />
+              </div>
             )}
           </TabsContent>
         </Tabs>
