@@ -6,8 +6,6 @@ export const AIModelRequestModelSchema = z.object({
   id: z.string(),
   workspaceId: z.string(),
   modelId: z.string(),
-  routerId: z.string().nullish(),
-  routerLogId: z.string().nullish(),
   status: z.string(),
   duration: z.number().int().nullish(),
   stream: z.boolean(),

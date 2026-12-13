@@ -9,6 +9,9 @@ export const AIModelTargetModelSchema = z.object({
   provider: z.string(),
   upstreamModel: z.string(),
   fallback: z.boolean(),
+  tier: z.number().int(),
+  order: z.number().int(),
+  weight: z.number().int(),
 })
 
 export interface CompleteAIModelTarget extends z.infer<typeof AIModelTargetModelSchema> {

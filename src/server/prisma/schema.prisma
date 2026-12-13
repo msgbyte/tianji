@@ -1047,18 +1047,15 @@ model AIModel {
   modelId        String @db.VarChar(100)
   name           String
   published      Boolean @default(false)
-  routerId       String? @db.VarChar(30)
   dailyThreshold Decimal? @db.Decimal(30, 13)
   notificationId String? @db.VarChar(30)
   lastAlertDay   DateTime? @db.Date
   createdAt      DateTime @default(now()) @db.Timestamptz(6)
   workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  router         AIRouter? @relation(fields: [workspaceId, routerId], references: [workspaceId, id], onDelete: NoAction)
   targets        AIModelTarget[]
   dailyAlerts    AIModelDailyAlert[]
 
   @@id([workspaceId, modelId])
-  @@index([routerId])
 }
 
 model AIModelDailyAlert {
@@ -1077,6 +1074,9 @@ model AIModelTarget {
   provider      String
   upstreamModel String
   fallback      Boolean @default(false)
+  tier          Int @default(0) @db.Integer
+  order         Int @default(0) @db.Integer
+  weight        Int @default(100) @db.Integer
   // Remove bindings in the workspace deletion before checking individual gateway references.
   workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   model         AIModel @relation(fields: [workspaceId, modelId], references: [workspaceId, modelId], onDelete: Cascade)
@@ -1091,8 +1091,6 @@ model AIModelRequest {
   id          String @id @default(cuid()) @db.VarChar(30)
   workspaceId String @db.VarChar(30)
   modelId     String @db.VarChar(100)
-  routerId    String? @db.VarChar(30)
-  routerLogId String? @db.VarChar(30)
   status      String @default("Pending")
   duration    Int?
   stream      Boolean
@@ -1101,7 +1099,6 @@ model AIModelRequest {
   attempts    AIModelAttempt[]
 
   @@index([workspaceId, modelId, createdAt])
-  @@index([workspaceId, routerLogId])
 }
 
 model AIModelAttempt {
@@ -1138,7 +1135,6 @@ model AIRouter {
   tiers     AIRouterTier[]
   nodes     AIRouterNode[]
   logs      AIRouterLogs[]
-  models    AIModel[]
 
   @@unique([workspaceId, id])
   @@index([workspaceId])
