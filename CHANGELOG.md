@@ -1,5 +1,43 @@
 
 
+## [2.2.3](https://github.com/msgbyte/tianji/compare/v2.2.2...v2.2.3) (2026-12-13)
+
+### Features
+
+* **ai-model:** add priority, order, and weight to model targets and remove router binding ([5fab3e9](https://github.com/msgbyte/tianji/commit/5fab3e96973f26eb69ca518bf31bcdc054dfdc2a))
+* **ai-model:** manage multiple model deployments with priority and weight in UI ([c7107db](https://github.com/msgbyte/tianji/commit/c7107dbbf3e1ce11fa1ef2263f5dd3edb524d1fe))
+* **ai-model:** route business models across deployments without AI Router ([5120877](https://github.com/msgbyte/tianji/commit/5120877c16f3dbdfb92a87b4237d1850e5b5d14d))
+* **application:** refine user properties field picker and expandable table ([647dea0](https://github.com/msgbyte/tianji/commit/647dea058944c639312e4c4920058d596ce8d2a8))
+* **client:** add useKeyboardFocusReturn hook for overlay triggers ([7ddfa96](https://github.com/msgbyte/tianji/commit/7ddfa96f6243dea320244b5b566310215bad2788))
+* **client:** move API keys under personal settings and add permission scope controls ([852819e](https://github.com/msgbyte/tianji/commit/852819edb0f9cdb1fb4935a0c9aa2d879052a3b8))
+* **prisma:** add optional role and workspaceId to UserApiKey ([947b21b](https://github.com/msgbyte/tianji/commit/947b21be60976d5027154144b3e1d714aee50dbd))
+* **server:** add API key permission and workspace scope management APIs ([d014904](https://github.com/msgbyte/tianji/commit/d0149047adf742cc9b465afdbc66f6ee7276e4ba))
+* **server:** enforce combined user and API key permissions across auth paths ([e5b3da6](https://github.com/msgbyte/tianji/commit/e5b3da6dd2ea2fff06a4463ed68f8cefffe3367f))
+* **shared:** add role hierarchy and API key scope permission helpers ([b88545f](https://github.com/msgbyte/tianji/commit/b88545fc4b60dc8911a36145f1bd590657ff4be7))
+
+### Bug Fixes
+
+* **ai-model:** prevent duplicate tabs when editing model details ([0d3f1c7](https://github.com/msgbyte/tianji/commit/0d3f1c72e168dd20ce8b004ac3ab51996a3abdaa))
+* **application:** hide matching users count when no filter is active ([32d4c50](https://github.com/msgbyte/tianji/commit/32d4c50bfb144bcdaa9dbc9bc3488e27b71ad745))
+* **auth:** also reject legacy jwt secret placeholder ([#308](https://github.com/msgbyte/tianji/issues/308)) ([4bfc546](https://github.com/msgbyte/tianji/commit/4bfc546626e319ad7e66ede3f2d2792446b7f362))
+* **auth:** send state with custom OIDC sign-in requests ([#296](https://github.com/msgbyte/tianji/issues/296)) ([fc5909b](https://github.com/msgbyte/tianji/commit/fc5909b50cd3d9c9d63f28a9de15ff649506e088)), closes [#293](https://github.com/msgbyte/tianji/issues/293)
+* avoid cubic backtracking in the ensureJSONOutput code fence regexes ([#300](https://github.com/msgbyte/tianji/issues/300)) ([4a6d3d4](https://github.com/msgbyte/tianji/commit/4a6d3d41ba4fbab8dbc1c60d5c9666a836e3e0c0))
+* **client:** hide internal auth addresses and avoid duplicate @ in UserMultiSelect ([24920a9](https://github.com/msgbyte/tianji/commit/24920a96c77fce6c020559cc46e6fbd29e1ff1f6))
+* **docker:** bump Node base image to 22.23-alpine3.23 ([#309](https://github.com/msgbyte/tianji/issues/309)) ([eba96ad](https://github.com/msgbyte/tianji/commit/eba96adc9555c0462989356230e3fee857d98e5d))
+* **layout:** avoid focusing workspace overlay triggers after pointer close ([5858b16](https://github.com/msgbyte/tianji/commit/5858b16fa7293c8fa42ee1da7a4a29250a05b938))
+* **workspace:** remove redundant username subtitle in members table ([5ab3363](https://github.com/msgbyte/tianji/commit/5ab336330198a90a05ee83795f9585227e731cb4))
+
+### Document
+
+* **events:** add event naming convention guide ([a28b9da](https://github.com/msgbyte/tianji/commit/a28b9daf25c6ab92192a7951fa0e013919565945))
+* **llm:** sync generated documentation exports ([f7c93ae](https://github.com/msgbyte/tianji/commit/f7c93aee4381de84e61330695a0552c0515fca4b))
+* standardize tracking event examples to snake_case ([03df999](https://github.com/msgbyte/tianji/commit/03df9993ff0a2115c723cb5822674c7426b6a4d6))
+
+### Others
+
+* **application:** align usage dialog event names with snake_case convention ([9c4b385](https://github.com/msgbyte/tianji/commit/9c4b385dda9ab4193f7f663eecfe2d8de1f0de3d))
+* **client:** add shared isInternalAuthAddress helper ([9e883e2](https://github.com/msgbyte/tianji/commit/9e883e21418d5c2664e05646bea4807332a6ac12))
+
 ## [2.2.2](https://github.com/msgbyte/tianji/compare/v2.2.1...v2.2.2) (2026-12-06)
 
 ### Bug Fixes
