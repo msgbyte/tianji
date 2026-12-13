@@ -1,4 +1,4 @@
-import { Prisma, type AIRouterNode } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from './_client.js';
 import { isAIGatewayUserAllowed } from './aiGateway.js';
 import {
@@ -12,14 +12,16 @@ import { token } from './notification/token/index.js';
 import { logger } from '../utils/logger.js';
 
 export const bindingInclude = {
-  targets: { include: { gateway: { include: { providerConnection: true } } } },
-  router: {
-    include: {
-      tiers: {
-        orderBy: { order: 'asc' },
-        include: { nodes: { orderBy: { order: 'asc' } } },
-      },
-    },
+  targets: {
+    include: { gateway: { include: { providerConnection: true } } },
+    orderBy: [
+      { fallback: 'asc' },
+      { tier: 'asc' },
+      { order: 'asc' },
+      { gatewayId: 'asc' },
+      { provider: 'asc' },
+      { upstreamModel: 'asc' },
+    ],
   },
 } satisfies Prisma.AIModelInclude;
 
@@ -30,75 +32,97 @@ type BusinessNode = AIRouterAttemptNode & {
   target: Target;
 };
 
+export function getAIModelCircuitGroup(key: {
+  workspaceId: string;
+  modelId: string;
+}): string {
+  return [key.workspaceId, key.modelId].join(':');
+}
+
+export function getAIModelTargetNodeId(target: {
+  workspaceId: string;
+  modelId: string;
+  gatewayId: string;
+  provider: string;
+  upstreamModel: string;
+}): string {
+  const deploymentKey = [
+    encodeURIComponent(target.gatewayId),
+    encodeURIComponent(target.provider),
+    encodeURIComponent(target.upstreamModel),
+  ].join('/');
+  return `${getAIModelCircuitGroup(target)}:${deploymentKey}`;
+}
+
 export function resolveBusinessTiers(
-  binding: Pick<Binding, 'workspaceId' | 'targets' | 'routerId' | 'router'>,
+  binding: Pick<Binding, 'workspaceId' | 'targets'>,
   userId: string
 ) {
-  const targets = binding.targets.filter(
-    ({ gateway, provider, upstreamModel }) =>
-      gateway.workspaceId === binding.workspaceId &&
-      isAIGatewayUserAllowed(gateway, userId) &&
-      (!gateway.customModelBaseUrl || provider === 'custom') &&
-      (!gateway.providerConnection ||
-        gateway.providerConnection.provider === provider) &&
-      (provider !== 'custom' ||
-        (gateway.customModelBaseUrl &&
-          (!gateway.customModelName ||
-            gateway.customModelName === upstreamModel))) &&
-      isAIRouterNodeEligibleForProtocol(
-        { gateway, provider, enabled: true, order: 0 },
-        'openai-chat'
-      )
-  );
-  function asNode(target: Target, node?: AIRouterNode): BusinessNode {
-    const circuitGroup = [target.workspaceId, target.modelId].join(':');
+  const targets = binding.targets
+    .filter(
+      ({ gateway, provider, upstreamModel }) =>
+        gateway.workspaceId === binding.workspaceId &&
+        isAIGatewayUserAllowed(gateway, userId) &&
+        (!gateway.customModelBaseUrl || provider === 'custom') &&
+        (!gateway.providerConnection ||
+          gateway.providerConnection.provider === provider) &&
+        (provider !== 'custom' ||
+          (gateway.customModelBaseUrl &&
+            (!gateway.customModelName ||
+              gateway.customModelName === upstreamModel))) &&
+        isAIRouterNodeEligibleForProtocol(
+          { gateway, provider, enabled: true, order: 0 },
+          'openai-chat'
+        )
+    )
+    .sort(
+      (a, b) =>
+        Number(a.fallback) - Number(b.fallback) ||
+        a.tier - b.tier ||
+        a.order - b.order ||
+        a.gatewayId.localeCompare(b.gatewayId) ||
+        a.provider.localeCompare(b.provider) ||
+        a.upstreamModel.localeCompare(b.upstreamModel)
+    );
+
+  function asNode(target: Target, nodeOrder: number): BusinessNode {
+    const circuitGroup = getAIModelCircuitGroup(target);
     return {
-      order: 0,
-      enabled: true,
-      ...node,
-      id: [circuitGroup, node?.id ?? target.gatewayId].join(':'),
+      id: getAIModelTargetNodeId(target),
       // The attempt runner uses this group only for the circuit breaker index.
       routerId: circuitGroup,
       provider: target.provider,
       gatewayId: target.gatewayId,
       gateway: target.gateway,
       modelOverride: target.upstreamModel,
+      order: nodeOrder,
+      weight: target.weight,
+      enabled: true,
       target,
     };
   }
-  if (!binding.routerId) {
-    return targets.length === 1 && !targets[0].fallback
-      ? [{ id: 'direct', order: 0, nodes: [asNode(targets[0])] }]
-      : [];
+
+  const groups = new Map<
+    string,
+    { fallback: boolean; tier: number; nodes: BusinessNode[] }
+  >();
+  for (const target of targets) {
+    const key = `${target.fallback ? 'fallback' : 'primary'}:${target.tier}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { fallback: target.fallback, tier: target.tier, nodes: [] };
+      groups.set(key, group);
+    }
+    group.nodes.push(asNode(target, group.nodes.length));
   }
-  if (
-    !binding.router?.enabled ||
-    binding.router.workspaceId !== binding.workspaceId
-  )
-    return [];
-  const tiers = binding.router.tiers.map((tier) => ({
-    id: tier.id,
-    nodes: tier.nodes.flatMap((node) => {
-      if (!node.enabled || node.workspaceId !== binding.workspaceId) return [];
-      const matches = targets.filter(
-        (target) =>
-          node.gatewayId === target.gatewayId &&
-          node.provider === target.provider &&
-          (!node.modelOverride || node.modelOverride === target.upstreamModel)
-      );
-      // An unpinned node must resolve to exactly one deployment on its connection.
-      return matches.length === 1 ? [asNode(matches[0], node)] : [];
-    }),
+
+  return [...groups.values()].map((group, order) => ({
+    id: `${group.fallback ? 'fallback' : 'primary'}:${group.tier}`,
+    order,
+    tier: group.tier,
+    fallback: group.fallback,
+    nodes: group.nodes,
   }));
-  return [false, true]
-    .flatMap((fallback) =>
-      tiers.map((tier) => ({
-        id: tier.id,
-        nodes: tier.nodes.filter((node) => node.target.fallback === fallback),
-      }))
-    )
-    .filter((tier) => tier.nodes.length)
-    .map((tier, order) => ({ ...tier, order }));
 }
 
 export function utcDayStart(date = new Date()) {
@@ -257,16 +281,12 @@ export function businessAttemptRunner(
 
     const where = { id: request.id };
     try {
-      const outcome = await runAIRouterAttempts<
-        BusinessNode,
-        { id: string } | null
-      >({
+      const outcome = await runAIRouterAttempts<BusinessNode, null>({
         ...args,
-        routerId: binding.routerId ?? '',
+        routerId: '',
         callerUserId: userId,
-        createLog: async (data) =>
-          binding.routerId ? prisma.aIRouterLogs.create({ data }) : null,
-        loadRouter: async () => ({ id: binding.routerId ?? '', tiers }),
+        createLog: async () => null,
+        loadRouter: async () => ({ id: '', tiers }),
         executeAttempt: ({ node, payload }) => execute(node, payload),
       });
       const result = outcome.result ?? outcome.finalResult;
@@ -278,7 +298,6 @@ export function businessAttemptRunner(
             : result?.committed
               ? 'Partial'
               : 'Failed',
-          routerLogId: outcome.log?.id,
           duration: Date.now() - start,
         },
       });

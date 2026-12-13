@@ -5,6 +5,7 @@ import { prisma } from '../../model/_client.js';
 import {
   bindingInclude,
   businessAttemptRunner,
+  getAIModelTargetNodeId,
   resolveBusinessTiers,
 } from '../../model/aiModel.js';
 import {
@@ -18,6 +19,10 @@ import { aiRouterRouter } from './aiRouter.js';
 const mocks = vi.hoisted(() => ({
   membership: vi.fn<() => Promise<{ role: string } | null>>(),
   findModel: vi.fn(),
+  deleteModel: vi.fn(),
+  updateModel: vi.fn(),
+  findTargets: vi.fn(),
+  countGateways: vi.fn(),
   findRouter: vi.fn(),
   audit: vi.fn(),
   routerLog: vi.fn(),
@@ -34,9 +39,15 @@ vi.mock(
     };
   }
 );
-vi.mock('../../model/_client.js', () => ({
-  prisma: {
-    aIModel: { findUnique: mocks.findModel },
+vi.mock('../../model/_client.js', () => {
+  const tx = {
+    aIModel: {
+      findUnique: mocks.findModel,
+      delete: mocks.deleteModel,
+      update: mocks.updateModel,
+    },
+    aIModelTarget: { findMany: mocks.findTargets },
+    aIGateway: { count: mocks.countGateways },
     aIRouter: { findFirst: mocks.findRouter },
     aIRouterLogs: { create: mocks.routerLog },
     aIModelAttempt: {
@@ -45,8 +56,14 @@ vi.mock('../../model/_client.js', () => ({
     },
     aIModelRequest: { update: vi.fn() },
     workspaceAuditLog: { create: mocks.audit },
-  },
-}));
+  };
+  return {
+    prisma: {
+      ...tx,
+      $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
+    },
+  };
+});
 vi.mock('../../middleware/auth.js', () => ({
   jwtVerify: () => ({ id: 'operator', username: 'Operator', role: 'user' }),
 }));
@@ -83,44 +100,66 @@ const rawNode = {
 
 function bindingFor(key: typeof alpha) {
   const isDirect = key.modelId === direct.modelId;
-  const gatewayIds = isDirect
-    ? ['primary']
-    : ['primary', 'secondary', 'restricted'];
-  const targets = gatewayIds.map((gatewayId) => ({
+  const targetDefs = isDirect
+    ? [
+        {
+          gatewayId: 'primary',
+          upstreamModel: 'upstream-primary',
+          fallback: false,
+          tier: 0,
+          order: 0,
+          weight: 100,
+        },
+      ]
+    : [
+        {
+          gatewayId: 'primary',
+          upstreamModel: 'upstream-primary',
+          fallback: false,
+          tier: 0,
+          order: 0,
+          weight: 100,
+        },
+        {
+          gatewayId: 'primary',
+          upstreamModel: 'meta/upstream:free',
+          fallback: false,
+          tier: 1,
+          order: 0,
+          weight: 100,
+        },
+        {
+          gatewayId: 'secondary',
+          upstreamModel: 'upstream-secondary',
+          fallback: true,
+          tier: 0,
+          order: 0,
+          weight: 100,
+        },
+        {
+          gatewayId: 'restricted',
+          upstreamModel: 'upstream-restricted',
+          fallback: false,
+          tier: 0,
+          order: 1,
+          weight: 100,
+        },
+      ];
+  const targets = targetDefs.map((target) => ({
     ...key,
-    gatewayId,
+    ...target,
     provider: 'openai',
-    upstreamModel: 'upstream-' + gatewayId,
-    fallback: gatewayId === 'secondary',
     gateway: {
-      id: gatewayId,
+      id: target.gatewayId,
       workspaceId: key.workspaceId,
       modelApiKey: testCredential,
-      allowedUserIds: gatewayId === 'restricted' ? ['another-user'] : [],
+      allowedUserIds:
+        target.gatewayId === 'restricted' ? ['another-user'] : [],
     },
-  }));
-  const nodes = targets.map((target, order) => ({
-    ...rawNode,
-    id: 'node-' + order,
-    workspaceId: key.workspaceId,
-    gatewayId: target.gatewayId,
-    enabled: true,
-    provider: 'openai',
-    order,
-    weight: 100,
   }));
   return {
     ...key,
     targets,
-    routerId: isDirect ? null : routerId,
-    router: isDirect
-      ? null
-      : {
-          id: routerId,
-          workspaceId: key.workspaceId,
-          enabled: true,
-          tiers: [{ id: 'primary-tier', order: 0, nodes }],
-        },
   };
 }
 
@@ -153,7 +192,7 @@ async function failModelRequest(key: typeof alpha) {
     createdAt: new Date(),
   })({
     workspaceId: key.workspaceId,
-    routerId: binding.routerId ?? '',
+    routerId: '',
     protocol: 'openai-chat',
     requestPayload: {},
     executeAttempt: async ({ node }) => ({
@@ -166,13 +205,20 @@ async function failModelRequest(key: typeof alpha) {
   });
 }
 
-test('reads runtime failures and resets only one node on the selected model', async () => {
-  for (const key of [alpha, beta, other]) await failModelRequest(key);
+test('reads runtime failures and resets only one deployment on the selected model', async () => {
+  for (const key of [alpha, beta, other]) {
+    for (let attempt = 0; attempt < 3; attempt++) await failModelRequest(key);
+  }
   await recordAIRouterNodeCircuitFailure(rawNode);
   const nodes = await caller.aiModel.circuitStatus(alpha);
-  expect(nodes).toHaveLength(2);
+  expect(nodes).toHaveLength(3);
   expect(nodes[0]).toMatchObject({
-    nodeId: [workspaceId, 'alpha', 'node-0'].join(':'),
+    nodeId: getAIModelTargetNodeId({
+      ...alpha,
+      gatewayId: 'primary',
+      provider: 'openai',
+      upstreamModel: 'upstream-primary',
+    }),
     gatewayId: 'primary',
     provider: 'openai',
     upstreamModel: 'upstream-primary',
@@ -180,16 +226,33 @@ test('reads runtime failures and resets only one node on the selected model', as
     nodeOrder: 0,
     enabled: true,
     state: 'open',
-    consecutiveFailures: 1,
+    consecutiveFailures: 3,
   });
-  expect(nodes[1]).toMatchObject({ nodeOrder: 1, state: 'open' });
+  expect(nodes[1]).toMatchObject({
+    nodeId: getAIModelTargetNodeId({
+      ...alpha,
+      gatewayId: 'primary',
+      provider: 'openai',
+      upstreamModel: 'meta/upstream:free',
+    }),
+    gatewayId: 'primary',
+    upstreamModel: 'meta/upstream:free',
+    tierOrder: 1,
+    nodeOrder: 0,
+    state: 'open',
+  });
+  expect(nodes[2]).toMatchObject({
+    gatewayId: 'secondary',
+    upstreamModel: 'upstream-secondary',
+    tierOrder: 0,
+    nodeOrder: 0,
+    state: 'open',
+  });
   expect(JSON.stringify(nodes)).not.toContain(testCredential);
   expect(JSON.stringify(nodes)).not.toMatch(
     /private upstream error|restricted/
   );
-  expect(mocks.routerLog).toHaveBeenCalledWith(
-    expect.objectContaining({ data: expect.objectContaining({ routerId }) })
-  );
+  expect(mocks.routerLog).not.toHaveBeenCalled();
 
   expect(
     await caller.aiModel.resetCircuit({ ...alpha, nodeId: nodes[0].nodeId })
@@ -206,7 +269,7 @@ test('reads runtime failures and resets only one node on the selected model', as
   expect(mocks.audit.mock.calls[0][0].data.content).toContain(nodes[0].nodeId);
   expect(
     (await caller.aiModel.circuitStatus(alpha)).map((n) => n.state)
-  ).toEqual(['closed', 'open']);
+  ).toEqual(['closed', 'open', 'open']);
   expect(
     (await caller.aiRouter.circuitStatus({ workspaceId, routerId }))[0].state
   ).toBe('open');
@@ -223,7 +286,7 @@ test('reads runtime failures and resets only one node on the selected model', as
 });
 
 test('requires workspace write access and an eligible node of the selected model', async () => {
-  await failModelRequest(alpha);
+  for (let attempt = 0; attempt < 3; attempt++) await failModelRequest(alpha);
   const [node] = await caller.aiModel.circuitStatus(alpha);
   mocks.membership.mockResolvedValue({ role: 'readOnly' });
   expect((await caller.aiModel.circuitStatus(alpha))[0].state).toBe('open');
@@ -242,7 +305,12 @@ test('requires workspace write access and an eligible node of the selected model
   }
   for (const nodeId of [
     rawNode.id,
-    [workspaceId, 'alpha', 'node-2'].join(':'),
+    getAIModelTargetNodeId({
+      ...alpha,
+      gatewayId: 'restricted',
+      provider: 'openai',
+      upstreamModel: 'upstream-restricted',
+    }),
   ]) {
     await expect(
       caller.aiModel.resetCircuit({ ...alpha, nodeId })
@@ -255,13 +323,18 @@ test('requires workspace write access and an eligible node of the selected model
   expect(mocks.audit).not.toHaveBeenCalled();
 });
 
-test('uses the direct connection key and default breaker settings', async () => {
+test('uses the deployment key and default breaker settings for a single deployment', async () => {
   for (let attempt = 0; attempt < 3; attempt++) await failModelRequest(direct);
   const [node] = await caller.aiModel.circuitStatus(direct);
   expect(node).toMatchObject({
-    nodeId: [workspaceId, 'direct', 'primary'].join(':'),
+    nodeId: getAIModelTargetNodeId({
+      ...direct,
+      gatewayId: 'primary',
+      provider: 'openai',
+      upstreamModel: 'upstream-primary',
+    }),
     gatewayId: 'primary',
-    tierOrder: null,
+    tierOrder: 0,
     enabled: true,
     state: 'open',
     consecutiveFailures: 3,
@@ -271,4 +344,58 @@ test('uses the direct connection key and default breaker settings', async () => 
   ).toEqual({ resetCount: 1 });
   expect((await caller.aiModel.circuitStatus(direct))[0].state).toBe('closed');
   expect(mocks.routerLog).not.toHaveBeenCalled();
+});
+
+test('resets removed deployment circuits on update and clears the whole model group on remove', async () => {
+  for (const key of [alpha, beta]) {
+    for (let attempt = 0; attempt < 3; attempt++) await failModelRequest(key);
+  }
+  expect(
+    (await caller.aiModel.circuitStatus(alpha)).map((n) => n.state)
+  ).toEqual(['open', 'open', 'open']);
+
+  const alphaBinding = bindingFor(alpha);
+  const keptTarget = alphaBinding.targets[0];
+  mocks.countGateways.mockResolvedValue(1);
+  mocks.findTargets.mockResolvedValue(alphaBinding.targets);
+  mocks.updateModel.mockResolvedValue({
+    ...alphaBinding,
+    published: true,
+    targets: [keptTarget],
+  });
+
+  await caller.aiModel.update({
+    ...alpha,
+    name: 'Alpha',
+    published: true,
+    dailyThreshold: null,
+    notificationId: null,
+    targets: [
+      {
+        gatewayId: keptTarget.gatewayId,
+        provider: 'openai',
+        upstreamModel: keptTarget.upstreamModel,
+        fallback: keptTarget.fallback,
+        tier: keptTarget.tier,
+        order: keptTarget.order,
+        weight: keptTarget.weight,
+      },
+    ],
+  });
+
+  // Kept target remains open while removed deployments (including colon/slash names) are cleared
+  expect(
+    (await caller.aiModel.circuitStatus(alpha)).map((n) => n.state)
+  ).toEqual(['open', 'closed', 'closed']);
+
+  // Removing the model clears all remaining circuit entries in its circuit group without affecting beta
+  mocks.membership.mockResolvedValue({ role: 'admin' });
+  mocks.deleteModel.mockResolvedValue({ modelId: alpha.modelId });
+  await caller.aiModel.remove(alpha);
+  expect(
+    (await caller.aiModel.circuitStatus(alpha)).map((n) => n.state)
+  ).toEqual(['closed', 'closed', 'closed']);
+  expect(
+    (await caller.aiModel.circuitStatus(beta)).map((n) => n.state)
+  ).toEqual(['open', 'open', 'open']);
 });

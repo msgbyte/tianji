@@ -1,6 +1,4 @@
 import { z } from 'zod';
-import { Prisma } from '@prisma/client';
-import { TRPCError } from '@trpc/server';
 import {
   OpenApiMetaInfo,
   router,
@@ -253,25 +251,9 @@ export const aiRouterRouter = router({
         throw new Error(`AI router not found: ${input.routerId}`);
       }
 
-      const deleted = await prisma.aIRouter
-        .delete({ where: { id: router.id } })
-        .catch(async (error) => {
-          if (
-            !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-            error.code !== 'P2003'
-          )
-            throw error;
-          const models = await prisma.aIModel.findMany({
-            where: { workspaceId: input.workspaceId, routerId: router.id },
-            select: { modelId: true },
-            orderBy: { modelId: 'asc' },
-          });
-          if (!models.length) throw error;
-          throw new TRPCError({
-            code: 'CONFLICT',
-            message: `Reassign these models before deleting this router: ${models.map((m) => m.modelId).join(', ')}.`,
-          });
-        });
+      const deleted = await prisma.aIRouter.delete({
+        where: { id: router.id },
+      });
 
       await resetAIRouterCircuitBreaker({ routerId: router.id });
 

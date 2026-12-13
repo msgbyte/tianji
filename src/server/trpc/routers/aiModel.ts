@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { prisma } from '../../model/_client.js';
 import {
   bindingInclude,
+  getAIModelCircuitGroup,
+  getAIModelTargetNodeId,
   resolveBusinessTiers,
   utcDayStart,
 } from '../../model/aiModel.js';
@@ -26,7 +28,6 @@ const identity = z.object({
 const editor = identity.extend({
   name: z.string().trim().min(1).max(100),
   published: z.boolean(),
-  routerId: z.string().nullable(),
   targets: z
     .array(
       z.object({
@@ -34,6 +35,9 @@ const editor = identity.extend({
         provider: z.enum(AI_ROUTER_PROVIDER_VALUES),
         upstreamModel: z.string().trim().min(1).max(256),
         fallback: z.boolean(),
+        tier: z.number().int().min(0).max(100).default(0),
+        order: z.number().int().min(0).max(1000).default(0),
+        weight: z.number().int().min(0).max(100000).default(100),
       })
     )
     .max(100),
@@ -44,7 +48,6 @@ const selection = {
   modelId: true,
   name: true,
   published: true,
-  routerId: true,
 } as const;
 const badRequest = (message: string) =>
   new TRPCError({ code: 'BAD_REQUEST', message });
@@ -58,16 +61,15 @@ async function getModelCircuitNodes(
     include: bindingInclude,
   });
   if (!binding) throw new TRPCError({ code: 'NOT_FOUND' });
-  const tierOrders = new Map(binding.router?.tiers.map((t) => [t.id, t.order]));
   return resolveBusinessTiers(binding, userId).flatMap((tier) =>
-    tier.nodes.map((node) => ({
+    tier.nodes.map((node, nodeOrder) => ({
       id: node.id,
       circuitCooldownMs: node.circuitCooldownMs,
       gatewayId: node.gatewayId,
       provider: node.target.provider,
       upstreamModel: node.target.upstreamModel,
-      tierOrder: tierOrders.get(tier.id) ?? null,
-      nodeOrder: node.order,
+      tierOrder: node.target.tier,
+      nodeOrder,
     }))
   );
 }
@@ -80,21 +82,13 @@ async function saveBinding(
   const { workspaceId, modelId, targets, ...fields } = input;
   const key = { workspaceId, modelId };
   try {
-    return await prisma.$transaction(async (tx) => {
+    const { previousTargets } = await prisma.$transaction(async (tx) => {
       const ids = [...new Set(targets.map((row) => row.gatewayId))];
       if (
         ids.length !==
         (await tx.aIGateway.count({ where: { workspaceId, id: { in: ids } } }))
       ) {
         throw badRequest('Select connections from this workspace.');
-      }
-      if (
-        fields.routerId &&
-        !(await tx.aIRouter.count({
-          where: { workspaceId, id: fields.routerId },
-        }))
-      ) {
-        throw badRequest('Select a router from this workspace.');
       }
       if (
         Boolean(fields.notificationId) !== Boolean(fields.dailyThreshold) ||
@@ -107,6 +101,16 @@ async function saveBinding(
           'A daily threshold requires a notification channel in this workspace.'
         );
       }
+      const previousTargets = create
+        ? []
+        : await tx.aIModelTarget.findMany({
+            where: key,
+            select: {
+              gatewayId: true,
+              provider: true,
+              upstreamModel: true,
+            },
+          });
       const data = { ...fields, targets: { createMany: { data: targets } } };
       const binding = create
         ? await tx.aIModel.create({
@@ -132,12 +136,26 @@ async function saveBinding(
           resolved.size !== targets.length
         ) {
           throw badRequest(
-            'Publish with a primary deployment and a matching enabled route, credential and provider for every target.'
+            'Publish with a primary deployment and a valid credential and provider for every target.'
           );
         }
       }
-      return key;
+      return { previousTargets };
     });
+
+    if (!create && previousTargets.length > 0) {
+      const activeNodeIds = new Set(
+        targets.map((target) => getAIModelTargetNodeId({ ...key, ...target }))
+      );
+      const removedNodeIds = previousTargets
+        .map((target) => getAIModelTargetNodeId({ ...key, ...target }))
+        .filter((nodeId) => !activeNodeIds.has(nodeId));
+      if (removedNodeIds.length > 0) {
+        await resetAIRouterCircuitBreaker({ nodeIds: removedNodeIds });
+      }
+    }
+
+    return key;
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -153,15 +171,29 @@ async function saveBinding(
 }
 
 export const aiModelRouter = router({
-  list: workspaceProcedure
-    .input(z.object({ routerId: z.string().optional() }))
-    .query(({ input }) =>
-      prisma.aIModel.findMany({
-        where: input,
-        select: selection,
-        orderBy: { modelId: 'asc' },
-      })
-    ),
+  list: workspaceProcedure.query(async ({ input }) => {
+    const rows = await prisma.aIModel.findMany({
+      where: { workspaceId: input.workspaceId },
+      select: {
+        ...selection,
+        targets: {
+          select: {
+            fallback: true,
+          },
+        },
+      },
+      orderBy: { modelId: 'asc' },
+    });
+    return rows.map(({ targets, ...model }) => {
+      const primaryCount = targets.filter((target) => !target.fallback).length;
+      return {
+        ...model,
+        deploymentCount: targets.length,
+        primaryCount,
+        fallbackCount: targets.length - primaryCount,
+      };
+    });
+  }),
   info: workspaceProcedure.input(identity).query(async ({ input }) => {
     const model = await prisma.aIModel.findUnique({
       where: { workspaceId_modelId: input },
@@ -175,10 +207,16 @@ export const aiModelRouter = router({
             provider: true,
             upstreamModel: true,
             fallback: true,
+            tier: true,
+            order: true,
+            weight: true,
           },
           orderBy: [
             { fallback: 'asc' },
+            { tier: 'asc' },
+            { order: 'asc' },
             { gatewayId: 'asc' },
+            { provider: 'asc' },
             { upstreamModel: 'asc' },
           ],
         },
@@ -227,12 +265,18 @@ export const aiModelRouter = router({
       }
       return { resetCount: await resetAIRouterCircuitBreaker({ nodeId }) };
     }),
-  remove: workspaceAdminProcedure.input(identity).mutation(({ input }) =>
-    prisma.aIModel.delete({
-      where: { workspaceId_modelId: input },
-      select: { modelId: true },
-    })
-  ),
+  remove: workspaceAdminProcedure
+    .input(identity)
+    .mutation(async ({ input }) => {
+      const removed = await prisma.aIModel.delete({
+        where: { workspaceId_modelId: input },
+        select: { modelId: true },
+      });
+      await resetAIRouterCircuitBreaker({
+        routerId: getAIModelCircuitGroup(input),
+      });
+      return removed;
+    }),
   connections: workspaceProcedure.query(async ({ input }) => {
     const gateways = await prisma.aIGateway.findMany({
       where: input,
@@ -336,14 +380,4 @@ export const aiModelRouter = router({
         { isolationLevel: 'RepeatableRead' }
       );
     }),
-  routerRequests: workspaceProcedure
-    .input(
-      z.object({ routerId: z.string(), logIds: z.array(z.string()).max(25) })
-    )
-    .query(({ input: { workspaceId, routerId, logIds } }) =>
-      prisma.aIModelRequest.findMany({
-        where: { workspaceId, routerId, routerLogId: { in: logIds } },
-        select: { routerLogId: true, id: true, modelId: true },
-      })
-    ),
 });

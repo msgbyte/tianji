@@ -122,13 +122,12 @@ aiModelRouter.post(
       data: {
         workspaceId,
         modelId,
-        routerId: binding.routerId,
         stream: input.data.stream === true,
       },
     });
     res.setHeader('X-Tianji-Request-Id', request.id);
     const chatReq = Object.create(req) as Request;
-    chatReq.params = { workspaceId, routerId: binding.routerId ?? '' };
+    chatReq.params = { workspaceId, routerId: '' };
     chatReq.body = input.data;
     await buildAIRouterOpenAIChatHandler({
       runAttempts: businessAttemptRunner(binding, tiers, userId, request),

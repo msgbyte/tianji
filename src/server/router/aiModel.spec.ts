@@ -15,6 +15,7 @@ import {
   test,
   vi,
 } from 'vitest';
+import { ROLES } from '@tianji/shared';
 import { prisma } from '../model/_client.js';
 import { generateUserApiKey } from '../model/user.js';
 import { drainAIGatewayRequests } from '../model/aiGateway/shutdown.js';
@@ -60,12 +61,16 @@ describe.skipIf(!localDatabase)(
     const target = (
       gatewayId: string,
       upstreamModel: string,
-      fallback = false
+      fallback = false,
+      options: { tier?: number; order?: number; weight?: number } = {}
     ) => ({
       gatewayId,
       upstreamModel,
       provider: 'openai' as const,
       fallback,
+      tier: options.tier ?? 0,
+      order: options.order ?? 0,
+      weight: options.weight ?? 100,
     });
     function caller(token = key) {
       return procedures.createCaller({
@@ -79,8 +84,7 @@ describe.skipIf(!localDatabase)(
     function bind(
       workspaceId: string,
       modelId: string,
-      targets: ReturnType<typeof target>[],
-      route: string | null = null
+      targets: ReturnType<typeof target>[]
     ) {
       return {
         workspaceId,
@@ -88,7 +92,6 @@ describe.skipIf(!localDatabase)(
         name: modelId,
         targets,
         published: true,
-        routerId: route,
         dailyThreshold: null,
         notificationId: null,
       };
@@ -195,7 +198,7 @@ describe.skipIf(!localDatabase)(
           { workspaceId: first, userId: readerId, role: 'readOnly' },
         ],
       });
-      key = await generateUserApiKey(ownerId);
+      key = await generateUserApiKey(ownerId, { role: ROLES.owner });
       readKey = await generateUserApiKey(readerId);
       primary = await connection(first, 'primary');
       backup = await connection(first, 'backup');
@@ -492,12 +495,10 @@ describe.skipIf(!localDatabase)(
     test('records retries, zero-cost receipts and delivered tokens, and retains history after removal', async () => {
       const modelId = 'recover';
       const selection = { workspaceId: first, modelId };
-      const binding = bind(
-        first,
-        modelId,
-        [target(primary, 'up-a'), target(backup, 'up-b', true)],
-        routerId
-      );
+      const binding = bind(first, modelId, [
+        target(primary, 'up-a'),
+        target(backup, 'up-b', true),
+      ]);
       await caller().aiModel.create(binding);
       upstream.mockImplementation((conn, model) =>
         conn === 'primary' ? fail(429, 0) : reply(model, '0.04')
@@ -509,9 +510,7 @@ describe.skipIf(!localDatabase)(
       expect(log).toMatchObject({
         id: result.headers.get('x-tianji-request-id'),
         status: 'Success',
-        routerId,
       });
-      expect(log.routerLogId).toBeTruthy();
       expect(log.attempts).toMatchObject([
         {
           position: 1,
@@ -550,12 +549,10 @@ describe.skipIf(!localDatabase)(
     test('stops after a committed stream error and records exhausted routes', async () => {
       for (const modelId of ['interrupted', 'exhausted']) {
         await caller().aiModel.create(
-          bind(
-            first,
-            modelId,
-            [target(primary, 'up-a'), target(backup, 'up-b', true)],
-            routerId
-          )
+          bind(first, modelId, [
+            target(primary, 'up-a'),
+            target(backup, 'up-b', true),
+          ])
         );
       }
       upstream.mockImplementation(
@@ -776,46 +773,62 @@ describe.skipIf(!localDatabase)(
       ).toEqual(['0.765']);
     });
 
-    test('keeps models and targets when deleting a router that they use', async () => {
+    test('routes across priority tiers, weights, and multiple upstream models without an AI Router', async () => {
       const api = caller();
-      const { id } = await api.aiRouter.create({
+      const modelId = 'multi-tier-model';
+      await api.aiModel.create(
+        bind(first, modelId, [
+          target(primary, 'up-tier-1', false, {
+            tier: 0,
+            order: 0,
+            weight: 100,
+          }),
+          target(primary, 'up-tier-1-zero', false, {
+            tier: 0,
+            order: 1,
+            weight: 0,
+          }),
+          target(primary, 'up-tier-2', false, {
+            tier: 1,
+            order: 0,
+            weight: 100,
+          }),
+          target(backup, 'up-fallback', true, {
+            tier: 0,
+            order: 0,
+            weight: 100,
+          }),
+        ])
+      );
+
+      upstream.mockImplementation((_conn, model) =>
+        model === 'up-fallback' ? reply(model, '0.02') : fail(503)
+      );
+      const response = await chat(first, modelId);
+      expect(response.status).toBe(200);
+      await drainAIGatewayRequests();
+      expect(upstream.mock.calls.map(([, model]) => model)).toEqual([
+        'up-tier-1',
+        'up-tier-1-zero',
+        'up-tier-2',
+        'up-fallback',
+      ]);
+
+      const { id: independentRouterId } = await api.aiRouter.create({
         workspaceId: first,
-        name: 'Shared route',
+        name: 'Independent route',
       });
-      const selection = { workspaceId: first, routerId: id };
       await api.aiRouter.replaceTiers({
-        ...selection,
+        workspaceId: first,
+        routerId: independentRouterId,
         tiers: [{ order: 0, nodes: [{ order: 0, gatewayId: primary }] }],
       });
-      const modelIds = ['deletion-a', 'deletion-b'];
-      for (const modelId of modelIds) {
-        await api.aiModel.create({
-          ...bind(first, modelId, [target(primary, 'upstream')], id),
-          published: modelId === 'deletion-a',
-        });
-      }
-      await expect(api.aiRouter.delete(selection)).rejects.toMatchObject({
-        code: 'CONFLICT',
-        message: expect.stringContaining(modelIds.join(', ')),
-      });
       await expect(
-        prisma.aIRouter.delete({ where: { id } })
-      ).rejects.toMatchObject({ code: 'P2003' });
-      for (const modelId of modelIds) {
-        expect(
-          await api.aiModel.info({ workspaceId: first, modelId })
-        ).toMatchObject({
-          routerId: id,
-          published: modelId === 'deletion-a',
-          targets: [target(primary, 'upstream')],
-        });
-        await api.aiModel.update(
-          bind(first, modelId, [target(primary, 'upstream')])
-        );
-      }
-      await expect(api.aiRouter.delete(selection)).resolves.toMatchObject({
-        id,
-      });
+        api.aiRouter.delete({
+          workspaceId: first,
+          routerId: independentRouterId,
+        })
+      ).resolves.toMatchObject({ id: independentRouterId });
     });
 
     test('deduplicates late cost alerts by the UTC date of the request and retries only the failed day', async () => {
