@@ -7,13 +7,17 @@ import { Route as ModelDetailRoute } from '../../routes/aiGateway/models/$modelI
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  createMutate: vi.fn(),
+  updateMutate: vi.fn(),
   hasWritePermission: true,
   hasAdminPermission: true,
   models: [] as Array<{
     modelId: string;
     name: string;
     published: boolean;
-    routerId: string | null;
+    deploymentCount: number;
+    primaryCount: number;
+    fallbackCount: number;
   }>,
   connections: {
     providers: ['openai', 'deepseek', 'anthropic', 'openrouter', 'custom'] as const,
@@ -38,12 +42,10 @@ const mocks = vi.hoisted(() => ({
       },
     ],
   },
-  routers: [{ id: 'router_1', name: 'Primary Router', enabled: true }],
   modelInfo: {
     modelId: 'support-chat',
     name: 'Support Chat',
     published: true,
-    routerId: 'router_1' as string | null,
     dailyThreshold: '25',
     notificationId: 'notif_1',
     targets: [
@@ -52,6 +54,9 @@ const mocks = vi.hoisted(() => ({
         provider: 'openai',
         upstreamModel: 'gpt-4o-mini',
         fallback: false,
+        tier: 0,
+        order: 0,
+        weight: 100,
       },
     ],
   },
@@ -147,10 +152,10 @@ vi.mock('@/api/trpc', () => ({
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
       },
       create: {
-        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+        useMutation: () => ({ mutate: mocks.createMutate, isPending: false }),
       },
       update: {
-        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+        useMutation: () => ({ mutate: mocks.updateMutate, isPending: false }),
       },
       remove: {
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
@@ -181,20 +186,6 @@ vi.mock('@/api/trpc', () => ({
           hasNextPage: false,
           refetch: vi.fn(),
           fetchNextPage: vi.fn(),
-        }),
-      },
-    },
-    aiRouter: {
-      all: {
-        useQuery: () => ({
-          data: mocks.routers,
-          isLoading: false,
-        }),
-      },
-      info: {
-        useQuery: () => ({
-          data: undefined,
-          isLoading: false,
         }),
       },
     },
@@ -254,13 +245,17 @@ describe('AI Models redesigned routes', () => {
         modelId: 'support-chat',
         name: 'Support Chat',
         published: true,
-        routerId: 'router_1',
+        deploymentCount: 3,
+        primaryCount: 2,
+        fallbackCount: 1,
       },
       {
         modelId: 'draft-helper',
         name: 'Draft Helper',
         published: false,
-        routerId: null,
+        deploymentCount: 0,
+        primaryCount: 0,
+        fallbackCount: 0,
       },
     ];
 
@@ -268,8 +263,8 @@ describe('AI Models redesigned routes', () => {
     render(<Component />);
 
     expect(screen.getByText('Support Chat')).toBeInTheDocument();
-    expect(screen.getByText('Primary Router')).toBeInTheDocument();
-    expect(screen.getByText('Direct connection')).toBeInTheDocument();
+    expect(screen.getByText('2 primary · 1 fallback')).toBeInTheDocument();
+    expect(screen.getByText('No deployments')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Search business models'), {
       target: { value: 'draft' },
@@ -341,5 +336,184 @@ describe('AI Models redesigned routes', () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  test('edits multiple deployments with priority, weight, fallback, and reordering without AI Router', async () => {
+    const Component = (ModelDetailRoute as any).component;
+    render(<Component />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit model' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).not.toHaveTextContent('Direct connection');
+    expect(
+      screen.getByRole('button', { name: 'Add deployment' })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add deployment' }));
+
+    const upstreamInputs = screen.getAllByLabelText('Upstream model');
+    expect(upstreamInputs).toHaveLength(2);
+
+    const priorityInputs = screen.getAllByLabelText('Priority tier');
+    const weightInputs = screen.getAllByLabelText('Weight');
+
+    fireEvent.change(priorityInputs[0], { target: { value: '2' } });
+    fireEvent.change(weightInputs[0], { target: { value: '60' } });
+
+    // Remove the empty second deployment and save the updated first deployment
+    const removeButtons = screen.getAllByRole('button', {
+      name: 'Remove deployment',
+    });
+    fireEvent.click(removeButtons[1]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mocks.updateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'workspace_1',
+        modelId: 'support-chat',
+        targets: [
+          expect.objectContaining({
+            gatewayId: 'gw_1',
+            provider: 'openai',
+            upstreamModel: 'gpt-4o-mini',
+            fallback: false,
+            tier: 1,
+            order: 0,
+            weight: 60,
+          }),
+        ],
+      })
+    );
+  });
+
+  test('reorders multiple deployments, toggles fallback, and prevents duplicate targets', async () => {
+    const originalTargets = mocks.modelInfo.targets;
+    mocks.modelInfo = {
+      ...mocks.modelInfo,
+      targets: [
+        {
+          gatewayId: 'gw_1',
+          provider: 'openai',
+          upstreamModel: 'gpt-4o',
+          fallback: false,
+          tier: 0,
+          order: 0,
+          weight: 70,
+        },
+        {
+          gatewayId: 'gw_1',
+          provider: 'openai',
+          upstreamModel: 'gpt-4o-mini',
+          fallback: false,
+          tier: 0,
+          order: 1,
+          weight: 30,
+        },
+      ],
+    };
+    try {
+      const Component = (ModelDetailRoute as any).component;
+      render(<Component />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit model' }));
+      await screen.findByRole('dialog');
+
+      // Move first deployment down so gpt-4o-mini becomes order 0 and gpt-4o becomes order 1
+      const moveDownButtons = screen.getAllByRole('button', {
+        name: 'Move deployment down',
+      });
+      fireEvent.click(moveDownButtons[0]);
+
+      // Toggle second deployment (now gpt-4o) as fallback
+      const fallbackSwitches = screen.getAllByLabelText(
+        'Try as a fallback model'
+      );
+      fireEvent.click(fallbackSwitches[1]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(mocks.updateMutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targets: [
+            expect.objectContaining({
+              gatewayId: 'gw_1',
+              provider: 'openai',
+              upstreamModel: 'gpt-4o-mini',
+              fallback: false,
+              tier: 0,
+              order: 0,
+              weight: 30,
+            }),
+            expect.objectContaining({
+              gatewayId: 'gw_1',
+              provider: 'openai',
+              upstreamModel: 'gpt-4o',
+              fallback: true,
+              tier: 0,
+              order: 1,
+              weight: 70,
+            }),
+          ],
+        })
+      );
+
+      // Duplicate upstream model on the same connection should be blocked before submission
+      mocks.updateMutate.mockClear();
+      const upstreamInputs = screen.getAllByLabelText('Upstream model');
+      fireEvent.change(upstreamInputs[1], {
+        target: { value: 'gpt-4o-mini' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(mocks.updateMutate).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(
+          'Each deployment must use a unique connection, provider, and upstream model.'
+        )
+      ).toBeInTheDocument();
+
+      // Empty weight must fail validation instead of coercing "" to 0
+      fireEvent.change(upstreamInputs[1], {
+        target: { value: 'gpt-4o' },
+      });
+      const weightInputs = screen.getAllByLabelText('Weight');
+      fireEvent.change(weightInputs[0], { target: { value: '' } });
+      fireEvent.submit(weightInputs[0].closest('form')!);
+      expect(mocks.updateMutate).not.toHaveBeenCalled();
+      expect(
+        screen.getByText('Weight must be a whole number between 0 and 100000.')
+      ).toBeInTheDocument();
+    } finally {
+      mocks.modelInfo = { ...mocks.modelInfo, targets: originalTargets };
+    }
+  });
+
+  test('does not require priority or weight on unselected rows in draft mode', async () => {
+    const Component = (ModelsIndexRoute as any).component;
+    render(<Component />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add model' })[0]);
+    await screen.findByRole('dialog');
+
+    expect(screen.getByLabelText('Priority tier')).not.toBeRequired();
+    expect(screen.getByLabelText('Weight')).not.toBeRequired();
+
+    fireEvent.change(screen.getByLabelText('Model ID'), {
+      target: { value: 'draft-empty' },
+    });
+    fireEvent.change(screen.getByLabelText('Display name'), {
+      target: { value: 'Draft Empty' },
+    });
+    fireEvent.change(screen.getByLabelText('Weight'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(mocks.createMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'workspace_1',
+        modelId: 'draft-empty',
+        published: false,
+        targets: [],
+      })
+    );
   });
 });

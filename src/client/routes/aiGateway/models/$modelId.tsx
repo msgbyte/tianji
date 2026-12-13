@@ -9,10 +9,8 @@ import {
   LuChevronRight,
   LuCodeXml,
   LuCopy,
-  LuGitBranch,
   LuInfo,
   LuPencil,
-  LuPlug,
   LuRefreshCw,
   LuTrash,
   LuX,
@@ -80,7 +78,6 @@ function ModelDetails() {
   const key = { workspaceId, modelId };
   const model = trpc.aiModel.info.useQuery(key);
   const connections = trpc.aiModel.connections.useQuery({ workspaceId });
-  const routers = trpc.aiRouter.all.useQuery({ workspaceId });
   const canWrite = useHasWritePermission();
   const canAdmin = useHasAdminPermission();
   const [editing, setEditing] = useState(false);
@@ -96,13 +93,12 @@ function ModelDetails() {
     },
   });
 
-  const routerName = useMemo(() => {
-    if (!model.data?.routerId) return null;
-    return (
-      routers.data?.find((r) => r.id === model.data?.routerId)?.name ??
-      t('AI Router')
-    );
-  }, [model.data?.routerId, routers.data, t]);
+  const tierCount = useMemo(() => {
+    if (!model.data) return 0;
+    return new Set(
+      model.data.targets.map((target) => `${target.fallback}:${target.tier}`)
+    ).size;
+  }, [model.data]);
 
   if (model.isLoading) return <Loading />;
   if (model.isError) return <ErrorTip />;
@@ -210,36 +206,6 @@ function ModelDetails() {
                     value={<ModelStatusPill published={model.data.published} />}
                   />
                   <SummaryItem
-                    label={t('Routing')}
-                    value={
-                      model.data.routerId ? (
-                        <Link
-                          className="text-foreground inline-flex items-center gap-1 hover:underline"
-                          to="/aiRouter/$routerId"
-                          params={{ routerId: model.data.routerId }}
-                        >
-                          <LuGitBranch
-                            className="text-muted-foreground h-3.5 w-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{routerName}</span>
-                          <LuArrowUpRight
-                            className="text-muted-foreground h-3.5 w-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                        </Link>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5">
-                          <LuPlug
-                            className="text-muted-foreground h-3.5 w-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                          {t('Direct connection')}
-                        </span>
-                      )
-                    }
-                  />
-                  <SummaryItem
                     label={t('Deployments')}
                     value={
                       <span className="tabular-nums">
@@ -252,6 +218,10 @@ function ModelDetails() {
                         )}
                       </span>
                     }
+                  />
+                  <SummaryItem
+                    label={t('Priority tiers')}
+                    value={<span className="tabular-nums">{tierCount}</span>}
                   />
                   <SummaryItem
                     label={t('Daily spend alert (USD, UTC)')}

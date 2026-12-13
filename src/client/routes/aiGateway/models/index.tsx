@@ -6,7 +6,6 @@ import {
   LuBoxes,
   LuChevronRight,
   LuExternalLink,
-  LuGitBranch,
   LuHistory,
   LuInfo,
   LuPlug,
@@ -65,7 +64,6 @@ function Models() {
 
   const models = trpc.aiModel.list.useQuery({ workspaceId });
   const connections = trpc.aiModel.connections.useQuery({ workspaceId });
-  const routers = trpc.aiRouter.all.useQuery({ workspaceId });
 
   const [activeTab, setActiveTab] = useState<'models' | 'connections'>(
     'models'
@@ -78,11 +76,6 @@ function Models() {
   const modelList = models.data ?? [];
   const connectionList = connections.data?.items ?? [];
 
-  const routerNameById = useMemo(
-    () => new Map((routers.data ?? []).map((r) => [r.id, r.name])),
-    [routers.data]
-  );
-
   const publishedCount = useMemo(
     () => modelList.filter((m) => m.published).length,
     [modelList]
@@ -92,15 +85,10 @@ function Models() {
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
     if (!q) return modelList;
-    return modelList.filter((model) => {
-      const routerName = model.routerId
-        ? (routerNameById.get(model.routerId) ?? '')
-        : '';
-      return `${model.name} ${model.modelId} ${routerName}`
-        .toLowerCase()
-        .includes(q);
-    });
-  }, [modelList, modelSearch, routerNameById]);
+    return modelList.filter((model) =>
+      `${model.name} ${model.modelId}`.toLowerCase().includes(q)
+    );
+  }, [modelList, modelSearch]);
 
   const filteredConnections = useMemo(() => {
     const q = connectionSearch.trim().toLowerCase();
@@ -119,7 +107,7 @@ function Models() {
           backTo="/aiGateway"
           title={t('Models')}
           desc={t(
-            'Expose stable business model IDs backed by your provider connections and AI routers.'
+            'Expose stable business model IDs backed by your provider connections with priority and weighted routing.'
           )}
           actions={
             <div className="flex flex-wrap items-center gap-2">
@@ -225,7 +213,7 @@ function Models() {
                   </h2>
                   <p className="text-muted-foreground mt-2 max-w-md text-sm leading-relaxed">
                     {t(
-                      'Create a business model to expose a stable model ID backed by your provider connections or AI routers.'
+                      'Create a business model to expose a stable model ID backed by one or more provider deployments.'
                     )}
                   </p>
                   <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
@@ -276,72 +264,72 @@ function Models() {
                       <TableHeader>
                         <TableRow>
                           <TableHead>{t('Model')}</TableHead>
-                          <TableHead>{t('Routing')}</TableHead>
+                          <TableHead>{t('Deployments')}</TableHead>
                           <TableHead>{t('Status')}</TableHead>
                           <TableHead className="w-10" />
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {filteredModels.map((model) => {
-                          const routerName = model.routerId
-                            ? (routerNameById.get(model.routerId) ??
-                              t('AI Router'))
-                            : null;
-                          return (
-                            <TableRow
-                              key={model.modelId}
-                              onClick={() =>
-                                navigate({
-                                  to: '/aiGateway/models/$modelId',
-                                  params: { modelId: model.modelId },
-                                })
-                              }
-                            >
-                              <TableCell className="min-w-52 py-3.5">
-                                <Link
-                                  to="/aiGateway/models/$modelId"
-                                  params={{ modelId: model.modelId }}
-                                  className="focus-visible:ring-ring inline-block max-w-xs truncate rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2"
-                                >
-                                  {model.name}
-                                </Link>
-                                <div className="text-muted-foreground mt-0.5 max-w-xs truncate font-mono text-xs">
-                                  {model.modelId}
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                {routerName ? (
-                                  <span className="text-foreground inline-flex items-center gap-1.5 text-xs">
-                                    <LuGitBranch
-                                      className="text-muted-foreground h-3.5 w-3.5 shrink-0"
-                                      aria-hidden="true"
-                                    />
-                                    <span className="max-w-48 truncate">
-                                      {routerName}
-                                    </span>
+                        {filteredModels.map((model) => (
+                          <TableRow
+                            key={model.modelId}
+                            onClick={() =>
+                              navigate({
+                                to: '/aiGateway/models/$modelId',
+                                params: { modelId: model.modelId },
+                              })
+                            }
+                          >
+                            <TableCell className="min-w-52 py-3.5">
+                              <Link
+                                to="/aiGateway/models/$modelId"
+                                params={{ modelId: model.modelId }}
+                                className="focus-visible:ring-ring inline-block max-w-xs truncate rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2"
+                              >
+                                {model.name}
+                              </Link>
+                              <div className="text-muted-foreground mt-0.5 max-w-xs truncate font-mono text-xs">
+                                {model.modelId}
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              {model.deploymentCount === 0 ? (
+                                <span className="text-muted-foreground text-xs">
+                                  {t('No deployments')}
+                                </span>
+                              ) : (
+                                <span className="text-foreground inline-flex items-center gap-1.5 text-xs tabular-nums">
+                                  <LuBoxes
+                                    className="text-muted-foreground h-3.5 w-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {model.primaryCount > 0 &&
+                                      t('{{num}} primary', {
+                                        num: model.primaryCount,
+                                      })}
+                                    {model.primaryCount > 0 &&
+                                      model.fallbackCount > 0 &&
+                                      ' · '}
+                                    {model.fallbackCount > 0 &&
+                                      t('{{num}} fallback', {
+                                        num: model.fallbackCount,
+                                      })}
                                   </span>
-                                ) : (
-                                  <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
-                                    <LuPlug
-                                      className="h-3.5 w-3.5 shrink-0"
-                                      aria-hidden="true"
-                                    />
-                                    {t('Direct connection')}
-                                  </span>
-                                )}
-                              </TableCell>
-                              <TableCell>
-                                <ModelStatusPill published={model.published} />
-                              </TableCell>
-                              <TableCell className="text-muted-foreground text-right">
-                                <LuChevronRight
-                                  className="ml-auto h-4 w-4"
-                                  aria-hidden="true"
-                                />
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              <ModelStatusPill published={model.published} />
+                            </TableCell>
+                            <TableCell className="text-muted-foreground text-right">
+                              <LuChevronRight
+                                className="ml-auto h-4 w-4"
+                                aria-hidden="true"
+                              />
+                            </TableCell>
+                          </TableRow>
+                        ))}
                         {filteredModels.length === 0 && (
                           <TableRow>
                             <TableCell
@@ -385,7 +373,7 @@ function Models() {
                   </h2>
                   <p className="text-muted-foreground mt-2 max-w-md text-sm leading-relaxed">
                     {t(
-                      'Add a provider connection with an API key so business models and routers can forward requests upstream.'
+                      'Add a provider connection with an API key so business models can forward requests upstream.'
                     )}
                   </p>
                   {canWrite && (

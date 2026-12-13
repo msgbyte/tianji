@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from '@i18next-toolkit/react';
 import {
+  LuArrowDown,
+  LuArrowUp,
   LuCircleAlert,
-  LuGitBranch,
   LuPlus,
   LuTrash,
 } from 'react-icons/lu';
@@ -12,10 +13,7 @@ import {
   defaultErrorHandler,
   trpc,
 } from '@/api/trpc';
-import {
-  formatAIModelProvider,
-  ProviderBadge,
-} from '@/components/aiGateway/AIModelBadges';
+import { formatAIModelProvider } from '@/components/aiGateway/AIModelBadges';
 import { NotificationPickerV2 } from '@/components/notification/NotificationPickerV2';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -44,15 +42,30 @@ type Model = NonNullable<AppRouterOutput['aiModel']['info']>;
 type Target = AppRouterInput['aiModel']['create']['targets'][number];
 type Connections = AppRouterOutput['aiModel']['connections'];
 
-const DIRECT_CONNECTION_VALUE = '__direct__';
-const UNSELECTED_CONNECTION_VALUE = '__none__';
-
-const emptyTarget: Target = {
-  provider: 'openai',
-  gatewayId: '',
-  upstreamModel: '',
-  fallback: false,
+type TargetDraft = {
+  id: number;
+  provider: Target['provider'];
+  gatewayId: string;
+  upstreamModel: string;
+  fallback: boolean;
+  priority: string;
+  weight: string;
 };
+
+const UNSELECTED_CONNECTION_VALUE = '__none__';
+const MAX_TARGETS = 100;
+
+function createEmptyTarget(id: number): TargetDraft {
+  return {
+    id,
+    provider: 'openai',
+    gatewayId: '',
+    upstreamModel: '',
+    fallback: false,
+    priority: '1',
+    weight: '100',
+  };
+}
 
 export function AIModelEditor({
   model,
@@ -67,25 +80,28 @@ export function AIModelEditor({
 }) {
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
+  const nextIdRef = useRef((model?.targets.length ?? 1) + 1);
   const [modelId, setModelId] = useState(model?.modelId ?? '');
   const [name, setName] = useState(model?.name ?? '');
   const [published, setPublished] = useState(model?.published ?? false);
-  const [routerId, setRouterId] = useState(model?.routerId ?? '');
-  const [targets, setTargets] = useState<Target[]>(
-    model?.targets.map((row) => ({
-      ...row,
-      provider: connections.providers.find((p) => p === row.provider)!,
-    })) ?? [emptyTarget]
+  const [targets, setTargets] = useState<TargetDraft[]>(() =>
+    model?.targets.length
+      ? model.targets.map((row, index) => ({
+          id: index + 1,
+          gatewayId: row.gatewayId,
+          provider:
+            connections.providers.find((p) => p === row.provider) ?? 'openai',
+          upstreamModel: row.upstreamModel,
+          fallback: row.fallback,
+          priority: String(row.tier + 1),
+          weight: String(row.weight),
+        }))
+      : [createEmptyTarget(1)]
   );
   const [threshold, setThreshold] = useState(model?.dailyThreshold ?? '');
   const [channel, setChannel] = useState(model?.notificationId ?? '');
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const routers = trpc.aiRouter.all.useQuery({ workspaceId });
-  const router = trpc.aiRouter.info.useQuery(
-    { workspaceId, routerId },
-    { enabled: !!routerId }
-  );
   const utils = trpc.useUtils();
   const options = {
     onError: defaultErrorHandler,
@@ -102,11 +118,22 @@ export function AIModelEditor({
   const update = trpc.aiModel.update.useMutation(options);
   const mutation = model ? update : create;
 
-  function patch(index: number, data: Partial<Target>) {
+  function patch(index: number, data: Partial<TargetDraft>) {
     setValidationError(null);
     setTargets((rows) =>
       rows.map((row, i) => (i === index ? { ...row, ...data } : row))
     );
+  }
+
+  function moveTarget(from: number, to: number) {
+    if (to < 0 || to >= targets.length) return;
+    setValidationError(null);
+    setTargets((rows) => {
+      const next = [...rows];
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item);
+      return next;
+    });
   }
 
   return (
@@ -116,7 +143,7 @@ export function AIModelEditor({
           <DialogTitle>{model ? t('Edit model') : t('Add model')}</DialogTitle>
           <DialogDescription>
             {t(
-              'Configure the business model identifier, upstream routing deployments, and spend alerts.'
+              'Configure the business model identifier, upstream deployments, priority routing, and spend alerts.'
             )}
           </DialogDescription>
         </DialogHeader>
@@ -135,28 +162,84 @@ export function AIModelEditor({
               );
               return;
             }
-            const configuredTargets = targets
-              .filter((row) => row.gatewayId)
-              .map((row) => ({
-                ...row,
-                upstreamModel: row.upstreamModel.trim(),
-              }));
+            const activeRows = targets.filter((row) => row.gatewayId);
             if (
-              configuredTargets.some((row) => !row.upstreamModel) ||
-              (published && configuredTargets.length === 0)
+              activeRows.some((row) => !row.upstreamModel.trim()) ||
+              (published && activeRows.length === 0)
             ) {
               setValidationError(
                 t('Configure an upstream model for every deployment.')
               );
               return;
             }
+            if (published && !activeRows.some((row) => !row.fallback)) {
+              setValidationError(
+                t('Configure at least one primary deployment before publishing.')
+              );
+              return;
+            }
+
+            const configuredTargets: Target[] = [];
+            const seenKeys = new Set<string>();
+            for (const [order, row] of activeRows.entries()) {
+              const priorityText = row.priority.trim();
+              const priorityNum = Number(priorityText);
+              if (
+                !priorityText ||
+                !Number.isInteger(priorityNum) ||
+                priorityNum < 1 ||
+                priorityNum > 101
+              ) {
+                setValidationError(
+                  t('Priority tier must be a whole number between 1 and 101.')
+                );
+                return;
+              }
+              const weightText = row.weight.trim();
+              const weightNum = Number(weightText);
+              if (
+                !weightText ||
+                !Number.isInteger(weightNum) ||
+                weightNum < 0 ||
+                weightNum > 100000
+              ) {
+                setValidationError(
+                  t('Weight must be a whole number between 0 and 100000.')
+                );
+                return;
+              }
+              const upstreamModel = row.upstreamModel.trim();
+              const dedupeKey = JSON.stringify([
+                row.gatewayId,
+                row.provider,
+                upstreamModel,
+              ]);
+              if (seenKeys.has(dedupeKey)) {
+                setValidationError(
+                  t(
+                    'Each deployment must use a unique connection, provider, and upstream model.'
+                  )
+                );
+                return;
+              }
+              seenKeys.add(dedupeKey);
+              configuredTargets.push({
+                gatewayId: row.gatewayId,
+                provider: row.provider,
+                upstreamModel,
+                fallback: row.fallback,
+                tier: priorityNum - 1,
+                order,
+                weight: weightNum,
+              });
+            }
+
             setValidationError(null);
             mutation.mutate({
               workspaceId,
               modelId,
               name: name.trim(),
               published,
-              routerId: routerId || null,
               targets: configuredTargets,
               dailyThreshold: threshold ? Number(threshold) : null,
               notificationId: threshold && channel ? channel : null,
@@ -199,99 +282,35 @@ export function AIModelEditor({
               </div>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="ai-model-routing">{t('Routing')}</Label>
-              <Select
-                value={routerId || DIRECT_CONNECTION_VALUE}
-                onValueChange={(value) => {
-                  const nextRouterId =
-                    value === DIRECT_CONNECTION_VALUE ? '' : value;
-                  setValidationError(null);
-                  setRouterId(nextRouterId);
-                  if (!nextRouterId) {
-                    setTargets((rows) => [
-                      {
-                        ...(rows.find((row) => !row.fallback) ??
-                          rows[0] ??
-                          emptyTarget),
-                        fallback: false,
-                      },
-                    ]);
-                  }
-                }}
-              >
-                <SelectTrigger id="ai-model-routing">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={DIRECT_CONNECTION_VALUE}>
-                    {t('Direct connection')}
-                  </SelectItem>
-                  {routers.data?.map((r) => (
-                    <SelectItem key={r.id} value={r.id}>
-                      {r.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {routerId && router.data && (
-                <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
-                  <div className="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
-                    <LuGitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{t('Router tiers preview')}</span>
-                  </div>
-                  <ul className="space-y-1.5 text-xs">
-                    {router.data.tiers.flatMap((tier) =>
-                      tier.nodes.map((node) => (
-                        <li
-                          key={node.id}
-                          className="flex flex-wrap items-center gap-1.5"
-                        >
-                          <span className="text-muted-foreground font-medium">
-                            {t('Tier {{num}}', { num: tier.order + 1 })}
-                          </span>
-                          <span className="text-muted-foreground">·</span>
-                          <span className="font-medium">
-                            {node.gateway.name}
-                          </span>
-                          <ProviderBadge provider={node.provider} />
-                          <span className="text-muted-foreground font-mono">
-                            {node.modelOverride || t('Binding deployment')}
-                          </span>
-                          {(!node.enabled || !router.data?.enabled) && (
-                            <Badge
-                              variant="secondary"
-                              className="px-1.5 py-0 text-[10px] font-normal"
-                            >
-                              {t('Disabled')}
-                            </Badge>
-                          )}
-                        </li>
-                      ))
-                    )}
-                  </ul>
-                </div>
-              )}
-            </div>
-
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <Label>{t('Deployments')}</Label>
-                {(routerId || !targets.length) && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Label>{t('Deployments')}</Label>
+                    <span className="text-muted-foreground rounded border px-1.5 py-0.5 text-xs tabular-nums">
+                      {targets.length}
+                    </span>
+                  </div>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     Icon={LuPlus}
+                    disabled={targets.length >= MAX_TARGETS}
                     onClick={() => {
                       setValidationError(null);
-                      setTargets((rows) => [...rows, emptyTarget]);
+                      const nextId = nextIdRef.current++;
+                      setTargets((rows) => [...rows, createEmptyTarget(nextId)]);
                     }}
                   >
                     {t('Add deployment')}
                   </Button>
-                )}
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  {t(
+                    'Deployments with the same priority share traffic by weight. Lower priority numbers run first, and fallback models run after all primary deployments fail or cool down.'
+                  )}
+                </p>
               </div>
 
               <div className="space-y-3">
@@ -304,14 +323,18 @@ export function AIModelEditor({
                       !selectedConnection?.provider ||
                       selectedConnection.provider === p
                   );
+                  const priorityDisplay = Math.max(
+                    1,
+                    Number.parseInt(row.priority, 10) || 1
+                  );
 
                   return (
                     <div
-                      key={i}
+                      key={row.id}
                       className="bg-card overflow-hidden rounded-lg border"
                     >
                       <div className="bg-muted/30 flex items-center justify-between gap-2 border-b px-3.5 py-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-semibold">
                             {t('Deployment {{num}}', { num: i + 1 })}
                           </span>
@@ -323,30 +346,60 @@ export function AIModelEditor({
                               ? t('Fallback model')
                               : t('Primary model')}
                           </Badge>
+                          <Badge
+                            variant="outline"
+                            className="px-1.5 py-0 text-[10px] font-normal tabular-nums"
+                          >
+                            {t('Priority {{num}}', { num: priorityDisplay })}
+                          </Badge>
                         </div>
 
-                        {targets.length > 1 && (
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            Icon={LuTrash}
-                            aria-label={t('Remove deployment')}
-                            title={t('Remove deployment')}
-                            onClick={() => {
-                              setValidationError(null);
-                              setTargets((rows) =>
-                                rows.filter((_, j) => j !== i)
-                              );
-                            }}
-                          />
-                        )}
+                        <div className="flex items-center gap-1">
+                          {targets.length > 1 && (
+                            <>
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                Icon={LuArrowUp}
+                                disabled={i === 0}
+                                aria-label={t('Move deployment up')}
+                                title={t('Move deployment up')}
+                                onClick={() => moveTarget(i, i - 1)}
+                              />
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                Icon={LuArrowDown}
+                                disabled={i === targets.length - 1}
+                                aria-label={t('Move deployment down')}
+                                title={t('Move deployment down')}
+                                onClick={() => moveTarget(i, i + 1)}
+                              />
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                Icon={LuTrash}
+                                aria-label={t('Remove deployment')}
+                                title={t('Remove deployment')}
+                                onClick={() => {
+                                  setValidationError(null);
+                                  setTargets((rows) =>
+                                    rows.filter((_, j) => j !== i)
+                                  );
+                                }}
+                              />
+                            </>
+                          )}
+                        </div>
                       </div>
 
                       <div className="space-y-3 p-3.5">
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="space-y-1.5">
-                            <Label htmlFor={`deployment-connection-${i}`}>
+                            <Label htmlFor={`deployment-connection-${row.id}`}>
                               {t('Connection')}
                             </Label>
                             <Select
@@ -372,7 +425,9 @@ export function AIModelEditor({
                                 });
                               }}
                             >
-                              <SelectTrigger id={`deployment-connection-${i}`}>
+                              <SelectTrigger
+                                id={`deployment-connection-${row.id}`}
+                              >
                                 <SelectValue
                                   placeholder={t('Select connection')}
                                 />
@@ -393,7 +448,7 @@ export function AIModelEditor({
                           </div>
 
                           <div className="space-y-1.5">
-                            <Label htmlFor={`deployment-provider-${i}`}>
+                            <Label htmlFor={`deployment-provider-${row.id}`}>
                               {t('Provider')}
                             </Label>
                             <Select
@@ -407,7 +462,9 @@ export function AIModelEditor({
                                 }
                               }}
                             >
-                              <SelectTrigger id={`deployment-provider-${i}`}>
+                              <SelectTrigger
+                                id={`deployment-provider-${row.id}`}
+                              >
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
@@ -422,11 +479,11 @@ export function AIModelEditor({
                         </div>
 
                         <div className="space-y-1.5">
-                          <Label htmlFor={`deployment-upstream-${i}`}>
+                          <Label htmlFor={`deployment-upstream-${row.id}`}>
                             {t('Upstream model')}
                           </Label>
                           <Input
-                            id={`deployment-upstream-${i}`}
+                            id={`deployment-upstream-${row.id}`}
                             required={published || !!row.gatewayId}
                             maxLength={256}
                             placeholder="gpt-4o-mini"
@@ -438,30 +495,72 @@ export function AIModelEditor({
                           />
                         </div>
 
-                        {routerId && (
-                          <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
-                            <div className="space-y-0.5">
-                              <Label
-                                htmlFor={`deployment-fallback-${i}`}
-                                className="text-xs font-medium"
-                              >
-                                {t('Try as a fallback model')}
-                              </Label>
-                              <p className="text-muted-foreground text-xs">
-                                {t(
-                                  'Only used after primary deployments fail or cool down.'
-                                )}
-                              </p>
-                            </div>
-                            <Switch
-                              id={`deployment-fallback-${i}`}
-                              checked={row.fallback}
-                              onCheckedChange={(checked) =>
-                                patch(i, { fallback: checked })
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="space-y-1.5">
+                            <Label htmlFor={`deployment-priority-${row.id}`}>
+                              {t('Priority tier')}
+                            </Label>
+                            <Input
+                              id={`deployment-priority-${row.id}`}
+                              type="number"
+                              min="1"
+                              max="101"
+                              step="1"
+                              required={published || !!row.gatewayId}
+                              value={row.priority}
+                              onChange={(e) =>
+                                patch(i, { priority: e.target.value })
                               }
                             />
+                            <p className="text-muted-foreground text-xs">
+                              {t('Lower numbers are tried first.')}
+                            </p>
                           </div>
-                        )}
+
+                          <div className="space-y-1.5">
+                            <Label htmlFor={`deployment-weight-${row.id}`}>
+                              {t('Weight')}
+                            </Label>
+                            <Input
+                              id={`deployment-weight-${row.id}`}
+                              type="number"
+                              min="0"
+                              max="100000"
+                              step="1"
+                              required={published || !!row.gatewayId}
+                              value={row.weight}
+                              onChange={(e) =>
+                                patch(i, { weight: e.target.value })
+                              }
+                            />
+                            <p className="text-muted-foreground text-xs">
+                              {t('Relative traffic share within the same priority.')}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+                          <div className="space-y-0.5">
+                            <Label
+                              htmlFor={`deployment-fallback-${row.id}`}
+                              className="text-xs font-medium"
+                            >
+                              {t('Try as a fallback model')}
+                            </Label>
+                            <p className="text-muted-foreground text-xs">
+                              {t(
+                                'Only used after primary deployments fail or cool down.'
+                              )}
+                            </p>
+                          </div>
+                          <Switch
+                            id={`deployment-fallback-${row.id}`}
+                            checked={row.fallback}
+                            onCheckedChange={(checked) =>
+                              patch(i, { fallback: checked })
+                            }
+                          />
+                        </div>
                       </div>
                     </div>
                   );

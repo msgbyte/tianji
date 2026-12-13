@@ -3,7 +3,6 @@ import { AppRouterOutput, defaultErrorHandler, trpc } from '@/api/trpc';
 import { AIRouterLogTable } from '@/components/aiRouter/AIRouterLogTable';
 import { AIRouterRouteEditor } from '@/components/aiRouter/AIRouterRouteEditor';
 import { AIRouterUsageBtn } from '@/components/aiRouter/AIRouterUsageBtn';
-import { AlphaContainer } from '@/components/AlphaContainer';
 import { AlertConfirm } from '@/components/AlertConfirm';
 import { CommonHeader } from '@/components/CommonHeader';
 import { CommonWrapper } from '@/components/CommonWrapper';
@@ -20,11 +19,10 @@ import {
 } from '@/store/user';
 import { routeAuthBeforeLoad } from '@/utils/route';
 import { useTranslation } from '@i18next-toolkit/react';
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { message } from 'antd';
 import dayjs from 'dayjs';
-import { LuChevronRight, LuPencil, LuTrash } from 'react-icons/lu';
-import { ModelStatusPill } from '@/components/aiGateway/AIModelBadges';
+import { LuPencil, LuTrash } from 'react-icons/lu';
 
 export const Route = createFileRoute('/aiRouter/$routerId/')({
   beforeLoad: routeAuthBeforeLoad,
@@ -149,9 +147,6 @@ function PageComponent() {
           >
             <div className="h-full overflow-auto">
               <Overview router={router} />
-              <AlphaContainer>
-                <BoundModels routerId={routerId} />
-              </AlphaContainer>
             </div>
           </TabsContent>
 
@@ -318,46 +313,5 @@ function SummaryItem({
       <div className="text-muted-foreground text-xs">{label}</div>
       <div className="mt-1 truncate text-sm font-medium">{value}</div>
     </div>
-  );
-}
-
-function BoundModels({ routerId }: { routerId: string }) {
-  const { t } = useTranslation();
-  const workspaceId = useCurrentWorkspaceId();
-  const { data } = trpc.aiModel.list.useQuery({ workspaceId, routerId });
-  if (!data?.length) return null;
-  return (
-    <section className="mt-3 overflow-hidden rounded-md border">
-      <div className="bg-muted/30 flex items-center justify-between border-b px-3 py-2 text-sm font-semibold">
-        <span>{t('Bound business models')}</span>
-        <span className="text-muted-foreground rounded border px-1.5 py-0.5 text-xs font-normal tabular-nums">
-          {data.length}
-        </span>
-      </div>
-      <div className="divide-y">
-        {data.map((model) => (
-          <Link
-            key={model.modelId}
-            to="/aiGateway/models/$modelId"
-            params={{ modelId: model.modelId }}
-            className="hover:bg-muted/50 flex items-center justify-between gap-3 px-3 py-2.5 text-sm transition-colors"
-          >
-            <div className="min-w-0">
-              <div className="truncate font-medium">{model.name}</div>
-              <div className="text-muted-foreground truncate font-mono text-xs">
-                {model.modelId}
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <ModelStatusPill published={model.published} />
-              <LuChevronRight
-                className="text-muted-foreground h-4 w-4"
-                aria-hidden="true"
-              />
-            </div>
-          </Link>
-        ))}
-      </div>
-    </section>
   );
 }

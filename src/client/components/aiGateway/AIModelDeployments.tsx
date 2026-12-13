@@ -46,6 +46,18 @@ export function AIModelDeployments({
     );
   }
 
+  const groupTotals = new Map<string, { num: number; totalWeight: number }>();
+  for (const target of targets) {
+    const groupKey = `${target.fallback}:${target.tier}`;
+    const existing = groupTotals.get(groupKey);
+    if (existing) {
+      existing.num += 1;
+      existing.totalWeight += target.weight;
+    } else {
+      groupTotals.set(groupKey, { num: 1, totalWeight: target.weight });
+    }
+  }
+
   return (
     <div className="space-y-3">
       <ul
@@ -64,6 +76,11 @@ export function AIModelDeployments({
           const gatewayName =
             connections?.items.find((g) => g.id === target.gatewayId)?.name ??
             target.gatewayId;
+          const group = groupTotals.get(`${target.fallback}:${target.tier}`);
+          const sharePct =
+            group && group.num > 1 && group.totalWeight > 0
+              ? Math.round((target.weight / group.totalWeight) * 100)
+              : null;
 
           return (
             <li
@@ -84,6 +101,17 @@ export function AIModelDeployments({
                     className="font-normal"
                   >
                     {target.fallback ? t('Fallback model') : t('Primary model')}
+                  </Badge>
+                  <Badge variant="outline" className="font-normal tabular-nums">
+                    {t('Priority {{num}}', { num: target.tier + 1 })}
+                  </Badge>
+                  <Badge variant="outline" className="font-normal tabular-nums">
+                    {sharePct != null
+                      ? t('Weight {{num}} ({{pct}}%)', {
+                          num: target.weight,
+                          pct: sharePct,
+                        })
+                      : t('Weight {{num}}', { num: target.weight })}
                   </Badge>
                   <ProviderBadge provider={target.provider} />
                 </div>
@@ -109,14 +137,6 @@ export function AIModelDeployments({
                         className="bg-muted/30 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs"
                       >
                         <div className="flex flex-wrap items-center gap-2">
-                          {node.tierOrder !== null && (
-                            <span className="text-foreground font-medium">
-                              {t('Tier {{tier}}, node {{num}}', {
-                                tier: node.tierOrder + 1,
-                                num: node.nodeOrder + 1,
-                              })}
-                            </span>
-                          )}
                           <span className="text-muted-foreground">
                             {t('Circuit breaker')}
                           </span>
