@@ -168,6 +168,48 @@ describe('acceptInvitation', () => {
     });
   });
 
+  test('captures expiry cutoff after invitation lookup so expiration during lookup is rejected', async () => {
+    vi.useFakeTimers();
+    try {
+      const startTime = new Date('2026-06-01T00:00:00.000Z');
+      vi.setSystemTime(startTime);
+
+      const expiresAt = new Date('2026-06-01T00:00:00.500Z');
+      mocks.txInvitationFindUnique.mockImplementationOnce(async () => {
+        vi.advanceTimersByTime(1_000);
+        return {
+          id: 'inv-crossing',
+          token: 'token-crossing',
+          workspaceId: 'ws-1',
+          role: ROLES.admin,
+          status: 'pending',
+          expiresAt,
+        };
+      });
+
+      await expect(
+        acceptInvitation('token-crossing', 'user-crossing')
+      ).rejects.toThrow('Failed to accept invitation: Invitation has expired');
+
+      expect(mocks.txInvitationUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.txUserUpdate).not.toHaveBeenCalled();
+      expect(mocks.topLevelUpdateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'inv-crossing',
+          status: 'pending',
+          expiresAt: {
+            lte: new Date('2026-06-01T00:00:01.000Z'),
+          },
+        },
+        data: {
+          status: 'expired',
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('aborts when conditional claim returns count 0 due to concurrent consumption', async () => {
     mocks.txInvitationFindUnique.mockResolvedValue({
       id: 'inv-4',

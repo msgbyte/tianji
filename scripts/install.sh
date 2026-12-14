@@ -137,8 +137,12 @@ function install_client() {
   echo -e "${Info} Downloading ${arch} binary file..."
   mkdir -p /usr/local/tianji/reporter/
   cd /tmp
-  wget "https://github.com/msgbyte/tianji/releases/latest/download/tianji-reporter-linux-${arch}" -O tianji-reporter-linux-${arch}
-  mv tianji-reporter-linux-${arch} /usr/local/tianji/reporter/tianji-reporter
+  if ! wget "https://github.com/msgbyte/tianji/releases/latest/download/tianji-reporter-linux-${arch}" -O "tianji-reporter-linux-${arch}"; then
+    rm -f "tianji-reporter-linux-${arch}"
+    echo -e "${Error} Failed to download tianji-reporter binary!"
+    exit 1
+  fi
+  mv "tianji-reporter-linux-${arch}" /usr/local/tianji/reporter/tianji-reporter
   chmod +x /usr/local/tianji/reporter/tianji-reporter
   enable_service
 }

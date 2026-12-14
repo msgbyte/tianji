@@ -115,7 +115,6 @@ export async function sendInvitationEmail(
  */
 export async function acceptInvitation(token: string, userId: string) {
   try {
-    const now = new Date();
     const result = await prisma.$transaction(async (tx) => {
       const invitation = await tx.workspaceInvitation.findUnique({
         where: {
@@ -131,10 +130,12 @@ export async function acceptInvitation(token: string, userId: string) {
         throw new Error('Invitation has been processed');
       }
 
+      const now = new Date();
       if (invitation.expiresAt <= now) {
         return {
           expired: true as const,
           invitationId: invitation.id,
+          checkedAt: now,
         };
       }
 
@@ -176,7 +177,7 @@ export async function acceptInvitation(token: string, userId: string) {
           id: result.invitationId,
           status: 'pending',
           expiresAt: {
-            lte: now,
+            lte: result.checkedAt,
           },
         },
         data: {

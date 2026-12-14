@@ -216,7 +216,8 @@ describe('GET /:workspaceId/install.sh', () => {
       'pacman -Syu --noconfirm wget curl ca-certificates'
     );
     expect(response.text).toContain(
-      'wget "https://github.com/msgbyte/tianji/releases/latest/download/tianji-reporter-linux-${arch}"'
+      'if ! wget "https://github.com/msgbyte/tianji/releases/latest/download/tianji-reporter-linux-${arch}" -O "tianji-reporter-linux-${arch}"; then'
     );
+    expect(response.text).toContain('rm -f "tianji-reporter-linux-${arch}"');
   });
 });
