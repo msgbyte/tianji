@@ -609,11 +609,10 @@ export const workspaceRouter = router({
         content: `Member(${userId}) role changed to ${role} by ${String(ctx.user.username)}(${ctx.user.id})`,
       });
     }),
-  getUserWorkspaceRole: publicProcedure
+  getUserWorkspaceRole: workspaceProcedure
     .input(
       z.object({
         userId: z.string(),
-        workspaceId: z.string(),
       })
     )
     .output(z.string().nullable())
