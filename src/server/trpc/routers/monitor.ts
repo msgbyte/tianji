@@ -1,13 +1,19 @@
 import {
+  Context,
   OpenApiMetaInfo,
   publicProcedure,
+  resolveAuthUser,
   router,
   workspaceAdminProcedure,
   workspaceProcedure,
   workspaceWriteProcedure,
 } from '../trpc.js';
 import { TRPCError } from '@trpc/server';
-import { ROLES, resolveScopedWorkspaceRole } from '@tianji/shared';
+import {
+  ROLES,
+  isApiKeyWorkspaceAuthorized,
+  resolveScopedWorkspaceRole,
+} from '@tianji/shared';
 import { prisma } from '../../model/_client.js';
 import { getWorkspaceUser } from '../../model/workspace.js';
 import { z } from 'zod';
@@ -43,6 +49,125 @@ const SENSITIVE_MONITOR_KEY_PATTERN =
 
 function canViewMonitorSecrets(role?: string): boolean {
   return role === ROLES.owner || role === ROLES.admin || role === ROLES.write;
+}
+
+function extractStatusPageMonitorIds(page: {
+  body?: unknown;
+  monitorList?: unknown;
+}): Set<string> {
+  const monitorIds = new Set<string>();
+
+  if (Array.isArray(page.monitorList)) {
+    for (const item of page.monitorList) {
+      if (typeof item === 'string' && item) {
+        monitorIds.add(item);
+      } else if (
+        item &&
+        typeof item === 'object' &&
+        !Array.isArray(item) &&
+        typeof (item as { id?: unknown }).id === 'string' &&
+        (item as { id: string }).id
+      ) {
+        monitorIds.add((item as { id: string }).id);
+      }
+    }
+  }
+
+  if (page.body && typeof page.body === 'object' && !Array.isArray(page.body)) {
+    const groups = (page.body as { groups?: unknown }).groups;
+    if (Array.isArray(groups)) {
+      for (const group of groups) {
+        if (!group || typeof group !== 'object' || Array.isArray(group)) {
+          continue;
+        }
+        const children = (group as { children?: unknown }).children;
+        if (!Array.isArray(children)) {
+          continue;
+        }
+        for (const item of children) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            continue;
+          }
+          const { id, type } = item as { id?: unknown; type?: unknown };
+          if (type === 'monitor' && typeof id === 'string' && id) {
+            monitorIds.add(id);
+          }
+        }
+      }
+    }
+  }
+
+  return monitorIds;
+}
+
+async function isMonitorPublishedInWorkspace(
+  workspaceId: string,
+  monitorId: string
+): Promise<boolean> {
+  const statusPages = await prisma.monitorStatusPage.findMany({
+    where: {
+      workspaceId,
+    },
+    select: {
+      body: true,
+      monitorList: true,
+    },
+  });
+
+  return statusPages.some((page) =>
+    extractStatusPageMonitorIds(page).has(monitorId)
+  );
+}
+
+async function assertMonitorReadAccess(
+  ctx: Context,
+  workspaceId: string,
+  monitorId: string
+): Promise<void> {
+  const user = await resolveAuthUser(ctx);
+  let isWorkspaceMember = false;
+
+  if (user?.id && isApiKeyWorkspaceAuthorized(workspaceId, user)) {
+    const workspaceUser = await getWorkspaceUser(workspaceId, user.id);
+    if (workspaceUser) {
+      isWorkspaceMember = true;
+    }
+  }
+
+  const monitor = await prisma.monitor.findUnique({
+    where: {
+      id: monitorId,
+      workspaceId,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (isWorkspaceMember) {
+    if (!monitor) {
+      throw new TRPCError({
+        code: 'NOT_FOUND',
+        message: 'Monitor not found',
+      });
+    }
+    return;
+  }
+
+  if (!monitor) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'Monitor is not publicly accessible',
+    });
+  }
+
+  const isPublic = await isMonitorPublishedInWorkspace(workspaceId, monitorId);
+  if (!isPublic) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'Monitor is not publicly accessible',
+    });
+  }
 }
 
 function redactMonitorPayload(payload: unknown): any {
@@ -553,8 +678,9 @@ export const monitorRouter = router({
         })
       )
     )
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const { workspaceId, monitorId, take } = input;
+      await assertMonitorReadAccess(ctx, workspaceId, monitorId);
 
       return getMonitorRecentData(workspaceId, monitorId, take);
     }),
@@ -584,8 +710,9 @@ export const monitorRouter = router({
       )
     )
     .query(async ({ input, ctx }) => {
-      const { monitorId } = input;
+      const { workspaceId, monitorId } = input;
       const { timezone } = ctx;
+      await assertMonitorReadAccess(ctx, workspaceId, monitorId);
       const summary = await getMonitorSummaryWithDay(monitorId, 30, timezone);
 
       return summary;
@@ -613,8 +740,9 @@ export const monitorRouter = router({
         })
       )
     )
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const { workspaceId, monitorId } = input;
+      await assertMonitorReadAccess(ctx, workspaceId, monitorId);
 
       return getMonitorData(
         workspaceId,

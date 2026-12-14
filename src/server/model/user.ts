@@ -346,10 +346,11 @@ export async function changeUserPassword(
 export async function joinWorkspace(
   userId: string,
   workspaceId: string,
-  role: ROLES = ROLES.readOnly
+  role: ROLES = ROLES.readOnly,
+  db: Prisma.TransactionClient | typeof prisma = prisma
 ) {
   try {
-    await prisma.user.update({
+    await db.user.update({
       where: {
         id: userId,
       },

@@ -3,6 +3,7 @@ import { createId } from '@paralleldrive/cuid2';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  getSession: vi.fn(),
   getWorkspaceUser: vi.fn(),
   verifyUserApiKey: vi.fn(),
   findUser: vi.fn(),
@@ -14,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
 }));
 
+vi.mock('@auth/express', () => ({
+  getSession: mocks.getSession,
+}));
 vi.mock('../../middleware/auth.js', () => ({
   jwtVerify: () => ({ id: 'actor-id', username: 'actor', role: 'user' }),
 }));
@@ -73,6 +77,7 @@ const caller = router({ workspace: workspaceRouter }).createCaller({
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.getSession.mockResolvedValue(null);
   mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.admin });
   mocks.createInvitation.mockResolvedValue({ id: 'invitation-id' });
 });
@@ -297,4 +302,61 @@ test('readOnly or workspace-scoped API keys cannot perform account-level workspa
   await expect(
     scopedCaller.switch({ workspaceId: createId() })
   ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+});
+
+test('getUserWorkspaceRole rejects unauthenticated and cross-workspace callers and allows workspace members', async () => {
+  const workspaceId = createId();
+  const otherWorkspaceId = createId();
+  const targetUserId = createId();
+
+  const anonCaller = router({ workspace: workspaceRouter }).createCaller({
+    token: '',
+    timezone: 'utc',
+    language: 'en',
+    req: {} as any,
+    origin: '',
+  }).workspace;
+
+  await expect(
+    anonCaller.getUserWorkspaceRole({ workspaceId, userId: targetUserId })
+  ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  expect(mocks.findMember).not.toHaveBeenCalled();
+
+  mocks.getWorkspaceUser.mockResolvedValueOnce(null);
+  await expect(
+    caller.getUserWorkspaceRole({ workspaceId, userId: targetUserId })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(mocks.findMember).not.toHaveBeenCalled();
+
+  mocks.verifyUserApiKey.mockResolvedValueOnce({
+    id: 'actor-id',
+    username: 'actor',
+    role: 'user',
+    apiKeyRole: ROLES.readOnly,
+    apiKeyWorkspaceId: otherWorkspaceId,
+  });
+  const scopedKeyCaller = router({ workspace: workspaceRouter }).createCaller({
+    token: 'sk_other_workspace_key',
+    timezone: 'utc',
+    language: 'en',
+    req: {} as any,
+    origin: '',
+  }).workspace;
+
+  await expect(
+    scopedKeyCaller.getUserWorkspaceRole({ workspaceId, userId: targetUserId })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(mocks.findMember).not.toHaveBeenCalled();
+
+  mocks.getWorkspaceUser.mockResolvedValueOnce({ role: ROLES.readOnly });
+  mocks.findMember.mockResolvedValueOnce({ role: ROLES.write });
+  await expect(
+    caller.getUserWorkspaceRole({ workspaceId, userId: targetUserId })
+  ).resolves.toBe(ROLES.write);
+
+  mocks.getWorkspaceUser.mockResolvedValueOnce({ role: ROLES.readOnly });
+  mocks.findMember.mockResolvedValueOnce(null);
+  await expect(
+    caller.getUserWorkspaceRole({ workspaceId, userId: targetUserId })
+  ).resolves.toBeNull();
 });

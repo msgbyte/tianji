@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import request from 'supertest';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -11,7 +13,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('fs-extra', () => ({
   default: {
     readFileSync: vi.fn(() =>
-      Buffer.from('echo {{DEFAULT_SERVER}} {{DEFAULT_WORKSPACE}}')
+      readFileSync(
+        fileURLToPath(new URL('../../../scripts/install.sh', import.meta.url))
+      )
     ),
   },
 }));
@@ -159,9 +163,12 @@ describe('GET /:workspaceId/install.sh', () => {
       .query({ url: 'https://tianji.example.com:8443' });
 
     expect(response.status).toBe(200);
-    expect(response.text).toBe(
-      `echo https://tianji.example.com:8443 ${validWorkspaceId}`
+    expect(response.text).toContain(
+      'defaultServer="https://tianji.example.com:8443"'
     );
+    expect(response.text).toContain(`defaultWorkspace="${validWorkspaceId}"`);
+    expect(response.text).not.toContain('{{DEFAULT_SERVER}}');
+    expect(response.text).not.toContain('{{DEFAULT_WORKSPACE}}');
   });
 
   test.each(['not-a-cuid', 'abc";id;#', '$(id)', 'a'])(
@@ -192,5 +199,25 @@ describe('GET /:workspaceId/install.sh', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.message).toBe('Invalid server url');
+  });
+
+  test('renders real install.sh without disabling TLS verification and installs ca-certificates', async () => {
+    const response = await request(createApp())
+      .get(`/${validWorkspaceId}/install.sh`)
+      .query({ url: 'https://tianji.example.com:8443' });
+
+    expect(response.status).toBe(200);
+    expect(response.text).not.toContain('--no-check-certificate');
+    expect(response.text).toContain('yum install -y wget curl ca-certificates');
+    expect(response.text).toContain(
+      'apt-get install -y wget curl ca-certificates'
+    );
+    expect(response.text).toContain(
+      'pacman -Syu --noconfirm wget curl ca-certificates'
+    );
+    expect(response.text).toContain(
+      'if ! wget "https://github.com/msgbyte/tianji/releases/latest/download/tianji-reporter-linux-${arch}" -O "tianji-reporter-linux-${arch}"; then'
+    );
+    expect(response.text).toContain('rm -f "tianji-reporter-linux-${arch}"');
   });
 });

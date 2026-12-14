@@ -2,18 +2,27 @@ import { createId } from '@paralleldrive/cuid2';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  getSession: vi.fn(),
   getWorkspaceUser: vi.fn(),
   verifyUserApiKey: vi.fn(),
   findMonitor: vi.fn(),
   findMonitors: vi.fn(),
   findNotifications: vi.fn(),
   findMonitorStatus: vi.fn(),
+  findStatusPages: vi.fn(),
   aggregateMonitorData: vi.fn(),
   countMonitorData: vi.fn(),
   upsert: vi.fn(),
   getRunner: vi.fn(),
   ensureRunner: vi.fn(),
   audit: vi.fn(),
+  getMonitorData: vi.fn(),
+  getMonitorPublicInfos: vi.fn(),
+  getMonitorRecentData: vi.fn(),
+  getMonitorSummaryWithDay: vi.fn(),
+}));
+vi.mock('@auth/express', () => ({
+  getSession: mocks.getSession,
 }));
 vi.mock('../../middleware/auth.js', () => ({
   jwtVerify: () => ({ id: 'user-id', username: 'user', role: 'user' }),
@@ -40,6 +49,9 @@ vi.mock('../../model/_client.js', () => ({
     monitorStatus: {
       findFirst: mocks.findMonitorStatus,
     },
+    monitorStatusPage: {
+      findMany: mocks.findStatusPages,
+    },
     monitorData: {
       aggregate: mocks.aggregateMonitorData,
       count: mocks.countMonitorData,
@@ -56,10 +68,10 @@ vi.mock('../../model/monitor/index.js', () => ({
     getRunner: mocks.getRunner,
     ensureRunner: mocks.ensureRunner,
   },
-  getMonitorData: vi.fn(),
-  getMonitorPublicInfos: vi.fn(),
-  getMonitorRecentData: vi.fn(),
-  getMonitorSummaryWithDay: vi.fn(),
+  getMonitorData: mocks.getMonitorData,
+  getMonitorPublicInfos: mocks.getMonitorPublicInfos,
+  getMonitorRecentData: mocks.getMonitorRecentData,
+  getMonitorSummaryWithDay: mocks.getMonitorSummaryWithDay,
 }));
 vi.mock('../../model/notification/token/index.js', () => ({
   token: { paragraph: (text: string) => ({ type: 'paragraph', content: text }) },
@@ -67,17 +79,27 @@ vi.mock('../../model/notification/token/index.js', () => ({
 vi.mock('../../utils/vm/index.js', () => ({ runCodeInVM: vi.fn() }));
 
 const { monitorRouter } = await import('./monitor.js');
-const caller = monitorRouter.createCaller({
-  token: 'test-token',
-  timezone: 'utc',
-  language: 'en',
-  req: {} as any,
-  origin: '',
-});
+
+function createCaller(token = 'test-token') {
+  return monitorRouter.createCaller({
+    token,
+    timezone: 'utc',
+    language: 'en',
+    req: {} as any,
+    origin: '',
+  });
+}
+
+const caller = createCaller('test-token');
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.getSession.mockResolvedValue(null);
   mocks.getWorkspaceUser.mockResolvedValue({ role: 'write' });
+  mocks.findStatusPages.mockResolvedValue([]);
+  mocks.getMonitorRecentData.mockResolvedValue([]);
+  mocks.getMonitorData.mockResolvedValue([]);
+  mocks.getMonitorSummaryWithDay.mockResolvedValue([]);
   mocks.upsert.mockImplementation(async (input) => ({
     ...input,
     id: input.id ?? createId(),
@@ -294,4 +316,348 @@ test('upsert rejects notificationIds belonging to another workspace', async () =
     message: 'All notifications must belong to this workspace',
   });
   expect(mocks.upsert).not.toHaveBeenCalled();
+});
+
+test('allows anonymous access to recentData, publicSummary, and publicData when monitor is published on a status page body', async () => {
+  const workspaceId = createId();
+  const monitorId = createId();
+  const createdAt = new Date('2026-01-01T00:00:00.000Z');
+  const anonCaller = createCaller('');
+
+  mocks.findMonitor.mockImplementation(async ({ where }) =>
+    where.id === monitorId && where.workspaceId === workspaceId
+      ? { id: monitorId }
+      : null
+  );
+  mocks.findStatusPages.mockImplementation(async ({ where }) =>
+    where.workspaceId === workspaceId
+      ? [
+          {
+            body: {
+              groups: [
+                {
+                  key: 'g1',
+                  title: 'Servicios',
+                  children: [
+                    {
+                      key: 'c1',
+                      id: monitorId,
+                      type: 'monitor',
+                      showDetail: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            monitorList: [],
+          },
+        ]
+      : []
+  );
+  mocks.getMonitorRecentData.mockResolvedValue([{ value: 42, createdAt }]);
+  mocks.getMonitorSummaryWithDay.mockResolvedValue([
+    { day: '2026-01-01', totalCount: 10, upCount: 10, upRate: 100 },
+  ]);
+  mocks.getMonitorData.mockResolvedValue([{ value: 42, createdAt }]);
+
+  const recent = await anonCaller.recentData({
+    workspaceId,
+    monitorId,
+    take: 5,
+  });
+  const summary = await anonCaller.publicSummary({ workspaceId, monitorId });
+  const data = await anonCaller.publicData({ workspaceId, monitorId });
+
+  expect(recent).toEqual([{ value: 42, createdAt }]);
+  expect(summary).toEqual([
+    { day: '2026-01-01', totalCount: 10, upCount: 10, upRate: 100 },
+  ]);
+  expect(data).toEqual([{ value: 42, createdAt }]);
+  expect(mocks.findMonitor).toHaveBeenCalledWith({
+    where: { id: monitorId, workspaceId },
+    select: { id: true },
+  });
+  expect(mocks.findStatusPages).toHaveBeenCalledWith({
+    where: { workspaceId },
+    select: { body: true, monitorList: true },
+  });
+});
+
+test('allows anonymous access when monitor is published via legacy status page monitorList', async () => {
+  const workspaceId = createId();
+  const monitorId = createId();
+  const createdAt = new Date('2026-01-01T00:00:00.000Z');
+  const anonCaller = createCaller('');
+
+  mocks.findMonitor.mockResolvedValue({ id: monitorId });
+  mocks.findStatusPages.mockResolvedValue([
+    {
+      body: {},
+      monitorList: [{ id: monitorId, showCurrent: true, showDetail: true }],
+    },
+  ]);
+  mocks.getMonitorRecentData.mockResolvedValue([{ value: 18, createdAt }]);
+
+  const recent = await anonCaller.recentData({
+    workspaceId,
+    monitorId,
+    take: 1,
+  });
+  expect(recent).toEqual([{ value: 18, createdAt }]);
+});
+
+test('rejects anonymous access to unpublished private monitors on recentData, publicSummary, and publicData', async () => {
+  const workspaceId = createId();
+  const monitorId = createId();
+  const anonCaller = createCaller('');
+
+  mocks.findMonitor.mockResolvedValue({ id: monitorId });
+  mocks.findStatusPages.mockResolvedValue([
+    {
+      body: {
+        groups: [
+          {
+            key: 'g1',
+            title: 'Servidores',
+            children: [
+              // A server entry with the same id must not unlock monitor reads.
+              { key: 's1', id: monitorId, type: 'server' },
+              { key: 'm2', id: createId(), type: 'monitor' },
+            ],
+          },
+        ],
+      },
+      monitorList: [{ id: createId() }],
+    },
+  ]);
+
+  await expect(
+    anonCaller.recentData({ workspaceId, monitorId, take: 10 })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(
+    anonCaller.publicSummary({ workspaceId, monitorId })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(
+    anonCaller.publicData({ workspaceId, monitorId })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+  expect(mocks.getMonitorRecentData).not.toHaveBeenCalled();
+  expect(mocks.getMonitorSummaryWithDay).not.toHaveBeenCalled();
+  expect(mocks.getMonitorData).not.toHaveBeenCalled();
+});
+
+test('allows authenticated workspace members to read unpublished private monitors', async () => {
+  const workspaceId = createId();
+  const monitorId = createId();
+  const createdAt = new Date('2026-01-01T00:00:00.000Z');
+
+  mocks.getWorkspaceUser.mockResolvedValue({ role: 'readOnly' });
+  mocks.findMonitor.mockResolvedValue({ id: monitorId });
+  mocks.getMonitorRecentData.mockResolvedValue([{ value: 55, createdAt }]);
+  mocks.getMonitorSummaryWithDay.mockResolvedValue([
+    { day: '2026-01-01', totalCount: 5, upCount: 5, upRate: 100 },
+  ]);
+  mocks.getMonitorData.mockResolvedValue([{ value: 55, createdAt }]);
+
+  await expect(
+    caller.recentData({ workspaceId, monitorId, take: 20 })
+  ).resolves.toEqual([{ value: 55, createdAt }]);
+  await expect(
+    caller.publicSummary({ workspaceId, monitorId })
+  ).resolves.toEqual([
+    { day: '2026-01-01', totalCount: 5, upCount: 5, upRate: 100 },
+  ]);
+  await expect(
+    caller.publicData({ workspaceId, monitorId })
+  ).resolves.toEqual([{ value: 55, createdAt }]);
+  expect(mocks.findStatusPages).not.toHaveBeenCalled();
+});
+
+test('rejects authenticated non-members reading unpublished private monitors but allows published ones', async () => {
+  const workspaceId = createId();
+  const privateMonitorId = createId();
+  const publicMonitorId = createId();
+  const createdAt = new Date('2026-01-01T00:00:00.000Z');
+
+  mocks.getWorkspaceUser.mockResolvedValue(null);
+  mocks.findMonitor.mockImplementation(async ({ where }) => ({ id: where.id }));
+  mocks.findStatusPages.mockResolvedValue([
+    {
+      body: {
+        groups: [
+          {
+            key: 'g1',
+            title: 'Publico',
+            children: [{ key: 'm1', id: publicMonitorId, type: 'monitor' }],
+          },
+        ],
+      },
+      monitorList: [],
+    },
+  ]);
+  mocks.getMonitorRecentData.mockResolvedValue([{ value: 12, createdAt }]);
+
+  await expect(
+    caller.recentData({ workspaceId, monitorId: privateMonitorId, take: 10 })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(
+    caller.publicSummary({ workspaceId, monitorId: privateMonitorId })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(
+    caller.publicData({ workspaceId, monitorId: privateMonitorId })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(mocks.getMonitorRecentData).not.toHaveBeenCalled();
+
+  await expect(
+    caller.recentData({ workspaceId, monitorId: publicMonitorId, take: 10 })
+  ).resolves.toEqual([{ value: 12, createdAt }]);
+});
+
+test('rejects cross-workspace monitorId on publicSummary, recentData, and publicData even for workspace members', async () => {
+  const workspaceId = createId();
+  const foreignWorkspaceId = createId();
+  const foreignMonitorId = createId();
+
+  mocks.getWorkspaceUser.mockResolvedValue({ role: 'owner' });
+  mocks.findMonitor.mockImplementation(async ({ where }) =>
+    where.id === foreignMonitorId &&
+    (where.workspaceId === undefined ||
+      where.workspaceId === foreignWorkspaceId)
+      ? { id: foreignMonitorId }
+      : null
+  );
+
+  await expect(
+    caller.publicSummary({ workspaceId, monitorId: foreignMonitorId })
+  ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'Monitor not found' });
+  await expect(
+    caller.recentData({ workspaceId, monitorId: foreignMonitorId, take: 10 })
+  ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'Monitor not found' });
+  await expect(
+    caller.publicData({ workspaceId, monitorId: foreignMonitorId })
+  ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'Monitor not found' });
+
+  expect(mocks.findMonitor).toHaveBeenCalledTimes(3);
+  expect(mocks.findMonitor).toHaveBeenNthCalledWith(1, {
+    where: { id: foreignMonitorId, workspaceId },
+    select: { id: true },
+  });
+  expect(mocks.getMonitorSummaryWithDay).not.toHaveBeenCalled();
+  expect(mocks.getMonitorRecentData).not.toHaveBeenCalled();
+  expect(mocks.getMonitorData).not.toHaveBeenCalled();
+});
+
+test('rejects anonymous access when a status page references a monitorId outside the workspace', async () => {
+  const workspaceId = createId();
+  const foreignWorkspaceId = createId();
+  const foreignMonitorId = createId();
+  const anonCaller = createCaller('');
+
+  mocks.findMonitor.mockImplementation(async ({ where }) =>
+    where.id === foreignMonitorId &&
+    (where.workspaceId === undefined ||
+      where.workspaceId === foreignWorkspaceId)
+      ? { id: foreignMonitorId }
+      : null
+  );
+  mocks.findStatusPages.mockImplementation(async ({ where }) =>
+    where.workspaceId === workspaceId
+      ? [
+          {
+            body: {},
+            monitorList: [{ id: foreignMonitorId }],
+          },
+        ]
+      : []
+  );
+
+  await expect(
+    anonCaller.publicSummary({ workspaceId, monitorId: foreignMonitorId })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(mocks.findMonitor).toHaveBeenCalledWith({
+    where: { id: foreignMonitorId, workspaceId },
+    select: { id: true },
+  });
+  expect(mocks.findStatusPages).not.toHaveBeenCalled();
+  expect(mocks.getMonitorSummaryWithDay).not.toHaveBeenCalled();
+});
+
+test('rejects anonymous access when monitor is only listed on another workspace status page', async () => {
+  const workspaceId = createId();
+  const otherWorkspaceId = createId();
+  const monitorId = createId();
+  const anonCaller = createCaller('');
+
+  mocks.findMonitor.mockImplementation(async ({ where }) =>
+    where.id === monitorId && where.workspaceId === workspaceId
+      ? { id: monitorId }
+      : null
+  );
+  mocks.findStatusPages.mockImplementation(async ({ where }) => {
+    const pages = [
+      {
+        workspaceId: otherWorkspaceId,
+        body: {
+          groups: [
+            {
+              key: 'g1',
+              title: 'Otro',
+              children: [{ key: 'm1', id: monitorId, type: 'monitor' }],
+            },
+          ],
+        },
+        monitorList: [{ id: monitorId }],
+      },
+    ];
+    return where?.workspaceId
+      ? pages.filter((p) => p.workspaceId === where.workspaceId)
+      : pages;
+  });
+
+  await expect(
+    anonCaller.publicSummary({ workspaceId, monitorId })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(mocks.findStatusPages).toHaveBeenCalledWith({
+    where: { workspaceId },
+    select: { body: true, monitorList: true },
+  });
+  expect(mocks.getMonitorSummaryWithDay).not.toHaveBeenCalled();
+});
+
+test('enforces API key workspace scope for private monitor reads', async () => {
+  const allowedWorkspaceId = createId();
+  const otherWorkspaceId = createId();
+  const monitorId = createId();
+  const createdAt = new Date('2026-01-01T00:00:00.000Z');
+
+  mocks.verifyUserApiKey.mockResolvedValue({
+    id: 'user-id',
+    username: 'user',
+    role: 'user',
+    apiKeyRole: 'readOnly',
+    apiKeyWorkspaceId: allowedWorkspaceId,
+  });
+  mocks.getWorkspaceUser.mockResolvedValue({ role: 'owner' });
+  mocks.findMonitor.mockResolvedValue({ id: monitorId });
+  mocks.findStatusPages.mockResolvedValue([]);
+  mocks.getMonitorRecentData.mockResolvedValue([{ value: 33, createdAt }]);
+
+  const scopedKeyCaller = createCaller('sk_scoped_workspace_key');
+
+  await expect(
+    scopedKeyCaller.recentData({
+      workspaceId: otherWorkspaceId,
+      monitorId,
+      take: 5,
+    })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(mocks.getWorkspaceUser).not.toHaveBeenCalled();
+
+  await expect(
+    scopedKeyCaller.recentData({
+      workspaceId: allowedWorkspaceId,
+      monitorId,
+      take: 5,
+    })
+  ).resolves.toEqual([{ value: 33, createdAt }]);
 });

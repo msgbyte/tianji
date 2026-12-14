@@ -115,44 +115,81 @@ export async function sendInvitationEmail(
  */
 export async function acceptInvitation(token: string, userId: string) {
   try {
-    const invitation = await prisma.workspaceInvitation.findUnique({
-      where: {
-        token,
-      },
+    const result = await prisma.$transaction(async (tx) => {
+      const invitation = await tx.workspaceInvitation.findUnique({
+        where: {
+          token,
+        },
+      });
+
+      if (!invitation) {
+        throw new Error('Invitation does not exist');
+      }
+
+      if (invitation.status !== 'pending') {
+        throw new Error('Invitation has been processed');
+      }
+
+      const now = new Date();
+      if (invitation.expiresAt <= now) {
+        return {
+          expired: true as const,
+          invitationId: invitation.id,
+          checkedAt: now,
+        };
+      }
+
+      const claimed = await tx.workspaceInvitation.updateMany({
+        where: {
+          id: invitation.id,
+          status: 'pending',
+          expiresAt: {
+            gt: now,
+          },
+        },
+        data: {
+          status: 'accepted',
+        },
+      });
+
+      if (claimed.count !== 1) {
+        throw new Error('Invitation has been processed');
+      }
+
+      // Join workspace inside the same transaction so failures roll back the claim.
+      await joinWorkspace(
+        userId,
+        invitation.workspaceId,
+        invitation.role as ROLES,
+        tx
+      );
+
+      return {
+        expired: false as const,
+        workspaceId: invitation.workspaceId,
+        role: invitation.role,
+      };
     });
 
-    if (!invitation) {
-      throw new Error('Invitation does not exist');
-    }
-
-    if (invitation.status !== 'pending') {
-      throw new Error('Invitation has been processed');
-    }
-
-    if (invitation.expiresAt < new Date()) {
-      await prisma.workspaceInvitation.update({
-        where: { id: invitation.id },
-        data: { status: 'expired' },
+    if (result.expired) {
+      await prisma.workspaceInvitation.updateMany({
+        where: {
+          id: result.invitationId,
+          status: 'pending',
+          expiresAt: {
+            lte: result.checkedAt,
+          },
+        },
+        data: {
+          status: 'expired',
+        },
       });
       throw new Error('Invitation has expired');
     }
 
-    // Use existing joinWorkspace function to add user to workspace
-    await joinWorkspace(
-      userId,
-      invitation.workspaceId,
-      invitation.role as ROLES
-    );
-
-    // Update invitation status
-    await prisma.workspaceInvitation.update({
-      where: { id: invitation.id },
-      data: { status: 'accepted' },
-    });
-
     return {
-      workspaceId: invitation.workspaceId,
-      role: invitation.role,
+      workspaceId: result.workspaceId,
+      role: result.role,
     };
   } catch (err) {
     logger.error('Failed to accept invitation', err);

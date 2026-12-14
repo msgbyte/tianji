@@ -78,7 +78,7 @@ export async function createContext({ req }: CreateExpressContextOptions) {
   return { token, timezone, language, req, origin };
 }
 
-type Context = Awaited<ReturnType<typeof createContext>>;
+export type Context = Awaited<ReturnType<typeof createContext>>;
 const t = initTRPC.context<Context>().meta<OpenApiMeta>().create();
 
 export type OpenApiMetaInfo = NonNullable<OpenApiMeta['openapi']>;
