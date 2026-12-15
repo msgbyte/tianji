@@ -25,11 +25,7 @@ import {
   resolveScopedWorkspaceRole,
   type ApiKeyAuthScope,
 } from '@tianji/shared';
-import {
-  createUserSelect,
-  joinWorkspace,
-  leaveWorkspace,
-} from '../../model/user.js';
+import { createUserSelect, joinWorkspace } from '../../model/user.js';
 import { WorkspacesOnUsersModelSchema } from '../../prisma/zod/workspacesonusers.js';
 import { monitorManager } from '../../model/monitor/index.js';
 import { get, merge } from 'lodash-es';
@@ -50,6 +46,7 @@ import {
 import { workspaceConfigRouter } from './workspaceConfig.js';
 import Cron from 'croner';
 import { checkWorkspaceUsageAndUpdateStatus } from '../../model/billing/workspace.js';
+import { workspaceEventBus } from '../../ws/shared.js';
 
 function assertCanMutateUserWorkspaces(user: ApiKeyAuthScope) {
   if (user.apiKeyWorkspaceId != null) {
@@ -526,13 +523,13 @@ export const workspaceRouter = router({
         expiresAt: invitation.expiresAt,
       };
     }),
-  tick: workspaceOwnerProcedure
+  kick: workspaceOwnerProcedure
     .meta(
       buildWorkspaceOpenapi({
         method: 'DELETE',
-        path: '/{workspaceId}/tick',
-        summary: 'Kick member',
-        description: 'Administrator kicks a user out of a workspace.',
+        path: '/{workspaceId}/kick',
+        summary: 'Remove workspace member',
+        description: 'A workspace owner can remove a member who is not an owner.',
       })
     )
     .input(
@@ -540,18 +537,56 @@ export const workspaceRouter = router({
         targetUserId: z.string(),
       })
     )
-    .output(z.void())
+    .output(z.object({ userId: z.string() }))
     .mutation(async ({ input, ctx }) => {
       const { targetUserId, workspaceId } = input;
 
-      await leaveWorkspace(targetUserId, workspaceId);
+      if (targetUserId === ctx.user.id) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'You cannot remove yourself from the workspace',
+        });
+      }
 
-      await createAuditLog({
-        workspaceId,
-        relatedId: targetUserId,
-        relatedType: 'User',
-        content: `Member(${targetUserId}) kicked by ${String(ctx.user.username)}(${ctx.user.id})`,
+      await prisma.$transaction(async (tx) => {
+        const { count } = await tx.workspacesOnUsers.deleteMany({
+          where: {
+            workspaceId,
+            userId: targetUserId,
+            role: { not: ROLES.owner },
+          },
+        });
+
+        if (count === 0) {
+          const member = await tx.workspacesOnUsers.findUnique({
+            where: { userId_workspaceId: { userId: targetUserId, workspaceId } },
+            select: { role: true },
+          });
+          if (member?.role === ROLES.owner) {
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: 'Cannot remove a workspace owner',
+            });
+          }
+          throw new TRPCError({ code: 'NOT_FOUND', message: 'Member not found' });
+        }
+
+        await tx.user.updateMany({
+          where: { id: targetUserId, currentWorkspaceId: workspaceId },
+          data: { currentWorkspaceId: null },
+        });
+        await tx.workspaceAuditLog.create({
+          data: {
+            workspaceId,
+            relatedId: targetUserId,
+            relatedType: 'User',
+            content: `Member(${targetUserId}) kicked by ${String(ctx.user.username)}(${ctx.user.id})`,
+          },
+        });
       });
+
+      workspaceEventBus.emit('memberRemoved', workspaceId, targetUserId);
+      return { userId: targetUserId };
     }),
 
   updateMemberRole: workspaceOwnerProcedure

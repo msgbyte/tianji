@@ -5,7 +5,7 @@ import dns from 'node:dns/promises';
 import { WebSocket, WebSocketServer } from 'ws';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as websocket from './index.js';
-import { subscribeEventBus } from './shared.js';
+import { subscribeEventBus, workspaceEventBus } from './shared.js';
 import { logger } from '../utils/logger.js';
 
 vi.hoisted(() => vi.stubEnv('AI_GATEWAY_ALLOW_PRIVATE_URL', 'true'));
@@ -31,7 +31,9 @@ const userMocks = vi.hoisted(() => ({
 }));
 
 const workspaceMocks = vi.hoisted(() => ({
-  getWorkspaceUser: vi.fn(async () => ({ role: 'owner' })),
+  getWorkspaceUser: vi.fn(async (): Promise<{ role: string } | null> => ({
+    role: 'owner',
+  })),
 }));
 
 vi.mock('../model/aiGateway.js', () => ({
@@ -695,6 +697,51 @@ describe('AI Gateway Responses WebSocket', () => {
     }
   });
 
+  test.each(['during', 'after'])('revokes access %s the Responses WebSocket handshake', async (timing) => {
+    const upstream = createServer();
+    const provider = new WebSocketServer({ server: upstream });
+    const upstreamPort = await listen(upstream);
+    aiGatewayMocks.resolveModelApiKey.mockResolvedValue({
+      modelApiKey: 'test',
+      userId: 'user_1',
+    });
+    const server = createServer();
+    const proxy = websocket.initAIGatewayResponsesWebSocket(
+      server,
+      `http://127.0.0.1:${upstreamPort}/v1`
+    );
+    const port = await listen(server);
+    const removeMember = () => {
+      workspaceMocks.getWorkspaceUser.mockResolvedValue(null);
+      workspaceEventBus.emit('memberRemoved', 'workspace_1', 'user_1');
+    };
+    if (timing === 'during') provider.once('connection', removeMember);
+    const client = new WebSocket(
+      `ws://127.0.0.1:${port}/api/ai/workspace_1/gateway_1/openai/v1/responses`,
+      { headers: { Authorization: 'Bearer test' } }
+    );
+    try {
+      if (timing === 'during') {
+        await expect(once(client, 'open')).rejects.toThrow(
+          'Unexpected server response: 403'
+        );
+      } else {
+        await once(client, 'open');
+        const closed = once(client, 'close');
+        removeMember();
+        await closed;
+      }
+      await vi.waitFor(() => expect(provider.clients.size).toBe(0));
+    } finally {
+      client.terminate();
+      for (const socket of provider.clients) socket.terminate();
+      await proxy.close();
+      provider.close();
+      server.close();
+      upstream.close();
+    }
+  });
+
   test('uses a custom base URL and configured model for custom gateways', async () => {
     const init = websocket.initAIGatewayResponsesWebSocket;
     const upstreamServer = createServer();
@@ -1241,7 +1288,7 @@ describe('AI Gateway Responses WebSocket', () => {
     try {
       // Non-workspace member receives 403 before candidate resolution
       userMocks.verifyApiKey.mockResolvedValue({ id: 'outsider' });
-      workspaceMocks.getWorkspaceUser.mockResolvedValueOnce(null as any);
+      workspaceMocks.getWorkspaceUser.mockResolvedValueOnce(null);
       const nonMemberClient = new WebSocket(
         `ws://127.0.0.1:${gatewayPort}/api/ai-router/workspace_1/router_1/custom/v1/responses`,
         { headers: { Authorization: 'Bearer outsider-key' } }
@@ -1324,7 +1371,9 @@ describe('AI Gateway Responses WebSocket', () => {
           userId: 'user_bob',
         })
       );
-      allowedClient.terminate();
+      const closed = once(allowedClient, 'close');
+      workspaceEventBus.emit('memberRemoved', 'workspace_1', 'user_bob');
+      await closed;
     } finally {
       for (const socket of allowedWss.clients) socket.terminate();
       for (const socket of deniedWss.clients) socket.terminate();
@@ -1471,6 +1520,7 @@ describe('Socket.IO workspace authorization and room broadcast', () => {
 
   interface Eio4Client {
     connectPacket: string;
+    waitForClose: () => Promise<unknown>;
     emitWithAck: (event: string, payload: unknown) => Promise<unknown>;
     waitForEvent: (event: string, timeoutMs?: number) => Promise<unknown>;
     receivedEvents: Array<{ event: string; payload: unknown }>;
@@ -1535,6 +1585,7 @@ describe('Socket.IO workspace authorization and room broadcast', () => {
 
     return {
       connectPacket,
+      waitForClose: () => once(ws, 'close'),
       receivedEvents,
       emitWithAck: (event, payload) =>
         new Promise((resolve) => {
@@ -1601,7 +1652,7 @@ describe('Socket.IO workspace authorization and room broadcast', () => {
       username: 'outsider',
       role: 'user',
     });
-    workspaceMocks.getWorkspaceUser.mockResolvedValue(null as any);
+    workspaceMocks.getWorkspaceUser.mockResolvedValue(null);
 
     const httpServer = createServer();
     const socketio = websocket.initSocketio(httpServer, {
@@ -1628,6 +1679,34 @@ describe('Socket.IO workspace authorization and room broadcast', () => {
     }
   });
 
+  test('rejects an in-flight handshake when the membership check becomes stale', async () => {
+    userMocks.verifyApiKey.mockResolvedValue({
+      id: 'user_a',
+      username: 'member',
+      role: 'user',
+    });
+    workspaceMocks.getWorkspaceUser
+      .mockImplementationOnce(async () => {
+        workspaceEventBus.emit('memberRemoved', workspaceA, 'user_a');
+        return { role: 'readOnly' };
+      })
+      .mockResolvedValueOnce(null);
+    const server = createServer();
+    const socketio = websocket.initSocketio(server, { redisUrl: null });
+    const port = await listen(server);
+    try {
+      const client = await connectSocketIO(port, {
+        workspaceId: workspaceA,
+        token: 'sk_member',
+      });
+      expect(client.connectPacket).toContain('Forbidden');
+      client.close();
+    } finally {
+      await socketio.close();
+      server.close();
+    }
+  });
+
   test('rejects legacy dynamic /<workspaceId> namespace connections', async () => {
     const httpServer = createServer();
     const socketio = websocket.initSocketio(httpServer, {
@@ -1648,6 +1727,42 @@ describe('Socket.IO workspace authorization and room broadcast', () => {
     } finally {
       await socketio.close();
       httpServer.close();
+    }
+  });
+
+  test('disconnects only the removed user in the affected workspace', async () => {
+    userMocks.verifyApiKey.mockImplementation(async (token: string) => ({
+      id: token === 'sk_a' ? 'user_a' : 'user_b',
+      username: token,
+      role: 'user',
+    }));
+    const server = createServer();
+    const socketio = websocket.initSocketio(server, { redisUrl: null });
+    const port = await listen(server);
+    const clients: Eio4Client[] = [];
+    try {
+      for (const [workspaceId, token] of [
+        [workspaceA, 'sk_a'],
+        [workspaceB, 'sk_a'],
+        [workspaceA, 'sk_b'],
+      ]) {
+        const client = await connectSocketIO(port, { workspaceId, token });
+        clients.push(client);
+        await client.emitWithAck('$subscribe', { name: 'onServerStatusUpdate' });
+      }
+
+      const closed = clients[0].waitForClose();
+      workspaceEventBus.emit('memberRemoved', workspaceA, 'user_a');
+      await closed;
+      socketio.emitWorkspaceEvent('onServerStatusUpdate', workspaceA, {});
+      socketio.emitWorkspaceEvent('onServerStatusUpdate', workspaceB, {});
+      expect(await clients[1].waitForEvent('onServerStatusUpdate')).toEqual({});
+      expect(await clients[2].waitForEvent('onServerStatusUpdate')).toEqual({});
+      expect(clients[0].receivedEvents).toEqual([]);
+    } finally {
+      for (const client of clients) client.close();
+      await socketio.close();
+      server.close();
     }
   });
 
@@ -1751,7 +1866,6 @@ describe('Socket.IO workspace authorization and room broadcast', () => {
     const nodeB = websocket.initSocketio(serverB, {
       redisUrl: 'redis://in-memory-test:6379',
       createRedisClients,
-      attachToGlobalEventBus: false,
     });
 
     const portA = await listen(serverA);
@@ -1798,6 +1912,14 @@ describe('Socket.IO workspace authorization and room broadcast', () => {
       expect(await received).toEqual(crossNodePayload);
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(clientOnNodeAWorkspaceB.receivedEvents).toEqual([]);
+
+      // Only Node B handles local removals. Node A must receive this via Redis.
+      const closed = clientOnNodeAWorkspaceA.waitForClose();
+      workspaceEventBus.emit('memberRemoved', workspaceA, 'user_a');
+      await closed;
+      await clientOnNodeAWorkspaceB.emitWithAck('$unsubscribe', {
+        name: 'onReceivePlaygroundWebhookRequest',
+      });
     } finally {
       clientOnNodeAWorkspaceA?.close();
       clientOnNodeAWorkspaceB?.close();

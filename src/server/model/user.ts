@@ -377,29 +377,6 @@ export async function joinWorkspace(
   }
 }
 
-export async function leaveWorkspace(userId: string, workspaceId: string) {
-  try {
-    await prisma.user.update({
-      where: {
-        id: userId,
-      },
-      data: {
-        workspaces: {
-          delete: {
-            userId_workspaceId: {
-              userId,
-              workspaceId,
-            },
-          },
-        },
-      },
-    });
-  } catch (err) {
-    logger.error(err);
-    throw new Error('Leave Workspace Failed.');
-  }
-}
-
 /**
  * Ensure the user is allowed to grant the requested API key permission and workspace scope.
  * The assigned permission must not exceed the user's own workspace role.

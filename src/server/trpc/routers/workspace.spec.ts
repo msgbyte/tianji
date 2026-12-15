@@ -1,6 +1,7 @@
 import { ROLES } from '@tianji/shared';
 import { createId } from '@paralleldrive/cuid2';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { workspaceEventBus } from '../../ws/shared.js';
 
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -9,10 +10,13 @@ const mocks = vi.hoisted(() => ({
   findUser: vi.fn(),
   findMember: vi.fn(),
   updateMember: vi.fn(),
+  deleteMembers: vi.fn(),
+  updateUsers: vi.fn(),
   joinWorkspace: vi.fn(),
   createInvitation: vi.fn(),
   sendInvitationEmail: vi.fn(),
   audit: vi.fn(),
+  memberRemoved: vi.fn(),
 }));
 
 vi.mock('@auth/express', () => ({
@@ -25,18 +29,22 @@ vi.mock('../../model/auth.js', () => ({ authConfig: {} }));
 vi.mock('../../model/user.js', () => ({
   createUserSelect: {},
   joinWorkspace: mocks.joinWorkspace,
-  leaveWorkspace: vi.fn(),
   verifyUserApiKey: mocks.verifyUserApiKey,
 }));
-vi.mock('../../model/_client.js', () => ({
-  prisma: {
-    user: { findFirst: mocks.findUser },
+vi.mock('../../model/_client.js', () => {
+  const db = {
+    user: { findFirst: mocks.findUser, updateMany: mocks.updateUsers },
     workspacesOnUsers: {
       findUnique: mocks.findMember,
       update: mocks.updateMember,
+      deleteMany: mocks.deleteMembers,
     },
-  },
-}));
+    workspaceAuditLog: { create: mocks.audit },
+  };
+  return {
+    prisma: { ...db, $transaction: (run: (tx: typeof db) => unknown) => run(db) },
+  };
+});
 vi.mock('../../model/workspace.js', () => ({
   getWorkspaceUser: mocks.getWorkspaceUser,
   clearWorkspaceSettingsCache: vi.fn(),
@@ -80,6 +88,10 @@ beforeEach(() => {
   mocks.getSession.mockResolvedValue(null);
   mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.admin });
   mocks.createInvitation.mockResolvedValue({ id: 'invitation-id' });
+  workspaceEventBus.on('memberRemoved', mocks.memberRemoved);
+  return () => {
+    workspaceEventBus.off('memberRemoved', mocks.memberRemoved);
+  };
 });
 
 test.each([true, false])(
@@ -153,6 +165,83 @@ test('an owner can assign the write role to an existing member', async () => {
     data: { role: ROLES.write },
   });
   expect(mocks.audit).toHaveBeenCalledOnce();
+});
+
+test('an owner removes only the selected membership and records one audit entry', async () => {
+  const workspaceId = createId();
+  const targetUserId = createId();
+  mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.owner });
+  mocks.deleteMembers.mockResolvedValue({ count: 1 });
+
+  await expect(caller.kick({ workspaceId, targetUserId })).resolves.toEqual({
+    userId: targetUserId,
+  });
+
+  expect(mocks.deleteMembers).toHaveBeenCalledWith({
+    where: { workspaceId, userId: targetUserId, role: { not: ROLES.owner } },
+  });
+  expect(mocks.updateUsers).toHaveBeenCalledWith({
+    where: { id: targetUserId, currentWorkspaceId: workspaceId },
+    data: { currentWorkspaceId: null },
+  });
+  expect(mocks.audit).toHaveBeenCalledOnce();
+  expect(mocks.audit).toHaveBeenCalledWith({
+    data: {
+      workspaceId,
+      relatedId: targetUserId,
+      relatedType: 'User',
+      content: expect.stringContaining('actor-id'),
+    },
+  });
+  expect(mocks.memberRemoved).toHaveBeenCalledOnce();
+  expect(mocks.memberRemoved).toHaveBeenCalledWith(workspaceId, targetUserId);
+});
+
+test('keeps member sessions active when the removal transaction fails', async () => {
+  mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.owner });
+  mocks.deleteMembers.mockResolvedValue({ count: 1 });
+  mocks.audit.mockRejectedValueOnce(new Error('Audit write failed'));
+
+  await expect(
+    caller.kick({ workspaceId: createId(), targetUserId: createId() })
+  ).rejects.toThrow('Audit write failed');
+  expect(mocks.memberRemoved).not.toHaveBeenCalled();
+});
+
+test.each([ROLES.admin, ROLES.write, ROLES.readOnly])(
+  '%s cannot remove a member',
+  async (role) => {
+    mocks.getWorkspaceUser.mockResolvedValue({ role });
+    await expect(
+      caller.kick({ workspaceId: createId(), targetUserId: createId() })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(mocks.deleteMembers).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  }
+);
+
+test('an owner cannot remove themselves', async () => {
+  mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.owner });
+  await expect(
+    caller.kick({ workspaceId: createId(), targetUserId: 'actor-id' })
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(mocks.deleteMembers).not.toHaveBeenCalled();
+  expect(mocks.audit).not.toHaveBeenCalled();
+});
+
+test.each([
+  [{ role: ROLES.owner }, 'FORBIDDEN'],
+  [null, 'NOT_FOUND'],
+] as const)('rejects removal of %j with %s', async (member, code) => {
+  mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.owner });
+  mocks.deleteMembers.mockResolvedValue({ count: 0 });
+  mocks.findMember.mockResolvedValue(member);
+  await expect(
+    caller.kick({ workspaceId: createId(), targetUserId: createId() })
+  ).rejects.toMatchObject({ code });
+  expect(mocks.updateUsers).not.toHaveBeenCalled();
+  expect(mocks.audit).not.toHaveBeenCalled();
+  expect(mocks.memberRemoved).not.toHaveBeenCalled();
 });
 
 test('trims whitespace when inviting an existing user by User ID', async () => {

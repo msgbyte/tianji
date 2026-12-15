@@ -53,7 +53,7 @@ const WORKSPACE_MUTATION_AUDIT_EXISTING_PATHS = new Set([
   'worker.toggleActive',
   'worker.upsert',
   'workspace.delete',
-  'workspace.tick',
+  'workspace.kick',
   'workspace.updateMemberRole',
 ]);
 

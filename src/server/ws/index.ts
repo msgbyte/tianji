@@ -17,6 +17,7 @@ import {
   cleanupSocketSubscriptions,
   emitSubscribeEventToSocketIO,
   socketEventBus,
+  workspaceEventBus,
   type SubscribeEventMap,
 } from './shared.js';
 import { isCuid } from '../utils/common.js';
@@ -55,6 +56,10 @@ import { promAIGatewayRequestCounter } from '../utils/prometheus/client.js';
 
 const OPENAI_RESPONSES_WEBSOCKET_BETA = 'responses_websockets=2026-02-06';
 const RESPONSES_WEBSOCKET_MAX_PAYLOAD = 1024 * 1024;
+
+function memberRoom(workspaceId: string, userId: string) {
+  return `member:${workspaceId}:${userId}`;
+}
 
 type ResponsesWebSocketProvider = 'openai' | 'custom';
 
@@ -515,7 +520,20 @@ export function initAIGatewayResponsesWebSocket(
     maxPayload: RESPONSES_WEBSOCKET_MAX_PAYLOAD,
   });
   let closing: Promise<void> | undefined;
-  const drains = new Set<() => void>();
+  let removalVersion = 0;
+  const sessions = new Map<
+    WebSocket,
+    { workspaceId: string; userId: string | null; drain: () => void }
+  >();
+  const disconnectMember = (workspaceId: string, userId: string) => {
+    removalVersion++;
+    for (const [socket, session] of sessions) {
+      if (session.workspaceId === workspaceId && session.userId === userId) {
+        socket.terminate();
+      }
+    }
+  };
+  workspaceEventBus.on('memberRemoved', disconnectMember);
   const handshakes = new Set<Duplex>();
   const rejectUpgrade = (socket: Duplex) => {
     socket.end(
@@ -539,6 +557,7 @@ export function initAIGatewayResponsesWebSocket(
       return;
     }
     handshakes.add(socket);
+    let version = removalVersion;
     let upstream: WebSocket | undefined;
     try {
       const requestApiKey = String(request.headers.authorization ?? '').replace(
@@ -838,6 +857,16 @@ export function initAIGatewayResponsesWebSocket(
         }
       }
 
+      const { workspaceId, userId } = target;
+      // A slow upstream handshake can outlive the membership used to start it.
+      while (userId && version !== removalVersion) {
+        version = removalVersion;
+        if (!(await getWorkspaceUser(workspaceId, userId))) {
+          throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+        }
+        assertResponsesWebSocketOpen(upstream);
+      }
+
       if (closing || socket.destroyed) {
         upstream.terminate();
         return;
@@ -852,8 +881,8 @@ export function initAIGatewayResponsesWebSocket(
           trackFinalization,
           ...target,
         });
-        drains.add(drain);
-        downstream.once('close', () => drains.delete(drain));
+        sessions.set(downstream, { workspaceId, userId, drain });
+        downstream.once('close', () => sessions.delete(downstream));
       });
     } catch (error) {
       upstream?.terminate();
@@ -890,10 +919,11 @@ export function initAIGatewayResponsesWebSocket(
     close: () =>
       (closing ??= (async () => {
         for (const socket of handshakes) rejectUpgrade(socket);
-        for (const drain of drains) drain();
+        for (const session of sessions.values()) session.drain();
         await new Promise<void>((resolve, reject) => {
           wss.close((error) => (error ? reject(error) : resolve()));
         });
+        workspaceEventBus.off('memberRemoved', disconnectMember);
         await Promise.allSettled(pendingFinalizations);
       })()),
   };
@@ -1039,6 +1069,7 @@ export function initSocketio(
     logger.info('[WebSocket] No Redis URL configured, using in-memory adapter');
   }
 
+  let removalVersion = 0;
   io.use(async (socket, next) => {
     // Auth
     try {
@@ -1098,13 +1129,16 @@ export function initSocketio(
         );
       }
 
-      if (
-        !user.id ||
-        !isApiKeyWorkspaceAuthorized(workspaceId, user) ||
-        !(await getWorkspaceUser(workspaceId, user.id))
-      ) {
+      if (!user.id || !isApiKeyWorkspaceAuthorized(workspaceId, user)) {
         throw new Error('Forbidden');
       }
+      let version: number;
+      do {
+        version = removalVersion;
+        if (!(await getWorkspaceUser(workspaceId, user.id))) {
+          throw new Error('Forbidden');
+        }
+      } while (version !== removalVersion);
 
       socket.data.user = user;
       socket.data.token = token;
@@ -1121,6 +1155,7 @@ export function initSocketio(
     if (!socket.data.user) {
       return;
     }
+    socket.join(memberRoom(socket.data.workspaceId, socket.data.user.id));
 
     socket.onAny((eventName, eventData, callback) => {
       socketEventBus.emit(eventName, eventData, socket, callback);
@@ -1130,6 +1165,23 @@ export function initSocketio(
       cleanupSocketSubscriptions(socket);
     });
   });
+
+  const disconnectMember = (
+    workspaceId: string,
+    userId: string,
+    source?: 'remote'
+  ) => {
+    if (source !== 'remote' && options.attachToGlobalEventBus === false) return;
+    removalVersion++;
+    io.local.in(memberRoom(workspaceId, userId)).disconnectSockets(true);
+    if (pubClient && source !== 'remote') {
+      io.serverSideEmit('workspaceMemberRemoved', workspaceId, userId);
+    }
+  };
+  io.on('workspaceMemberRemoved', (workspaceId: string, userId: string) => {
+    workspaceEventBus.emit('memberRemoved', workspaceId, userId, 'remote');
+  });
+  workspaceEventBus.on('memberRemoved', disconnectMember);
 
   const unbindEventBus =
     options.attachToGlobalEventBus === false
@@ -1146,6 +1198,7 @@ export function initSocketio(
     close: () =>
       (closing ??= (async () => {
         unbindEventBus();
+        workspaceEventBus.off('memberRemoved', disconnectMember);
         await io.close();
         const clients = [pubClient, subClient].filter(
           (client): client is SocketIORedisClient => Boolean(client)

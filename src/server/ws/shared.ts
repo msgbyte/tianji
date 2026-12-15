@@ -72,6 +72,11 @@ export interface SocketEventMap {
 export const socketEventBus = new EventEmitter<SocketEventMap>(); // for system
 export const subscribeEventBus = new EventEmitter<SubscribeEventMap>(); // for business
 
+// Unlike socketEventBus, these events must never come from a client.
+export const workspaceEventBus = new EventEmitter<{
+  memberRemoved: (workspaceId: string, userId: string, source?: 'remote') => void;
+}>();
+
 type SubscribeInitializerFn<
   T extends keyof SubscribeEventMap = keyof SubscribeEventMap,
 > = (
