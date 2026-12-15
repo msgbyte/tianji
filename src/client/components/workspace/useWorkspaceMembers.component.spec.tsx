@@ -1,9 +1,14 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, test, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { ROLES } from '@tianji/shared';
 import { useWorkspaceMembers } from './useWorkspaceMembers';
+
+const mockKick = vi.fn();
+const mockRefetch = vi.fn();
+const mockWorkspace = { id: 'workspace_1', role: ROLES.owner };
 
 const mockMembers = [
   {
@@ -61,7 +66,7 @@ const mockMembers = [
   {
     userId: 'user_internal_upper_1234',
     workspaceId: 'workspace_1',
-    role: ROLES.readOnly,
+    role: ROLES.owner,
     createdAt: '2026-01-05T00:00:00.000Z',
     user: {
       username: '88eccdf4-1893-4259-abf3-4cbf82a5b8fc@AUTH.TIANJI.COM',
@@ -81,10 +86,7 @@ vi.mock('@i18next-toolkit/react', () => ({
 }));
 
 vi.mock('../../store/user', () => ({
-  useCurrentWorkspace: () => ({
-    id: 'workspace_1',
-    role: ROLES.owner,
-  }),
+  useCurrentWorkspace: () => mockWorkspace,
   useUserInfo: () => ({
     id: 'user_admin_1234567890',
   }),
@@ -101,7 +103,15 @@ vi.mock('@/api/trpc', () => ({
           options?: { select?: (data: typeof mockMembers) => unknown }
         ) => ({
           data: options?.select ? options.select(mockMembers) : mockMembers,
-          refetch: vi.fn(),
+          refetch: mockRefetch,
+        }),
+      },
+      kick: {
+        useMutation: ({ onSuccess }: { onSuccess: () => Promise<void> }) => ({
+          mutate: (input: unknown) => {
+            mockKick(input);
+            void onSuccess();
+          },
         }),
       },
       updateMemberRole: {
@@ -125,6 +135,52 @@ function MembersTableHarness() {
 }
 
 describe('useWorkspaceMembers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockWorkspace.role = ROLES.owner;
+  });
+
+  test('confirms the selected member and refreshes only after removal', async () => {
+    const user = userEvent.setup();
+    render(<MembersTableHarness />);
+
+    for (const name of ['admin', 'Diego Morales']) {
+      const row = screen.getByRole('row', { name: new RegExp(name) });
+      expect(
+        within(row).queryByRole('button', { name: 'Remove Member' })
+      ).not.toBeInTheDocument();
+    }
+
+    const row = screen.getByRole('row', { name: /Sofia Gomez/ });
+    const remove = within(row).getByRole('button', { name: 'Remove Member' });
+    await user.click(remove);
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Sofia Gomez');
+    expect(dialog).toHaveTextContent('sofia@example.com');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(mockKick).not.toHaveBeenCalled();
+    expect(mockRefetch).not.toHaveBeenCalled();
+
+    await user.click(remove);
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(mockKick).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'workspace_1',
+      targetUserId: 'user_oauth_1234567890',
+    });
+    expect(mockRefetch).toHaveBeenCalledOnce();
+  });
+
+  test.each([ROLES.admin, ROLES.write, ROLES.readOnly])(
+    'hides removal controls for %s',
+    (role) => {
+      mockWorkspace.role = role;
+      render(<MembersTableHarness />);
+      expect(
+        screen.queryByRole('button', { name: 'Remove Member' })
+      ).not.toBeInTheDocument();
+    }
+  );
+
   test('omits username subtitle under member display names while preserving email display', () => {
     render(<MembersTableHarness />);
 

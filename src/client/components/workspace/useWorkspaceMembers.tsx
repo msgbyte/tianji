@@ -8,7 +8,8 @@ import {
 } from '@/api/trpc';
 import { createColumnHelper, DataTable } from '@/components/DataTable';
 import { useMemo, useState } from 'react';
-import { LuPencil } from 'react-icons/lu';
+import { LuPencil, LuUserMinus } from 'react-icons/lu';
+import { AlertConfirm } from '@/components/AlertConfirm';
 import {
   Dialog,
   DialogContent,
@@ -111,6 +112,15 @@ export function useWorkspaceMembers() {
     onSuccess: defaultSuccessHandler,
     onError: defaultErrorHandler,
   });
+
+  const { mutate: kickMember, isPending: isRemoving } =
+    trpc.workspace.kick.useMutation({
+      onSuccess: async () => {
+        defaultSuccessHandler();
+        await refetchMembers();
+      },
+      onError: defaultErrorHandler,
+    });
 
   const [handleUpdateRole, isUpdateRoleLoading] = useEventWithLoading(
     async () => {
@@ -226,8 +236,10 @@ export function useWorkspaceMembers() {
       }),
       columnHelper.accessor('role', {
         header: t('Role'),
-        size: 135,
+        size: 175,
         cell: (props) => {
+          const member = props.row.original;
+          const { user } = member;
           const memberRole = props.getValue() as ROLES;
 
           return (
@@ -241,31 +253,73 @@ export function useWorkspaceMembers() {
                 {memberRoleTranslation[memberRole] ?? memberRole}
               </span>
               {role === ROLES.owner &&
-                props.row.original.role !== ROLES.owner &&
-                props.row.original.userId !== userId && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-6 w-6 shrink-0"
-                    aria-label={t('Update Member Role')}
-                    onClick={() => {
-                      setEditMember(props.row.original);
-                      setSelectedRole(props.row.original.role);
-                    }}
-                  >
-                    <LuPencil className="h-3 w-3" />
-                  </Button>
+                memberRole !== ROLES.owner &&
+                member.userId !== userId && (
+                  <div className="ml-auto flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 shrink-0"
+                      aria-label={t('Update Member Role')}
+                      onClick={() => {
+                        setEditMember(member);
+                        setSelectedRole(member.role);
+                      }}
+                    >
+                      <LuPencil className="h-3 w-3" />
+                    </Button>
+                    <AlertConfirm
+                      title={t('Remove member from workspace?')}
+                      description={t(
+                        'This member will lose access to this workspace. Their account and other workspaces will be unaffected.'
+                      )}
+                      content={
+                        <div className="break-words">
+                          <div className="font-medium">
+                            {user.nickname || user.username}
+                          </div>
+                          <div className="text-muted-foreground text-sm">
+                            {user.email && !isInternalAuthAddress(user.email)
+                              ? user.email
+                              : member.userId}
+                          </div>
+                        </div>
+                      }
+                      onConfirm={() =>
+                        kickMember({
+                          workspaceId: member.workspaceId,
+                          targetUserId: member.userId,
+                        })
+                      }
+                    >
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="text-destructive hover:text-destructive h-6 w-6"
+                        aria-label={t('Remove Member')}
+                        title={t('Remove Member')}
+                        disabled={isRemoving}
+                      >
+                        <LuUserMinus className="h-3.5 w-3.5" />
+                      </Button>
+                    </AlertConfirm>
+                  </div>
                 )}
             </div>
           );
         },
       }),
     ];
-  }, [t, role, userId, memberRoleTranslation]);
+  }, [t, role, userId, memberRoleTranslation, kickMember, isRemoving]);
 
   const tableEl = (
     <>
-      <DataTable columns={columns} data={members} />
+      <DataTable
+        columns={columns}
+        data={members}
+        getRowId={(member) => member.userId}
+      />
       <Dialog
         open={!!editMember}
         onOpenChange={(open) => !open && setEditMember(null)}
