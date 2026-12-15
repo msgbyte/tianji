@@ -1,5 +1,22 @@
 
 
+## [2.2.4](https://github.com/msgbyte/tianji/compare/v2.2.3...v2.2.4) (2026-12-15)
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** Replace WorkspaceService.workspaceTick with WorkspaceService.workspaceKick.
+* **workspace:** Replace workspace.tick and DELETE /workspace/{workspaceId}/tick with workspace.kick and DELETE /workspace/{workspaceId}/kick. Return the removed user ID as JSON.
+
+### Features
+
+* **client:** let workspace owners remove members with confirmation ([5a09cf6](https://github.com/msgbyte/tianji/commit/5a09cf6a598f34891f6a724fc65849b6801427b6))
+* **workspace:** remove members and revoke active connections ([84d6d1a](https://github.com/msgbyte/tianji/commit/84d6d1ac10f4730bd0044739ef0fe0dd487ff3ee))
+
+### Bug Fixes
+
+* **sdk:** expose the workspace kick operation ([3b22fc2](https://github.com/msgbyte/tianji/commit/3b22fc2d4dae75a790e8cc299d8fe881911fbc23))
+* **security:** harden install script, monitor public reads, role query, and invitation acceptance ([#310](https://github.com/msgbyte/tianji/issues/310)) ([4dcc166](https://github.com/msgbyte/tianji/commit/4dcc166f89e7f6e57b2aac008f7ec5f48fb7dce6))
+
 ## [2.2.3](https://github.com/msgbyte/tianji/compare/v2.2.2...v2.2.3) (2026-12-13)
 
 ### Features
