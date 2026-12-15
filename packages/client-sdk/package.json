@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc",
     "prepare": "tsc",
-    "generate:client": "openapi-ts -i ../../website/openapi.json -o src/open/client",
+    "generate:client": "openapi-ts -i ../../website/static/openapi.json -o src/open/client",
     "test": "vitest"
   },
   "files": [

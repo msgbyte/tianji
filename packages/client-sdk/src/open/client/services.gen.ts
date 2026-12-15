@@ -809,18 +809,18 @@ export class WorkspaceService {
     }
     
     /**
-     * Kick member
-     * Administrator kicks a user out of a workspace.
+     * Remove workspace member
+     * A workspace owner can remove a member who is not an owner.
      * @param data The data for the request.
      * @param data.workspaceId
      * @param data.targetUserId
      * @returns unknown Successful response
      * @throws ApiError
      */
-    public static workspaceTick(data: $OpenApiTs['/workspace/{workspaceId}/tick']['delete']['req']): CancelablePromise<$OpenApiTs['/workspace/{workspaceId}/tick']['delete']['res'][200]> {
+    public static workspaceKick(data: $OpenApiTs['/workspace/{workspaceId}/kick']['delete']['req']): CancelablePromise<$OpenApiTs['/workspace/{workspaceId}/kick']['delete']['res'][200]> {
         return __request(OpenAPI, {
             method: 'DELETE',
-            url: '/workspace/{workspaceId}/tick',
+            url: '/workspace/{workspaceId}/kick',
             path: {
                 workspaceId: data.workspaceId
             },

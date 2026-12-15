@@ -1533,7 +1533,7 @@ export type $OpenApiTs = {
             };
         };
     };
-    '/workspace/{workspaceId}/tick': {
+    '/workspace/{workspaceId}/kick': {
         delete: {
             req: {
                 targetUserId: string;
@@ -1543,7 +1543,9 @@ export type $OpenApiTs = {
                 /**
                  * Successful response
                  */
-                200: unknown;
+                200: {
+                    userId: string;
+                };
                 /**
                  * Invalid input data
                  */
