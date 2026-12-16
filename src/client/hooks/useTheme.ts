@@ -115,6 +115,11 @@ export function useTheme() {
   return { theme, saveTheme, colors };
 }
 
+export const ANTD_FOCUS_TOKENS = {
+  lineWidthFocus: 0,
+  controlOutlineWidth: 0,
+};
+
 export function useAntdTheme(): ThemeConfig {
   const colorScheme = useSettingsTheme();
   const algorithm =
@@ -127,6 +132,7 @@ export function useAntdTheme(): ThemeConfig {
         "'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif",
       borderRadius: 6,
       controlHeight: 36,
+      ...ANTD_FOCUS_TOKENS,
     },
     components: {
       Button: {

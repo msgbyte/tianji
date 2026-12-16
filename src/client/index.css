@@ -8,7 +8,6 @@
   border-width: 0; /* 2 */
   border-style: solid; /* 2 */
   border-color: theme('borderColor.DEFAULT', currentColor); /* 2 */
-  outline: 0;
 }
 
 ::before,
@@ -71,6 +70,46 @@ a {
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:focus {
+  outline: none;
+}
+
+/* Use the foreground color to tint both solid and transparent controls. */
+.ui-button:focus-visible,
+.ui-tabs-trigger:focus-visible,
+.ant-btn:focus-visible,
+.ant-switch:focus-visible,
+.ant-modal .ant-modal-close:focus-visible,
+.ant-collapse-header:focus-visible,
+.ant-pagination > li:focus-visible,
+.ant-segmented:focus-visible,
+.ant-segmented-item-focused,
+.ant-typography .ant-typography-copy:focus-visible,
+.ant-tabs-tab-focus,
+.ant-checkbox-wrapper:has(:focus-visible),
+.ant-radio-wrapper:has(:focus-visible),
+.ant-radio-button-wrapper:has(:focus-visible) {
+  --focus-fill: color-mix(in srgb, currentColor 15%, transparent);
+  background-image: linear-gradient(var(--focus-fill), var(--focus-fill));
+}
+
+/* Forced colors suppress gradients and replace ordinary focus fills. */
+@media (forced-colors: active) {
+  :is(a, button, input, select, textarea):focus-visible,
+  :is([role='button'], [role='tab'], [role='option'], [role='menuitem']):focus-visible,
+  .ant-pagination > li:focus-visible > :is(a, button),
+  .ant-select-selector:has(:focus-visible),
+  .ant-segmented:focus-visible .ant-segmented-item-selected,
+  .ant-segmented-item-focused,
+  .ant-checkbox-wrapper:has(:focus-visible),
+  .ant-radio-wrapper:has(:focus-visible),
+  .ant-radio-button-wrapper:has(:focus-visible) {
+    background: Highlight !important;
+    color: HighlightText !important;
+    forced-color-adjust: none;
+  }
+}
 
 .ant-switch {
   @apply bg-muted;

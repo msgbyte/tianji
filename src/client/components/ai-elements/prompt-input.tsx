@@ -68,9 +68,8 @@ export const PromptInputTextarea = ({
   return (
     <Textarea
       className={cn(
-        'w-full resize-none rounded-none border-none p-3 shadow-none outline-none ring-0',
-        'field-sizing-content max-h-[6lh] bg-transparent dark:bg-transparent',
-        'focus-visible:ring-0',
+        'w-full resize-none rounded-none border-none p-3 shadow-none',
+        'field-sizing-content max-h-[6lh] bg-transparent focus-visible:bg-transparent dark:bg-transparent',
         className
       )}
       name="message"

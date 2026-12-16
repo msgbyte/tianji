@@ -428,7 +428,7 @@ describe('MobileLayout account dropdown menu', () => {
     expect(sidebar.contains(subMenu)).toBe(false);
   });
 
-  it('preserves keyboard focus rings and restores focus on keyboard close without focusing the trigger after pointer selection', async () => {
+  it('restores focus on keyboard close without focusing the trigger after pointer selection', async () => {
     render(
       <div className="App">
         <div data-testid="outside-area">Outside</div>
@@ -439,9 +439,6 @@ describe('MobileLayout account dropdown menu', () => {
     const trigger = screen.getByRole('button', {
       name: 'Workspace and account menu',
     });
-
-    expect(trigger).toHaveClass('focus-visible:ring-1');
-    expect(trigger).not.toHaveClass('focus-visible:ring-0');
 
     // Pointer open + pointer select in main menu: do not leave focus on trigger.
     dispatchPointerDown(trigger);

@@ -35,9 +35,8 @@ interface UseKeyboardFocusReturnOptions {
 }
 
 /**
- * Restores focus to an overlay trigger only after keyboard interaction,
- * avoiding unintended focus-visible rings and trapped trigger focus after
- * pointer selections.
+ * Restore focus after keyboard interaction without trapping it on the
+ * trigger after pointer selections.
  */
 export function useKeyboardFocusReturn<T extends HTMLElement = HTMLButtonElement>(
   targetRef: React.RefObject<T | null>,

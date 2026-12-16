@@ -29,7 +29,7 @@ export const EditableText: React.FC<EditableTextProps> = React.memo((props) => {
           ref={inputRef}
           autoFocus={true}
           type="text"
-          className="h-[1.5em] border-none p-0 text-base shadow-none focus-visible:ring-0"
+          className="h-[1.5em] border-none p-0 text-base shadow-none focus-visible:bg-transparent"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => {
