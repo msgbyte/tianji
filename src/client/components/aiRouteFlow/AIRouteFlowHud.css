@@ -98,16 +98,6 @@
   background: var(--rf-surface-active);
 }
 
-.tianji-route-flow-hud .rf-node-btn:focus-visible,
-.tianji-route-flow-hud .rf-core-btn:focus-visible,
-.tianji-route-flow-hud .rf-ctrl-btn:focus-visible,
-.tianji-route-flow-hud .rf-reset-btn:focus-visible,
-.tianji-route-flow-hud .rf-log-btn:focus-visible,
-.tianji-route-flow-hud .rf-back-link:focus-visible {
-  outline: 2px solid #e4e4e7;
-  outline-offset: 2px;
-}
-
 .tianji-route-flow-hud .rf-node-btn.is-dim {
   opacity: 0.3;
 }
@@ -603,6 +593,15 @@
 
 .tianji-route-flow-hud .rf-reset-btn:hover {
   background: rgba(255, 255, 255, 0.16);
+}
+
+.tianji-route-flow-hud .rf-node-btn:focus-visible,
+.tianji-route-flow-hud .rf-core-btn:focus-visible,
+.tianji-route-flow-hud .rf-ctrl-btn:focus-visible,
+.tianji-route-flow-hud .rf-reset-btn:focus-visible,
+.tianji-route-flow-hud .rf-log-btn:focus-visible,
+.tianji-route-flow-hud .rf-back-link:focus-visible {
+  background: #3f3f46;
 }
 
 .tianji-route-flow-hud .rf-inspector-title {

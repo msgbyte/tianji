@@ -138,7 +138,7 @@ function ApplicationOverviewComponent() {
                         <Link
                           to="/application/$applicationId"
                           params={{ applicationId: application.id }}
-                          className="focus-visible:ring-ring inline-block max-w-64 truncate align-middle font-medium focus-visible:outline-none focus-visible:ring-2"
+                          className="inline-block max-w-64 truncate align-middle font-medium focus-visible:underline"
                         >
                           {application.name}
                         </Link>

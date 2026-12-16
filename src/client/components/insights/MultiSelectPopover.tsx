@@ -146,7 +146,7 @@ export const MultiSelectPopover: React.FC<MultiSelectPopoverProps> = (
         {children || (
           <div
             className={cn(
-              'border-input bg-background ring-offset-background focus:ring-ring flex min-h-9 w-full cursor-pointer items-center justify-between rounded-md border px-2 py-0.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
+              'border-input bg-background focus-visible:bg-accent flex min-h-9 w-full cursor-pointer items-center justify-between rounded-md border px-2 py-0.5 text-sm disabled:cursor-not-allowed disabled:opacity-50',
               triggerClassName
             )}
           >

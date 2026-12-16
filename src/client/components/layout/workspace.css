@@ -69,8 +69,8 @@
   color: hsl(var(--foreground));
 }
 .workspace-nav-link:focus-visible {
-  outline: 2px solid hsl(var(--ring));
-  outline-offset: 2px;
+  color: hsl(var(--foreground));
+  background: hsl(var(--foreground) / 0.12);
 }
 .workspace-nav-count {
   margin-left: auto;
@@ -200,10 +200,6 @@
   justify-content: flex-start;
   overflow-x: auto;
 }
-.workspace-shell .ui-tabs-trigger:focus-visible {
-  outline: 2px solid hsl(var(--ring));
-  outline-offset: -3px;
-}
 .workspace-mobile-nav {
   background: hsl(var(--workspace-chrome));
 }
@@ -292,10 +288,7 @@
     background-color 120ms,
     color 120ms;
 }
-.common-header-back a:focus-visible {
-  outline: 2px solid hsl(var(--ring));
-  outline-offset: 4px;
-}
+.common-header-back a:focus-visible,
 .common-header-back a:hover {
   color: hsl(var(--foreground));
   background: hsl(var(--muted) / 0.6);

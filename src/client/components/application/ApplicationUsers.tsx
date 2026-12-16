@@ -230,7 +230,7 @@ export function ApplicationUsers({ applicationId }: { applicationId: string }) {
               type="button"
               onClick={props.row.getToggleExpandedHandler()}
               aria-expanded={props.row.getIsExpanded()}
-              className="focus-visible:ring-ring flex flex-wrap items-center gap-1.5 rounded text-left transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1"
+              className="flex flex-wrap items-center gap-1.5 rounded text-left transition-opacity hover:opacity-80 focus-visible:opacity-80"
             >
               {previewEntries.map(([key, val]) => (
                 <Badge
@@ -379,7 +379,7 @@ export function ApplicationUsers({ applicationId }: { applicationId: string }) {
                     aria-expanded={fieldOpen}
                     aria-describedby="identify-field-hint"
                     className={cn(
-                      'border-input ring-offset-background focus-visible:ring-ring flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2',
+                      'border-input focus-visible:bg-accent flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border bg-transparent px-3 py-2 text-sm shadow-sm',
                       !field && 'text-muted-foreground'
                     )}
                   >

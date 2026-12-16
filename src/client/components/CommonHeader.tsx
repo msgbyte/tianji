@@ -80,8 +80,7 @@ export const CommonHeader: React.FC<CommonHeaderProps> = React.memo((props) => {
       {back && <div className="common-header-back w-full">{back}</div>}
       <div className="flex min-w-0 flex-1 flex-col gap-y-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {/* Leave room for focus rings around controls in composite titles. */}
-          <h1 className="-m-1 min-w-0 truncate p-1 text-lg font-semibold tracking-tight">
+          <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight">
             {props.title}
           </h1>
           {props.meta && (

@@ -24,7 +24,7 @@ export function ImagePreview({
       <Dialog.Trigger asChild>
         <button
           type="button"
-          className="focus-visible:ring-ring inline-flex cursor-zoom-in rounded focus-visible:ring-2"
+          className="inline-flex cursor-zoom-in rounded focus-visible:opacity-80"
         >
           <Image
             src={src}

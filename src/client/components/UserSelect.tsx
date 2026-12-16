@@ -189,7 +189,7 @@ export const UserMultiSelect = React.memo(
         aria-invalid={ariaInvalid}
         aria-expanded={!disabled ? open : undefined}
         className={cn(
-          'border-input bg-background ring-offset-background focus:ring-ring flex min-h-10 w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2',
+          'border-input bg-background focus-visible:bg-accent flex min-h-10 w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm',
           disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
           className
         )}

@@ -284,7 +284,7 @@ function Models() {
                               <Link
                                 to="/aiGateway/models/$modelId"
                                 params={{ modelId: model.modelId }}
-                                className="focus-visible:ring-ring inline-block max-w-xs truncate rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2"
+                                className="inline-block max-w-xs truncate rounded-sm font-medium focus-visible:underline"
                               >
                                 {model.name}
                               </Link>

@@ -173,7 +173,7 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
                         <TableCell className="min-w-44 py-4 font-medium">
                           <Link
                             to={item.href}
-                            className="common-list-item rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
+                            className="common-list-item rounded-sm focus-visible:underline"
                             onClick={() =>
                               globalEventBus.emit('commonListSelected')
                             }
@@ -289,7 +289,7 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
                     aria-current={isSelected ? 'page' : undefined}
                     className={cn(
                       'common-list-item flex min-w-0 flex-col items-start gap-2 rounded-md border border-transparent px-3 py-2.5 text-left text-sm transition-colors',
-                      'hover:bg-muted/60 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2',
+                      'hover:bg-muted/60 focus-visible:bg-accent',
                       isSelected && 'border-border bg-muted/80'
                     )}
                     onClick={() => {

@@ -708,7 +708,7 @@ function ModelRequests({
                                 : t('Expand attempts')
                             }
                             onClick={() => toggleRow(row.id)}
-                            className="focus-visible:ring-ring hover:text-foreground inline-flex h-6 w-6 items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-2"
+                            className="hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground inline-flex h-6 w-6 items-center justify-center rounded-sm"
                           >
                             {isOpen ? (
                               <LuChevronDown

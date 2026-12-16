@@ -183,7 +183,7 @@ function WebsiteOverviewComponent() {
                           <Link
                             to="/website/$websiteId"
                             params={{ websiteId: website.id }}
-                            className="focus-visible:ring-ring inline-block max-w-64 truncate align-middle font-medium focus-visible:outline-none focus-visible:ring-2"
+                            className="inline-block max-w-64 truncate align-middle font-medium focus-visible:underline"
                           >
                             {website.name}
                           </Link>
