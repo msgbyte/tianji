@@ -21,7 +21,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { pickColorWithNum } from '@/utils/color';
 import { useTranslation } from '@i18next-toolkit/react';
 import { Empty, Spin } from 'antd';
 import dayjs from 'dayjs';
@@ -36,6 +35,9 @@ export interface RetentionDialogProps {
 }
 
 const retentionDays = Array.from({ length: 31 }, (_, day) => day);
+// Step around the hue circle by the golden angle to avoid repeating colors.
+const goldenAngle = 180 * (3 - Math.sqrt(5));
+const defaultVisibility: Record<string, boolean> = { all: true };
 
 export function RetentionDialog(props: RetentionDialogProps) {
   const { t } = useTranslation();
@@ -87,26 +89,35 @@ export function RetentionChart({
 }) {
   const { t } = useTranslation();
   const [showCohorts, setShowCohorts] = useState(false);
-  const [selectedCohorts, setSelectedCohorts] = useState<string[]>([]);
+  // The first explicit choice replaces the default total. Keep unchecked
+  // entries in the legend so they can be restored with the table collapsed.
+  const [selection, setSelection] = useState<Record<string, boolean>>();
+  const visibility = selection ?? defaultVisibility;
+  const toggleSeries = (key: string) => {
+    setSelection((current) => {
+      const checked = (current ?? defaultVisibility)[key];
+      return { ...current, [key]: !checked };
+    });
+  };
 
-  const chartConfig = useMemo<ChartConfig>(
-    () => ({
-      all: { label: t('All start dates'), color: pickColorWithNum(0) },
-      ...Object.fromEntries(
-        data
-          .map(
-            (row, index) =>
-              [
-                row.date,
-                { label: row.date, color: pickColorWithNum(index + 1) },
-              ] as const
-          )
-          .filter(([date]) => selectedCohorts.includes(date))
-      ),
-    }),
-    [data, selectedCohorts, t]
+  const rows = useMemo(
+    () => [
+      {
+        key: 'all',
+        label: t('All start dates'),
+        color: 'hsl(var(--muted-foreground))',
+        users: data.reduce((total, row) => total + row.cohortSize, 0),
+      },
+      ...data.map((row, index) => ({
+        key: row.date,
+        label: row.date,
+        color: `oklch(62% 0.16 ${Math.round(index * goldenAngle) % 360})`,
+        users: row.cohortSize,
+      })),
+    ],
+    [data, t]
   );
-  const chartData = useMemo(
+  const points = useMemo(
     () =>
       retentionDays.map((day) => {
         const point: TimeEventChartData = { date: String(day) };
@@ -115,13 +126,11 @@ export function RetentionChart({
 
         data.forEach((row) => {
           const retained = row.retention[day];
-          if (retained === null) {
+          if (retained === null || row.cohortSize === 0) {
             return;
           }
 
-          point[row.date] = row.cohortSize
-            ? (retained / row.cohortSize) * 100
-            : 0;
+          point[row.date] = (retained / row.cohortSize) * 100;
           retainedUsers += retained;
           totalUsers += row.cohortSize;
         });
@@ -134,16 +143,22 @@ export function RetentionChart({
       }),
     [data]
   );
-  const totalUsers = data.reduce((total, row) => total + row.cohortSize, 0);
-  const formatPercent = (value: number | undefined) =>
-    value === undefined ? '-' : `${value.toFixed(1)}%`;
-  const toggleCohort = (date: string, selected: boolean) => {
-    setSelectedCohorts((current) =>
-      selected
-        ? [...current, date]
-        : current.filter((selectedDate) => selectedDate !== date)
+  const { chartConfig, chartData, legend } = useMemo(() => {
+    const legend = rows.filter(({ key }) => key === 'all' || key in visibility);
+    const chartConfig: ChartConfig = {};
+    for (const { key, label, color } of legend) {
+      if (visibility[key]) chartConfig[key] = { label, color };
+    }
+
+    // Trim only the unobserved tail. A measured zero is still a data point.
+    const keys = Object.keys(chartConfig);
+    const lastDay = points.findLastIndex((point) =>
+      keys.some((key) => point[key] !== undefined)
     );
-  };
+    const chartData =
+      lastDay === points.length - 1 ? points : points.slice(0, lastDay + 1);
+    return { chartConfig, chartData, legend };
+  }, [rows, points, visibility]);
 
   if (isLoading) {
     return (
@@ -162,28 +177,66 @@ export function RetentionChart({
   }
 
   return (
-    <div className="min-h-0 space-y-4 overflow-y-auto">
-      <TimeEventChart
-        className="h-[360px] w-full"
-        data={chartData}
-        unit="day"
-        chartType="line"
-        chartConfig={chartConfig}
-        drawGradientArea={false}
-        drawDashLine={false}
-        hideLegend
-        yAxisDomain={[0, 100]}
-        valueFormatter={(value) => `${value.toFixed(1)}%`}
-        xAxisLabelFormatter={(value) => `${t('Day')} ${value}`}
-        tooltipLabelFormatter={(value) => `${t('Day')} ${value}`}
-      />
+    <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto">
+      <div className="h-[clamp(150px,36vh,360px)] shrink-0">
+        {chartData.length ? (
+          <TimeEventChart
+            className="aspect-auto h-full w-full"
+            data={chartData}
+            unit="day"
+            chartType="line"
+            chartConfig={chartConfig}
+            drawGradientArea={false}
+            drawDashLine={false}
+            hideLegend
+            showEndDots
+            isAnimationActive={false}
+            yAxisDomain={[0, 100]}
+            valueFormatter={(value) => `${value.toFixed(1)}%`}
+            xAxisLabelFormatter={(value) => `${t('Day')} ${value}`}
+            tooltipLabelFormatter={(value) => `${t('Day')} ${value}`}
+          />
+        ) : (
+          <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
+            {showCohorts ? (
+              <span role="status">{t('Pick a date')}</span>
+            ) : (
+              <Button variant="outline" onClick={() => setShowCohorts(true)}>
+                {t('Pick a date')}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
 
-      <div className="rounded-md border">
+      {(showCohorts || legend.length > 1) && (
+        <div className="flex max-h-20 shrink-0 flex-wrap justify-center gap-1 overflow-y-auto">
+          {legend.map(({ key, label, color }) => (
+            <Button
+              key={key}
+              variant="ghost"
+              size="sm"
+              className="gap-2 tabular-nums aria-[pressed=false]:line-through aria-[pressed=false]:opacity-60"
+              aria-pressed={!!visibility[key]}
+              onClick={() => toggleSeries(key)}
+            >
+              <span
+                className="size-3 rounded-full"
+                style={{ backgroundColor: color }}
+              />
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      <div className="min-h-24 rounded-md border [&>div]:h-full">
         <Table>
-          <TableHeader>
+          <TableHeader className="bg-background sticky top-0 z-10">
             <TableRow>
-              <TableHead className="w-10" />
-              <TableHead className="min-w-48">{t('Start date')}</TableHead>
+              <TableHead className="bg-background sticky left-0 min-w-52 pl-12">
+                {t('Start date')}
+              </TableHead>
               <TableHead className="min-w-24 text-right">
                 {t('Users')}
               </TableHead>
@@ -195,78 +248,65 @@ export function RetentionChart({
             </TableRow>
           </TableHeader>
           <TableBody>
-            <TableRow>
-              <TableCell>
-                <Button
-                  aria-label={t(showCohorts ? 'Hide cohorts' : 'Show cohorts')}
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => setShowCohorts((shown) => !shown)}
+            {rows.map(({ key, label, color, users }) => {
+              const isTotal = key === 'all';
+              if (!isTotal && !showCohorts) return null;
+
+              return (
+                <TableRow
+                  key={key}
+                  className={isTotal ? 'font-medium' : undefined}
                 >
-                  {showCohorts ? <LuChevronDown /> : <LuChevronRight />}
-                </Button>
-              </TableCell>
-              <TableCell>
-                <div className="flex items-center gap-2 font-medium">
-                  <Checkbox
-                    checked
-                    disabled
-                    aria-label={t('All start dates')}
-                  />
-                  <span
-                    className="size-3 rounded-full"
-                    style={{ backgroundColor: pickColorWithNum(0) }}
-                  />
-                  {t('All start dates')}
-                </div>
-              </TableCell>
-              <TableCell className="text-right font-medium">
-                {totalUsers.toLocaleString()}
-              </TableCell>
-              {retentionDays.map((day) => (
-                <TableCell key={day} className="text-right font-medium">
-                  {formatPercent(chartData[day]?.all as number | undefined)}
-                </TableCell>
-              ))}
-            </TableRow>
-            {showCohorts &&
-              data.map((row, index) => (
-                <TableRow key={row.date}>
-                  <TableCell />
-                  <TableCell>
+                  <TableCell className="bg-background group-hover/tr:bg-muted sticky left-0">
                     <div className="flex items-center gap-2">
-                      <Checkbox
-                        aria-label={row.date}
-                        checked={selectedCohorts.includes(row.date)}
-                        onCheckedChange={(checked) =>
-                          toggleCohort(row.date, checked === true)
-                        }
-                      />
-                      <span
-                        className="size-3 rounded-full"
-                        style={{ backgroundColor: pickColorWithNum(index + 1) }}
-                      />
-                      {row.date}
+                      {isTotal ? (
+                        <Button
+                          aria-label={
+                            showCohorts ? t('Hide cohorts') : t('Show cohorts')
+                          }
+                          aria-expanded={showCohorts}
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => setShowCohorts((shown) => !shown)}
+                        >
+                          {showCohorts ? <LuChevronDown /> : <LuChevronRight />}
+                        </Button>
+                      ) : (
+                        <span className="w-8 shrink-0" />
+                      )}
+                      <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap">
+                        <Checkbox
+                          aria-label={label}
+                          checked={!!visibility[key]}
+                          onCheckedChange={() => toggleSeries(key)}
+                        />
+                        <span
+                          className="size-3 rounded-full"
+                          style={{ backgroundColor: color }}
+                        />
+                        {label}
+                      </label>
                     </div>
                   </TableCell>
-                  <TableCell className="text-right">
-                    {row.cohortSize.toLocaleString()}
+                  <TableCell className="text-right tabular-nums">
+                    {users.toLocaleString()}
                   </TableCell>
-                  {retentionDays.map((day) => {
-                    const retained = row.retention[day];
-                    const value =
-                      retained === null || row.cohortSize === 0
-                        ? undefined
-                        : (retained / row.cohortSize) * 100;
-
+                  {points.map((point) => {
+                    const value = point[key];
                     return (
-                      <TableCell key={day} className="text-right">
-                        {formatPercent(value)}
+                      <TableCell
+                        key={point.date}
+                        className="text-right tabular-nums"
+                      >
+                        {typeof value === 'number'
+                          ? `${value.toFixed(1)}%`
+                          : '-'}
                       </TableCell>
                     );
                   })}
                 </TableRow>
-              ))}
+              );
+            })}
           </TableBody>
         </Table>
       </div>
