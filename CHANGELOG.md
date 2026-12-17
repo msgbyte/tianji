@@ -1,5 +1,18 @@
 
 
+## [2.2.5](https://github.com/msgbyte/tianji/compare/v2.2.4...v2.2.5) (2026-12-17)
+
+### Bug Fixes
+
+* **charts:** show new series and allow hidden series to be restored ([e583820](https://github.com/msgbyte/tianji/commit/e58382093e520e859f6898bae7ba6735d654eb38))
+* **client:** replace focus rings on shared controls and Ant Design dialogs ([93fbc49](https://github.com/msgbyte/tianji/commit/93fbc49fb15e2c87996a7021a809c3a43f977962))
+* **client:** use in-place focus cues across workspace views and pickers ([00849b4](https://github.com/msgbyte/tianji/commit/00849b461688ac7769375b72542fcc4f57860165))
+* **retention:** make cohort and total visibility independently selectable ([58b8554](https://github.com/msgbyte/tianji/commit/58b855425ca08761702a50bba93db24c63e0babe))
+
+### Others
+
+* **client:** remove unused focus ring theme tokens ([a022ccd](https://github.com/msgbyte/tianji/commit/a022ccdbe6d6c55031d817601b868444cf17c995))
+
 ## [2.2.4](https://github.com/msgbyte/tianji/compare/v2.2.3...v2.2.4) (2026-12-15)
 
 ### ⚠ BREAKING CHANGES
