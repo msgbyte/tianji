@@ -241,7 +241,7 @@ const ChartTooltipContent = React.forwardRef<
                       {itemConfig?.label || item.name}
                     </span>
                   </div>
-                  {item.value && (
+                  {item.value != null && (
                     <span className="text-foreground font-mono font-medium tabular-nums">
                       {valueFormatter && typeof item.value === 'number'
                         ? valueFormatter(item.value)
@@ -285,14 +285,34 @@ const ChartLegend = RechartsPrimitive.Legend;
 type ChartLegendContentItem = NonNullable<
   RechartsPrimitive.LegendProps['payload']
 >[number];
+
+// Only explicit legend actions hide a series. New configuration keys start visible.
+function useChartVisibility(hideLegend: boolean) {
+  const [hidden, setHidden] = React.useState<Set<string>>(() => new Set());
+  const toggleSeries = ({ value }: ChartLegendContentItem) => {
+    setHidden((current) => {
+      const next = new Set(current);
+      if (next.has(value)) {
+        next.delete(value);
+      } else {
+        next.add(value);
+      }
+      return next;
+    });
+  };
+
+  return {
+    isHidden: (key: string) => !hideLegend && hidden.has(key),
+    toggleSeries,
+  };
+}
+
 const ChartLegendContent = React.forwardRef<
   HTMLDivElement,
   React.ComponentProps<'div'> &
     Pick<RechartsPrimitive.LegendProps, 'payload' | 'verticalAlign'> & {
       hideIcon?: boolean;
       nameKey?: string;
-    } & {
-      selectedItem?: string[];
       onItemClick?: (item: ChartLegendContentItem) => void;
     }
 >(
@@ -303,7 +323,6 @@ const ChartLegendContent = React.forwardRef<
       payload,
       verticalAlign = 'bottom',
       nameKey,
-      selectedItem,
       onItemClick,
     },
     ref
@@ -326,14 +345,18 @@ const ChartLegendContent = React.forwardRef<
         {payload.map((item) => {
           const key = `${nameKey || item.dataKey || 'value'}`;
           const itemConfig = getPayloadConfigFromPayload(config, item, key);
+          const Item = onItemClick ? 'button' : 'div';
 
           return (
-            <div
+            <Item
               key={item.value}
+              type={onItemClick ? 'button' : undefined}
+              aria-pressed={onItemClick ? !item.inactive : undefined}
               className={cn(
                 '[&>svg]:text-muted-foreground flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3',
-                typeof onItemClick === 'function' && 'cursor-pointer',
-                selectedItem?.includes(item.value) && 'font-bold'
+                onItemClick &&
+                  'focus-visible:bg-accent cursor-pointer rounded-sm',
+                onItemClick && (item.inactive ? 'opacity-60' : 'font-bold')
               )}
               onClick={() => onItemClick?.(item)}
             >
@@ -348,7 +371,7 @@ const ChartLegendContent = React.forwardRef<
                 />
               )}
               {itemConfig?.label}
-            </div>
+            </Item>
           );
         })}
       </div>
@@ -403,4 +426,5 @@ export {
   ChartLegend,
   ChartLegendContent,
   ChartStyle,
+  useChartVisibility,
 };

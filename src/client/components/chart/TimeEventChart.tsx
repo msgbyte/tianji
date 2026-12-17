@@ -7,6 +7,7 @@ import {
   AreaChart,
   CartesianGrid,
   Customized,
+  ReferenceDot,
   XAxis,
   YAxis,
 } from 'recharts';
@@ -17,6 +18,7 @@ import {
   ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
+  useChartVisibility,
 } from '../ui/chart';
 import { useStrokeDasharray } from '@/hooks/useStrokeDasharray';
 import { flatten, get, union, without } from 'lodash-es';
@@ -54,6 +56,8 @@ export interface TimeEventChartProps {
   isTrendingMode?: boolean;
   showDifference?: boolean;
   hideLegend?: boolean;
+  showEndDots?: boolean;
+  isAnimationActive?: boolean;
   valueFormatter?: (value: number) => string;
   xAxisLabelFormatter?: (value: string) => string;
   tooltipLabelFormatter?: (value: string) => string;
@@ -70,6 +74,7 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
       isTrendingMode = false,
       showDifference = false,
       hideLegend = false,
+      showEndDots = false,
       yAxisDomain,
       xAxisLabelFormatter,
       tooltipLabelFormatter,
@@ -82,9 +87,7 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
       const lineDasharray = strokeDasharray.find((s) => s.name === name);
       return lineDasharray ? lineDasharray.strokeDasharray : undefined;
     };
-    const [selectedItem, setSelectedItem] = useState<string[]>(() =>
-      Object.keys(chartConfig)
-    );
+    const { isHidden, toggleSeries } = useChartVisibility(hideLegend);
 
     // Use unique gradient id per chart instance to avoid SVG id collisions
     // when multiple charts coexist on the same page (e.g. all using `value` key).
@@ -113,6 +116,7 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
           unit={props.unit}
           yAxisDomain={yAxisDomain}
           chartConfig={chartConfig}
+          isAnimationActive={props.isAnimationActive}
           stacked={true}
           isTrendingMode={isTrendingMode}
           showDifference={showDifference}
@@ -124,20 +128,22 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
       );
     }
 
-    // Render time series chart (existing logic)
+    const keys = Object.keys(chartConfig);
+    const seriesColor = (key: string) =>
+      chartConfig[key].color ??
+      (colors.chart as Record<string, string>)[key] ??
+      colors.chart.default;
+
     return (
       <ChartContainer className={className} config={chartConfig}>
         <AreaChart
           data={props.data}
-          margin={{ top: 10, right: 0, left: 0, bottom: 0 }}
+          margin={{ top: 10, right: showEndDots ? 20 : 0, left: 0, bottom: 0 }}
         >
           {drawGradientArea && (
             <defs>
-              {Object.keys(chartConfig).map((key, i) => {
-                const color =
-                  chartConfig[key].color ??
-                  (colors.chart as any)[key] ??
-                  colors.chart.default;
+              {keys.map((key) => {
+                const color = seriesColor(key);
 
                 return (
                   <linearGradient
@@ -167,7 +173,7 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
             }
           />
           <YAxis
-            mirror
+            mirror={!showEndDots}
             domain={isTrendingMode ? ['auto', 'auto'] : yAxisDomain}
             tickFormatter={props.valueFormatter}
           />
@@ -175,20 +181,7 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
           {!hideLegend && (
             <ChartLegend
               className="max-h-24 flex-wrap gap-2 overflow-auto"
-              content={
-                <ChartLegendContent
-                  selectedItem={selectedItem}
-                  onItemClick={(item) => {
-                    setSelectedItem((selected) => {
-                      if (selected.includes(item.value)) {
-                        return selected.filter((s) => s !== item.value);
-                      } else {
-                        return [...selected, item.value];
-                      }
-                    });
-                  }}
-                />
-              }
+              content={<ChartLegendContent onItemClick={toggleSeries} />}
             />
           )}
 
@@ -248,16 +241,14 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
             }
           />
 
-          {Object.keys(chartConfig).map((key, i) => {
-            const color =
-              chartConfig[key].color ??
-              (colors.chart as any)[key] ??
-              colors.chart.default;
+          {keys.map((key) => {
+            const color = seriesColor(key);
 
             return (
               <Area
                 key={key}
-                hide={!selectedItem.includes(key)}
+                hide={isHidden(key)}
+                isAnimationActive={props.isAnimationActive}
                 type="monotone"
                 dataKey={key}
                 stackId={stacked ? '1' : undefined}
@@ -272,6 +263,22 @@ export const TimeEventChart: React.FC<TimeEventChartProps> = React.memo(
               />
             );
           })}
+          {showEndDots &&
+            keys.map((key) => {
+              if (isHidden(key)) return null;
+              const last = props.data.findLast((point) => point[key] != null);
+              return last ? (
+                <ReferenceDot
+                  key={`end-${key}`}
+                  isFront
+                  x={last.date}
+                  y={last[key]}
+                  r={4}
+                  fill={seriesColor(key)}
+                  stroke="hsl(var(--background))"
+                />
+              ) : null;
+            })}
         </AreaChart>
       </ChartContainer>
     );

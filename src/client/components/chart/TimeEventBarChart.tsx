@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React from 'react';
 import { useTheme } from '../../hooks/useTheme';
 import { DateUnit } from '@tianji/shared';
 import { formatDateWithUnit } from '../../utils/date';
@@ -10,6 +10,7 @@ import {
   ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
+  useChartVisibility,
 } from '../ui/chart';
 import { get } from 'lodash-es';
 import { cn } from '@/utils/style';
@@ -25,6 +26,7 @@ export const TimeEventBarChart: React.FC<{
   stacked?: boolean;
   isTrendingMode?: boolean;
   showDifference?: boolean;
+  isAnimationActive?: boolean;
   hideLegend?: boolean;
   valueFormatter?: (value: number) => string;
   xAxisLabelFormatter?: (value: string) => string;
@@ -45,9 +47,7 @@ export const TimeEventBarChart: React.FC<{
     tooltipLabelFormatter,
   } = props;
   const { colors } = useTheme();
-  const [selectedItem, setSelectedItem] = useState<string[]>(() =>
-    Object.keys(chartConfig)
-  );
+  const { isHidden, toggleSeries } = useChartVisibility(hideLegend);
 
   return (
     <ChartContainer className={className} config={chartConfig}>
@@ -70,17 +70,8 @@ export const TimeEventBarChart: React.FC<{
           <ChartLegend
             content={
               <ChartLegendContent
-                className="max-h-24 flex-wrap gap-y-2 overflow-y-auto [&>div]:max-w-full [&>div]:break-all"
-                selectedItem={selectedItem}
-                onItemClick={(item) => {
-                  setSelectedItem((selected) => {
-                    if (selected.includes(item.value)) {
-                      return selected.filter((s) => s !== item.value);
-                    } else {
-                      return [...selected, item.value];
-                    }
-                  });
-                }}
+                className="max-h-24 flex-wrap gap-y-2 overflow-y-auto [&>button]:max-w-full [&>button]:break-all"
+                onItemClick={toggleSeries}
               />
             }
           />
@@ -140,7 +131,7 @@ export const TimeEventBarChart: React.FC<{
           }
         />
 
-        {Object.keys(chartConfig).map((key, i) => {
+        {Object.keys(chartConfig).map((key) => {
           const color =
             chartConfig[key].color ??
             (colors.chart as any)[key] ??
@@ -149,7 +140,8 @@ export const TimeEventBarChart: React.FC<{
           return (
             <Bar
               key={key}
-              hide={!selectedItem.includes(key)}
+              hide={isHidden(key)}
+              isAnimationActive={props.isAnimationActive}
               dataKey={key}
               stackId={stacked ? '1' : undefined}
               fill={color}
