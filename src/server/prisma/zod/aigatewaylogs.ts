@@ -44,6 +44,9 @@ export const AIGatewayLogsModelSchema = z.object({
   requestPayload: jsonSchema,
   responsePayload: jsonSchema,
   userId: z.string().nullish(),
+  apiKeyId: z.string().nullish(),
+  apiKeyPrefix: z.string().nullish(),
+  apiKeyDescription: z.string().nullish(),
   createdAt: z.date(),
   updatedAt: z.date(),
 })

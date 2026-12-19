@@ -1253,6 +1253,9 @@ model AIGatewayLogs {
   requestPayload       Json                @default("{}")
   responsePayload      Json                @default("{}")
   userId               String?             @db.VarChar(30) // if use api call, log the user id
+  apiKeyId             String?             @db.VarChar(64) // non-secret identifier of the API key used
+  apiKeyPrefix         String?             @db.VarChar(32) // masked non-secret prefix of the API key (e.g. sk_a1b2c3d4...)
+  apiKeyDescription    String? // snapshot of the API key description at request time
 
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
@@ -1260,6 +1263,7 @@ model AIGatewayLogs {
   gateway AIGateway @relation(fields: [gatewayId], references: [id], onUpdate: Cascade, onDelete: Cascade)
 
   @@index([gatewayId])
+  @@index([gatewayId, apiKeyId])
   @@index([createdAt])
 }
 
