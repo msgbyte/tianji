@@ -1,15 +1,21 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { prisma } from '../_client.js';
 import {
+  createAIGatewayPendingLog,
   isAIGatewayAuthError,
   isAIGatewayUserAllowed,
   resolveAIGatewayModelApiKey,
 } from '../aiGateway.js';
-import { verifyUserApiKey } from '../user.js';
+import {
+  getUserApiKeyId,
+  getUserApiKeyPrefix,
+  verifyUserApiKey,
+} from '../user.js';
 
 vi.mock('../_client.js', () => ({
   prisma: {
     aIGateway: { findUnique: vi.fn() },
+    aIGatewayLogs: { create: vi.fn() },
     userApiKey: { findUnique: vi.fn(), update: vi.fn() },
     workspacesOnUsers: { findFirst: vi.fn() },
   },
@@ -108,25 +114,92 @@ describe('gateway credentials', () => {
       resolveAIGatewayModelApiKey({ ...args, requestApiKey: '' })
     ).rejects.toMatchObject({ status: 401 });
   });
-  test('uses the stored key only for a verified workspace member', async () => {
-    await expect(resolveAIGatewayModelApiKey(args)).resolves.toMatchObject({
+  test('uses the stored key only for a verified workspace member and records non-secret key attribution', async () => {
+    vi.mocked(prisma.userApiKey.findUnique).mockResolvedValue({
+      user: { id: 'user' },
+      description: 'Home Assistant',
+    } as any);
+    const resolved = await resolveAIGatewayModelApiKey(args);
+    expect(resolved).toMatchObject({
       modelApiKey: 'upstream-key',
       userId: 'user',
+      apiKeyId: getUserApiKeyId(args.requestApiKey),
+      apiKeyPrefix: getUserApiKeyPrefix(args.requestApiKey),
+      apiKeyDescription: 'Home Assistant',
     });
+    expect(resolved.apiKeyId).not.toContain(args.requestApiKey);
+    expect(resolved.apiKeyPrefix).not.toBe(args.requestApiKey);
     expect(prisma.workspacesOnUsers.findFirst).toHaveBeenCalledWith({
       where: { workspaceId: 'workspace', userId: 'user' },
     });
   });
-  test('preserves BYOK without requiring a Tianji account', async () => {
+  test('preserves BYOK without requiring a Tianji account and records only the masked prefix', async () => {
+    const byokKey = `sk-proj-a1b2c3d4${'x'.repeat(20)}o5p6`;
     vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
       id: 'gateway',
       workspaceId: 'workspace',
     } as any);
-    await expect(resolveAIGatewayModelApiKey(args)).resolves.toMatchObject({
-      modelApiKey: args.requestApiKey,
-      userId: null,
+    const resolved = await resolveAIGatewayModelApiKey({
+      ...args,
+      requestApiKey: byokKey,
     });
+    expect(resolved).toMatchObject({
+      modelApiKey: byokKey,
+      userId: null,
+      apiKeyId: 'sk-proj-a1b2c3d4...o5p6',
+      apiKeyPrefix: 'sk-proj-a1b2c3d4...o5p6',
+      apiKeyDescription: null,
+    });
+    expect(resolved.apiKeyId).not.toBe(byokKey);
+    expect(resolved.apiKeyId).not.toBe(getUserApiKeyId(byokKey));
     expect(prisma.userApiKey.findUnique).not.toHaveBeenCalled();
+  });
+  test('leaves BYOK attribution null when requestApiKey is whitespace only', async () => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      id: 'gateway',
+      workspaceId: 'workspace',
+    } as any);
+    const resolved = await resolveAIGatewayModelApiKey({
+      ...args,
+      requestApiKey: '   ',
+    });
+    expect(resolved).toMatchObject({
+      modelApiKey: '   ',
+      userId: null,
+      apiKeyId: null,
+      apiKeyPrefix: null,
+      apiKeyDescription: null,
+    });
+  });
+  test('persists apiKeyId, apiKeyPrefix, and apiKeyDescription on pending gateway logs', async () => {
+    vi.mocked(prisma.aIGateway.findUnique).mockResolvedValue({
+      zeroDataRetention: true,
+    } as any);
+    vi.mocked(prisma.aIGatewayLogs.create).mockResolvedValue({
+      id: 'log_1',
+    } as any);
+
+    await createAIGatewayPendingLog({
+      workspaceId: 'workspace',
+      gatewayId: 'gateway',
+      modelName: 'gpt-5',
+      modelProvider: 'openai',
+      stream: false,
+      requestPayload: { messages: [] },
+      userId: 'user',
+      apiKeyId: 'key_0123456789abcdef',
+      apiKeyPrefix: 'sk_01234567...',
+      apiKeyDescription: 'Billing Worker',
+    });
+
+    expect(prisma.aIGatewayLogs.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: 'user',
+        apiKeyId: 'key_0123456789abcdef',
+        apiKeyPrefix: 'sk_01234567...',
+        apiKeyDescription: 'Billing Worker',
+      }),
+    });
   });
   test('does not disclose invalid key prefixes', async () => {
     vi.mocked(prisma.userApiKey.findUnique).mockResolvedValue(null);

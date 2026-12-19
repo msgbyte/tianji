@@ -25,7 +25,7 @@ import {
 } from '../utils/llm.js';
 import { get } from 'lodash-es';
 import { isApiKeyWorkspaceAuthorized } from '@tianji/shared';
-import { verifyUserApiKey } from '../model/user.js';
+import { getUserApiKeyPrefix, verifyUserApiKey } from '../model/user.js';
 import { getWorkspaceUser } from './workspace.js';
 import {
   trackAIGatewayHandler,
@@ -831,6 +831,9 @@ export interface BusinessChatAttempt {
   gateway: AIGateway &
     Required<Pick<GatewayProviderBinding, 'providerConnection'>>;
   userId: string;
+  apiKeyId?: string | null;
+  apiKeyPrefix?: string | null;
+  apiKeyDescription?: string | null;
   recordUsage: (data: {
     actualModel?: string;
     price?: Prisma.Decimal | null;
@@ -902,6 +905,9 @@ export async function resolveAIGatewayModelApiKey(args: {
   }
   let modelApiKey = args.requestApiKey;
   let userId: string | null = null;
+  let apiKeyId: string | null = null;
+  let apiKeyPrefix: string | null = null;
+  let apiKeyDescription: string | null = null;
   let boundBaseUrl: string | undefined;
   const hasAllowedUsers = (gatewayInfo.allowedUserIds?.length ?? 0) > 0;
 
@@ -928,10 +934,20 @@ export async function resolveAIGatewayModelApiKey(args: {
       throw new AIGatewayAuthError(403, 'Gateway access denied.');
     }
     userId = user.id;
+    apiKeyId = user.apiKeyId ?? null;
+    apiKeyPrefix = user.apiKeyPrefix ?? null;
+    apiKeyDescription = user.apiKeyDescription ?? null;
     boundBaseUrl = getBoundGatewayBaseUrl(gatewayInfo, args.provider);
     modelApiKey = gatewayInfo.modelApiKey;
   } else if (hasAllowedUsers) {
     throw new AIGatewayAuthError(403, 'Gateway access denied.');
+  } else {
+    const trimmedKey = args.requestApiKey.trim();
+    if (trimmedKey) {
+      const maskedPrefix = getUserApiKeyPrefix(trimmedKey);
+      apiKeyId = maskedPrefix;
+      apiKeyPrefix = maskedPrefix;
+    }
   }
 
   return {
@@ -939,6 +955,9 @@ export async function resolveAIGatewayModelApiKey(args: {
     modelApiKey,
     boundBaseUrl,
     userId,
+    apiKeyId,
+    apiKeyPrefix,
+    apiKeyDescription,
   };
 }
 
@@ -950,6 +969,9 @@ export async function createAIGatewayPendingLog(args: {
   stream: boolean | undefined;
   requestPayload: unknown;
   userId: string | null;
+  apiKeyId?: string | null;
+  apiKeyPrefix?: string | null;
+  apiKeyDescription?: string | null;
 }): Promise<AIGatewayLogs> {
   // Read the current policy for every request, including messages on an open WebSocket.
   const gateway = await prisma.aIGateway.findUnique({
@@ -977,6 +999,9 @@ export async function createAIGatewayPendingLog(args: {
         : (args.requestPayload as Prisma.InputJsonValue),
       responsePayload: gateway.zeroDataRetention ? Prisma.JsonNull : {},
       userId: args.userId,
+      apiKeyId: args.apiKeyId ?? null,
+      apiKeyPrefix: args.apiKeyPrefix ?? null,
+      apiKeyDescription: args.apiKeyDescription ?? null,
       status: AIGatewayLogsStatus.Pending,
     },
   });
@@ -1089,12 +1114,23 @@ export async function executeOpenAIChatGatewayAttempt(
   }
   const modelProvider =
     options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
-  const { gatewayInfo, modelApiKey, userId, boundBaseUrl } = business
+  const {
+    gatewayInfo,
+    modelApiKey,
+    userId,
+    apiKeyId,
+    apiKeyPrefix,
+    apiKeyDescription,
+    boundBaseUrl,
+  } = business
     ? {
         gatewayInfo: business.gateway,
         boundBaseUrl: getBoundGatewayBaseUrl(business.gateway, modelProvider),
         modelApiKey: business.gateway.modelApiKey!,
         userId: business.userId,
+        apiKeyId: business.apiKeyId ?? null,
+        apiKeyPrefix: business.apiKeyPrefix ?? null,
+        apiKeyDescription: business.apiKeyDescription ?? null,
       }
     : await resolveAIGatewayModelApiKey({
         workspaceId,
@@ -1123,6 +1159,9 @@ export async function executeOpenAIChatGatewayAttempt(
       stream,
       requestPayload: payload,
       userId,
+      apiKeyId,
+      apiKeyPrefix,
+      apiKeyDescription,
     })
   );
 
@@ -1726,13 +1765,20 @@ export async function executeOpenAIResponsesGatewayAttempt(
   const apiKey = (req.headers.authorization ?? '').replace('Bearer ', '');
   const modelProvider =
     options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'openai');
-  const { gatewayInfo, modelApiKey, userId, boundBaseUrl } =
-    await resolveAIGatewayModelApiKey({
-      workspaceId,
-      gatewayId,
-      requestApiKey: apiKey,
-      provider: modelProvider,
-    });
+  const {
+    gatewayInfo,
+    modelApiKey,
+    userId,
+    apiKeyId,
+    apiKeyPrefix,
+    apiKeyDescription,
+    boundBaseUrl,
+  } = await resolveAIGatewayModelApiKey({
+    workspaceId,
+    gatewayId,
+    requestApiKey: apiKey,
+    provider: modelProvider,
+  });
 
   const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
   const baseUrl = boundBaseUrl || customBaseUrl || options.baseUrl;
@@ -1753,6 +1799,9 @@ export async function executeOpenAIResponsesGatewayAttempt(
       stream: Boolean(stream),
       requestPayload: payload,
       userId,
+      apiKeyId,
+      apiKeyPrefix,
+      apiKeyDescription,
     })
   );
 
@@ -2210,13 +2259,20 @@ export async function executeAnthropicGatewayAttempt(
     (req.headers.authorization ?? '').replace('Bearer ', '');
   const modelProvider =
     options.modelProvider ?? (options.isCustomRoute ? 'custom' : 'anthropic');
-  const { gatewayInfo, modelApiKey, userId, boundBaseUrl } =
-    await resolveAIGatewayModelApiKey({
-      workspaceId,
-      gatewayId,
-      requestApiKey: apiKey,
-      provider: modelProvider,
-    });
+  const {
+    gatewayInfo,
+    modelApiKey,
+    userId,
+    apiKeyId,
+    apiKeyPrefix,
+    apiKeyDescription,
+    boundBaseUrl,
+  } = await resolveAIGatewayModelApiKey({
+    workspaceId,
+    gatewayId,
+    requestApiKey: apiKey,
+    provider: modelProvider,
+  });
 
   const customBaseUrl = options.isCustomRoute && gatewayInfo?.customModelBaseUrl;
   const baseUrl = boundBaseUrl || customBaseUrl || options.baseUrl;
@@ -2237,6 +2293,9 @@ export async function executeAnthropicGatewayAttempt(
       stream,
       requestPayload: payload,
       userId,
+      apiKeyId,
+      apiKeyPrefix,
+      apiKeyDescription,
     })
   );
 

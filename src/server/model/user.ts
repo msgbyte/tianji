@@ -1,10 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { prisma } from './_client.js';
 import bcryptjs from 'bcryptjs';
 import {
   ROLES,
   SYSTEM_ROLES,
   getMaxWorkspaceRole,
+  getUserApiKeyPrefix,
   isRoleAtMost,
   isValidWorkspaceRole,
 } from '@tianji/shared';
@@ -474,6 +475,15 @@ export async function generateUserApiKey(
   return result.apiKey;
 }
 
+export { getUserApiKeyPrefix };
+
+/**
+ * Derive a deterministic, non-secret identifier from an API key.
+ */
+export function getUserApiKeyId(apiKey: string): string {
+  return `key_${createHash('sha256').update(apiKey).digest('hex').slice(0, 16)}`;
+}
+
 /**
  * Verify User Api Key
  */
@@ -484,6 +494,7 @@ export async function verifyUserApiKey(apiKey: string) {
     },
     select: {
       user: true,
+      description: true,
       expiredAt: true,
       role: true,
       workspaceId: true,
@@ -517,5 +528,8 @@ export async function verifyUserApiKey(apiKey: string) {
     ...result.user,
     apiKeyRole: result.role ?? null,
     apiKeyWorkspaceId: result.workspaceId ?? null,
+    apiKeyId: getUserApiKeyId(apiKey),
+    apiKeyPrefix: getUserApiKeyPrefix(apiKey),
+    apiKeyDescription: result.description?.trim() || null,
   };
 }

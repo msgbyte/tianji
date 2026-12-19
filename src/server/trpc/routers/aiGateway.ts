@@ -22,6 +22,7 @@ import { OPENAPI_TAG } from '../../utils/const.js';
 import { AIGatewayLogsModelSchema } from '../../prisma/zod/aigatewaylogs.js';
 import { prisma } from '../../model/_client.js';
 import { getWorkspaceUser } from '../../model/workspace.js';
+import { getUserApiKeyId, getUserApiKeyPrefix } from '../../model/user.js';
 import { fetchDataByCursor } from '../../utils/prisma.js';
 import { buildCursorResponseSchema } from '../../utils/schema.js';
 import { clearGatewayInfoCache } from '../../model/aiGateway.js';
@@ -58,6 +59,9 @@ const logSummarySelect = {
   tpot: true,
   price: true,
   userId: true,
+  apiKeyId: true,
+  apiKeyPrefix: true,
+  apiKeyDescription: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.AIGatewayLogsSelect;
@@ -694,6 +698,8 @@ export const aiGatewayRouter = router({
         cursor: z.string().optional(),
         limit: z.number().int().min(1).max(100).default(20),
         logId: z.string().optional(),
+        apiKeyId: z.string().max(256).optional(),
+        apiKey: z.string().max(256).optional(),
         openedAt: z.coerce.date<Date>().optional(),
         pendingIds: z.array(z.string()).optional(),
       })
@@ -706,15 +712,53 @@ export const aiGatewayRouter = router({
         cursor,
         limit,
         logId,
+        apiKeyId,
+        apiKey,
         openedAt,
         pendingIds,
       } = input;
 
+      const trimmedApiKeyQuery = apiKey?.trim();
+      const apiKeySearchFilter: Prisma.AIGatewayLogsWhereInput =
+        trimmedApiKeyQuery
+          ? {
+              OR: [
+                {
+                  apiKeyDescription: {
+                    contains: trimmedApiKeyQuery,
+                    mode: 'insensitive',
+                  },
+                },
+                {
+                  apiKeyPrefix: {
+                    contains: trimmedApiKeyQuery,
+                    mode: 'insensitive',
+                  },
+                },
+                {
+                  apiKeyId: {
+                    contains: trimmedApiKeyQuery,
+                    mode: 'insensitive',
+                  },
+                },
+                ...(trimmedApiKeyQuery.length >= 20 &&
+                !trimmedApiKeyQuery.includes('...')
+                  ? [
+                      { apiKeyId: getUserApiKeyId(trimmedApiKeyQuery) },
+                      { apiKeyPrefix: getUserApiKeyPrefix(trimmedApiKeyQuery) },
+                    ]
+                  : []),
+              ],
+            }
+          : {};
+
       if (openedAt) {
-        const where = {
+        const where: Prisma.AIGatewayLogsWhereInput = {
           workspaceId,
           gatewayId,
           createdAt: { gte: openedAt },
+          ...(apiKeyId && { apiKeyId }),
+          ...apiKeySearchFilter,
         };
         const [freshItems, pendingItems] = await Promise.all([
           prisma.aIGatewayLogs.findMany({
@@ -752,6 +796,8 @@ export const aiGatewayRouter = router({
             workspaceId,
             gatewayId,
             ...(logId && { id: logId }),
+            ...(apiKeyId && { apiKeyId }),
+            ...apiKeySearchFilter,
           },
           limit,
           select: logSummarySelect,
@@ -768,6 +814,177 @@ export const aiGatewayRouter = router({
         })),
         nextCursor,
       };
+    }),
+  apiKeys: workspaceProcedure
+    .meta(
+      buildAIGatewayOpenapi({
+        method: 'POST',
+        path: '/api-keys',
+        summary: 'Resolve non-secret metadata for observed gateway API keys',
+      })
+    )
+    .input(
+      z.object({
+        gatewayId: z.string(),
+        apiKeyIds: z.array(z.string().min(1)).max(200),
+      })
+    )
+    .output(
+      z.array(
+        z.object({
+          apiKeyId: z.string(),
+          apiKeyPrefix: z.string().nullable(),
+          description: z.string().nullable(),
+          userId: z.string().nullable(),
+          active: z.boolean(),
+        })
+      )
+    )
+    .query(async ({ input }) => {
+      const { workspaceId, gatewayId, apiKeyIds } = input;
+      const uniqueIds = Array.from(new Set(apiKeyIds));
+      if (uniqueIds.length === 0) {
+        return [];
+      }
+
+      const gateway = await prisma.aIGateway.findFirst({
+        where: { id: gatewayId, workspaceId },
+        select: { id: true },
+      });
+      if (!gateway) {
+        return [];
+      }
+
+      const loggedGroups = await prisma.aIGatewayLogs.groupBy({
+        by: ['apiKeyId', 'apiKeyPrefix', 'apiKeyDescription', 'userId'],
+        where: {
+          workspaceId,
+          gatewayId,
+          apiKeyId: { in: uniqueIds },
+        },
+        _max: {
+          createdAt: true,
+        },
+      });
+
+      const loggedMap = new Map<
+        string,
+        {
+          apiKeyPrefix: string | null;
+          description: string | null;
+          userId: string | null;
+          lastUsedAt: number;
+        }
+      >();
+      const relevantUserIds = new Set<string>();
+
+      for (const group of loggedGroups) {
+        if (!group.apiKeyId) {
+          continue;
+        }
+        if (group.userId) {
+          relevantUserIds.add(group.userId);
+        }
+        const apiKeyPrefix = group.apiKeyPrefix?.trim() || null;
+        const description = group.apiKeyDescription?.trim() || null;
+        const lastUsedAt = group._max.createdAt?.getTime() ?? 0;
+        const existing = loggedMap.get(group.apiKeyId);
+        if (!existing || lastUsedAt > existing.lastUsedAt) {
+          loggedMap.set(group.apiKeyId, {
+            apiKeyPrefix: apiKeyPrefix ?? existing?.apiKeyPrefix ?? null,
+            description,
+            userId: group.userId ?? existing?.userId ?? null,
+            lastUsedAt,
+          });
+        } else if (
+          lastUsedAt === existing.lastUsedAt &&
+          !existing.description &&
+          Boolean(description)
+        ) {
+          loggedMap.set(group.apiKeyId, {
+            apiKeyPrefix: apiKeyPrefix ?? existing.apiKeyPrefix ?? null,
+            description,
+            userId: group.userId ?? existing.userId ?? null,
+            lastUsedAt,
+          });
+        } else if (!existing.apiKeyPrefix && apiKeyPrefix) {
+          loggedMap.set(group.apiKeyId, {
+            ...existing,
+            apiKeyPrefix,
+          });
+        }
+      }
+
+      const activeKeyRows =
+        relevantUserIds.size > 0
+          ? await prisma.userApiKey.findMany({
+              where: {
+                userId: { in: Array.from(relevantUserIds) },
+                OR: [{ workspaceId: null }, { workspaceId }],
+              },
+              select: {
+                apiKey: true,
+                description: true,
+                userId: true,
+                expiredAt: true,
+              },
+            })
+          : [];
+
+      const now = Date.now();
+      const resultMap = new Map<
+        string,
+        {
+          apiKeyId: string;
+          apiKeyPrefix: string | null;
+          description: string | null;
+          userId: string | null;
+          active: boolean;
+        }
+      >();
+
+      for (const [apiKeyId, entry] of loggedMap.entries()) {
+        resultMap.set(apiKeyId, {
+          apiKeyId,
+          apiKeyPrefix: entry.apiKeyPrefix,
+          description: entry.description,
+          userId: entry.userId,
+          // BYOK requests have no Tianji userId and are not tracked in UserApiKey,
+          // so only Tianji-managed keys default to revoked until matched below.
+          active: entry.userId === null,
+        });
+      }
+
+      for (const row of activeKeyRows) {
+        const apiKeyId = getUserApiKeyId(row.apiKey);
+        if (!loggedMap.has(apiKeyId)) {
+          continue;
+        }
+
+        const active = !row.expiredAt || row.expiredAt.valueOf() > now;
+        resultMap.set(apiKeyId, {
+          apiKeyId,
+          apiKeyPrefix: getUserApiKeyPrefix(row.apiKey),
+          description: row.description?.trim() || null,
+          userId: row.userId,
+          active,
+        });
+      }
+
+      return Array.from(resultMap.values()).sort((a, b) => {
+        if (a.active !== b.active) {
+          return a.active ? -1 : 1;
+        }
+        if (a.description && b.description) {
+          const cmp = a.description.localeCompare(b.description);
+          if (cmp !== 0) return cmp;
+        } else if (a.description || b.description) {
+          return a.description ? -1 : 1;
+        }
+        return (a.apiKeyPrefix ?? a.apiKeyId).localeCompare(
+          b.apiKeyPrefix ?? b.apiKeyId
+        );
+      });
     }),
   logDetail: workspaceProcedure
     .meta(

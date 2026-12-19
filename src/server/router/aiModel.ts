@@ -47,7 +47,11 @@ async function authenticate(req: Request) {
 
 const requireMember: RequestHandler = async (req, res, next) => {
   try {
-    res.locals.aiModelUserId = (await authenticate(req)).id;
+    const authUser = await authenticate(req);
+    res.locals.aiModelUserId = authUser.id;
+    res.locals.aiModelApiKeyId = authUser.apiKeyId ?? null;
+    res.locals.aiModelApiKeyPrefix = authUser.apiKeyPrefix ?? null;
+    res.locals.aiModelApiKeyDescription = authUser.apiKeyDescription ?? null;
     next();
   } catch (error) {
     if (!(error instanceof AIRouterRuntimeError)) return next(error);
@@ -130,7 +134,11 @@ aiModelRouter.post(
     chatReq.params = { workspaceId, routerId: '' };
     chatReq.body = input.data;
     await buildAIRouterOpenAIChatHandler({
-      runAttempts: businessAttemptRunner(binding, tiers, userId, request),
+      runAttempts: businessAttemptRunner(binding, tiers, userId, request, {
+        apiKeyId: res.locals.aiModelApiKeyId ?? null,
+        apiKeyPrefix: res.locals.aiModelApiKeyPrefix ?? null,
+        apiKeyDescription: res.locals.aiModelApiKeyDescription ?? null,
+      }),
     })(chatReq, res, next);
   }
 );

@@ -113,6 +113,9 @@ type ResponsesWebSocketTarget = {
   workspaceId: string;
   gatewayId: string;
   userId: string | null;
+  apiKeyId?: string | null;
+  apiKeyPrefix?: string | null;
+  apiKeyDescription?: string | null;
   upstreamUrl: string;
   useCustomBaseUrl?: boolean;
   modelApiKey: string;
@@ -238,6 +241,9 @@ async function connectResponsesWebSocketUpstream(
 function buildAIRouterResponsesTarget(args: {
   workspaceId: string;
   userId: string;
+  apiKeyId?: string | null;
+  apiKeyPrefix?: string | null;
+  apiKeyDescription?: string | null;
   candidate: AIRouterResponsesWebSocketCandidate;
   openAIBaseUrl: string;
   routerId: string;
@@ -254,6 +260,9 @@ function buildAIRouterResponsesTarget(args: {
     workspaceId: args.workspaceId,
     gatewayId: node.gatewayId,
     userId: args.userId,
+    apiKeyId: args.apiKeyId ?? null,
+    apiKeyPrefix: args.apiKeyPrefix ?? null,
+    apiKeyDescription: args.apiKeyDescription ?? null,
     upstreamUrl: resolveResponsesWebSocketUrl(
       modelProvider,
       gateway.customModelBaseUrl,
@@ -387,6 +396,9 @@ function bridgeAIGatewayResponsesWebSocket(
               stream: true,
               requestPayload: event,
               userId: args.userId,
+              apiKeyId: args.apiKeyId ?? null,
+              apiKeyPrefix: args.apiKeyPrefix ?? null,
+              apiKeyDescription: args.apiKeyDescription ?? null,
             }),
             modelName,
             input: payload.data.input,
@@ -622,6 +634,9 @@ export function initAIGatewayResponsesWebSocket(
           workspaceId: path.workspaceId,
           gatewayId: path.gatewayId,
           userId: resolved.userId,
+          apiKeyId: resolved.apiKeyId,
+          apiKeyPrefix: resolved.apiKeyPrefix,
+          apiKeyDescription: resolved.apiKeyDescription,
           upstreamUrl,
           useCustomBaseUrl:
             path.provider === 'custom' &&
@@ -704,6 +719,9 @@ export function initAIGatewayResponsesWebSocket(
             const candidateTarget = buildAIRouterResponsesTarget({
               workspaceId: path.workspaceId,
               userId: user.id,
+              apiKeyId: user.apiKeyId ?? null,
+              apiKeyPrefix: user.apiKeyPrefix ?? null,
+              apiKeyDescription: user.apiKeyDescription ?? null,
               candidate,
               openAIBaseUrl,
               routerId: path.routerId,

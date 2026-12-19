@@ -211,7 +211,12 @@ export function businessAttemptRunner(
   binding: Binding,
   tiers: ReturnType<typeof resolveBusinessTiers>,
   userId: string,
-  request: { id: string; createdAt: Date }
+  request: { id: string; createdAt: Date },
+  apiKey?: {
+    apiKeyId?: string | null;
+    apiKeyPrefix?: string | null;
+    apiKeyDescription?: string | null;
+  }
 ): AIRouterRuntimeAttemptRunner {
   return async (args) => {
     let position = 0;
@@ -239,6 +244,9 @@ export function businessAttemptRunner(
           businessAttempt: {
             gateway: node.gateway,
             userId,
+            apiKeyId: apiKey?.apiKeyId ?? null,
+            apiKeyPrefix: apiKey?.apiKeyPrefix ?? null,
+            apiKeyDescription: apiKey?.apiKeyDescription ?? null,
             recordUsage: async (data) => {
               await prisma.aIModelAttempt.update({ where, data });
               if (binding.dailyThreshold && data.price?.gt(0)) {

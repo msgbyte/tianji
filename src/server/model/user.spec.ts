@@ -49,6 +49,8 @@ import {
   authUser,
   createUserWithAuthjs,
   generateUserApiKey,
+  getUserApiKeyId,
+  getUserApiKeyPrefix,
   verifyUserApiKey,
 } from './user.js';
 
@@ -226,25 +228,48 @@ describe('API key permissions and scope', () => {
     });
   });
 
-  test('verifyUserApiKey returns stored role and workspaceId and treats missing fields as null for legacy keys', async () => {
+  test('verifyUserApiKey returns stored role, workspaceId, non-secret apiKeyId, masked prefix, and description', async () => {
+    const fullSecretKey =
+      'sk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     mocks.userApiKeyFindUnique.mockResolvedValueOnce({
       user: { id: 'user-1', username: 'alice', role: 'admin' },
+      description: '  OpenClaw Service  ',
       expiredAt: null,
       role: ROLES.write,
       workspaceId: 'ws-1',
     });
 
-    const scopedUser = await verifyUserApiKey('sk_scoped');
+    const scopedUser = await verifyUserApiKey(fullSecretKey);
     expect(scopedUser).toEqual({
       id: 'user-1',
       username: 'alice',
       role: 'admin',
       apiKeyRole: ROLES.write,
       apiKeyWorkspaceId: 'ws-1',
+      apiKeyId: getUserApiKeyId(fullSecretKey),
+      apiKeyPrefix: 'sk_01234567...cdef',
+      apiKeyDescription: 'OpenClaw Service',
     });
+    expect(scopedUser.apiKeyId).toMatch(/^key_[0-9a-f]{16}$/);
+    expect(scopedUser.apiKeyId).not.toContain('sk_0123');
+    expect(getUserApiKeyPrefix('short')).toBe('***');
+    expect(getUserApiKeyPrefix('sk_legacy')).toBe('sk_...');
+    expect(
+      getUserApiKeyPrefix(`sk-proj-a1b2c3d4${'x'.repeat(20)}o5p6`)
+    ).toBe('sk-proj-a1b2c3d4...o5p6');
+    expect(
+      getUserApiKeyPrefix(`sk-ant-api03-a1b2c3d4${'x'.repeat(28)}s9t0`)
+    ).toBe('sk-ant-api03-a1b2c3d4...s9t0');
+    expect(
+      getUserApiKeyPrefix(`${'sk'}-or-v1-a1b2c3d4${'x'.repeat(24)}o5p6`)
+    ).toBe('sk-or-v1-a1b2c3d4...o5p6');
+    expect(
+      getUserApiKeyPrefix(`${'AIza'}SyB1c2d3e4${'x'.repeat(21)}5q6r`)
+    ).toBe('AIzaSyB1c2d3e4...5q6r');
 
     mocks.userApiKeyFindUnique.mockResolvedValueOnce({
       user: { id: 'user-1', username: 'alice', role: 'admin' },
+      description: '   ',
       expiredAt: null,
       role: null,
       workspaceId: null,
@@ -257,6 +282,9 @@ describe('API key permissions and scope', () => {
       role: 'admin',
       apiKeyRole: null,
       apiKeyWorkspaceId: null,
+      apiKeyId: getUserApiKeyId('sk_legacy'),
+      apiKeyPrefix: 'sk_...',
+      apiKeyDescription: null,
     });
   });
 

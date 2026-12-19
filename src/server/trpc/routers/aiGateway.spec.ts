@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => {
     deleteGateway: vi.fn(),
     findLogs: vi.fn(),
     findLog: vi.fn(),
+    groupByLogs: vi.fn(),
+    findUserApiKeys: vi.fn(),
     createGateway: vi.fn(),
     testConnection: vi.fn(),
     findWorkspaceMembers: vi.fn(),
@@ -34,9 +36,14 @@ vi.mock('../../middleware/auth.js', () => ({
 
 vi.mock('../../model/auth.js', () => ({ authConfig: {} }));
 
-vi.mock('../../model/user.js', () => ({
-  verifyUserApiKey: vi.fn(),
-}));
+vi.mock('../../model/user.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../model/user.js')>();
+  return {
+    getUserApiKeyId: actual.getUserApiKeyId,
+    getUserApiKeyPrefix: actual.getUserApiKeyPrefix,
+    verifyUserApiKey: vi.fn(),
+  };
+});
 
 vi.mock('../../model/workspace.js', () => ({
   getWorkspaceUser: mocks.getWorkspaceUser,
@@ -61,6 +68,10 @@ vi.mock('../../model/_client.js', () => ({
     aIGatewayLogs: {
       findMany: mocks.findLogs,
       findFirst: mocks.findLog,
+      groupBy: mocks.groupByLogs,
+    },
+    userApiKey: {
+      findMany: mocks.findUserApiKeys,
     },
     workspacesOnUsers: {
       findMany: mocks.findWorkspaceMembers,
@@ -934,6 +945,404 @@ describe('aiGatewayRouter.logs', () => {
       expect(item).not.toHaveProperty('responsePayload');
     }
   });
+
+  test('filters logs by apiKeyId in cursor pagination and observer modes', async () => {
+    const workspaceId = createId();
+    const apiKeyId = 'key_0123456789abcdef';
+    const openedAt = '2026-09-03T08:00:00.000Z';
+    mocks.findLogs.mockResolvedValue([]);
+    const caller = await createCaller();
+
+    await caller.logs({
+      workspaceId,
+      gatewayId: 'gateway_1',
+      apiKeyId,
+    });
+
+    expect(mocks.findLogs).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: {
+          workspaceId,
+          gatewayId: 'gateway_1',
+          apiKeyId,
+        },
+        select: summarySelect,
+      })
+    );
+
+    await caller.logs({
+      workspaceId,
+      gatewayId: 'gateway_1',
+      apiKeyId,
+      openedAt: openedAt as unknown as Date,
+      limit: 50,
+    });
+
+    expect(mocks.findLogs).toHaveBeenNthCalledWith(2, {
+      where: {
+        workspaceId,
+        gatewayId: 'gateway_1',
+        createdAt: { gte: new Date(openedAt) },
+        apiKeyId,
+      },
+      take: 51,
+      select: summarySelect,
+      cursor: undefined,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  });
+
+  test('filters logs by apiKey search query across description, masked prefix, id, and pasted full keys', async () => {
+    const { getUserApiKeyId, getUserApiKeyPrefix } = await import(
+      '../../model/user.js'
+    );
+    const workspaceId = createId();
+    const fullKey = 'sk_fullsearch1234567890abcdef';
+    const maskedByok = 'sk-proj-a1b2c3d4...o5p6';
+    const openedAt = '2026-09-03T08:00:00.000Z';
+    mocks.findLogs.mockResolvedValue([]);
+    const caller = await createCaller();
+
+    await caller.logs({
+      workspaceId,
+      gatewayId: 'gateway_1',
+      apiKey: '  OpenClaw  ',
+    });
+
+    expect(mocks.findLogs).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: {
+          workspaceId,
+          gatewayId: 'gateway_1',
+          OR: [
+            {
+              apiKeyDescription: {
+                contains: 'OpenClaw',
+                mode: 'insensitive',
+              },
+            },
+            {
+              apiKeyPrefix: {
+                contains: 'OpenClaw',
+                mode: 'insensitive',
+              },
+            },
+            {
+              apiKeyId: {
+                contains: 'OpenClaw',
+                mode: 'insensitive',
+              },
+            },
+          ],
+        },
+        select: summarySelect,
+      })
+    );
+
+    await caller.logs({
+      workspaceId,
+      gatewayId: 'gateway_1',
+      apiKey: fullKey,
+    });
+
+    expect(mocks.findLogs).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: {
+          workspaceId,
+          gatewayId: 'gateway_1',
+          OR: [
+            {
+              apiKeyDescription: {
+                contains: fullKey,
+                mode: 'insensitive',
+              },
+            },
+            {
+              apiKeyPrefix: {
+                contains: fullKey,
+                mode: 'insensitive',
+              },
+            },
+            {
+              apiKeyId: {
+                contains: fullKey,
+                mode: 'insensitive',
+              },
+            },
+            { apiKeyId: getUserApiKeyId(fullKey) },
+            { apiKeyPrefix: getUserApiKeyPrefix(fullKey) },
+          ],
+        },
+        select: summarySelect,
+      })
+    );
+
+    await caller.logs({
+      workspaceId,
+      gatewayId: 'gateway_1',
+      apiKey: maskedByok,
+      openedAt: openedAt as unknown as Date,
+      limit: 50,
+    });
+
+    expect(mocks.findLogs).toHaveBeenNthCalledWith(3, {
+      where: {
+        workspaceId,
+        gatewayId: 'gateway_1',
+        createdAt: { gte: new Date(openedAt) },
+        OR: [
+          {
+            apiKeyDescription: {
+              contains: maskedByok,
+              mode: 'insensitive',
+            },
+          },
+          {
+            apiKeyPrefix: {
+              contains: maskedByok,
+              mode: 'insensitive',
+            },
+          },
+          {
+            apiKeyId: {
+              contains: maskedByok,
+              mode: 'insensitive',
+            },
+          },
+        ],
+      },
+      take: 51,
+      select: summarySelect,
+      cursor: undefined,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  });
+
+  test('rejects apiKey and apiKeyId filters exceeding 256 characters', async () => {
+    const workspaceId = createId();
+    const caller = await createCaller();
+
+    await expect(
+      caller.logs({
+        workspaceId,
+        gatewayId: 'gateway_1',
+        apiKey: 'a'.repeat(257),
+      })
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+
+    await expect(
+      caller.logs({
+        workspaceId,
+        gatewayId: 'gateway_1',
+        apiKeyId: 'b'.repeat(257),
+      })
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+
+    expect(mocks.findLogs).not.toHaveBeenCalled();
+  });
+});
+
+describe('aiGatewayRouter.apiKeys', () => {
+  test('resolves active, BYOK, expired, and revoked metadata only for requested observed apiKeyIds without leaking secrets or unused keys', async () => {
+    const { getUserApiKeyId, getUserApiKeyPrefix } = await import(
+      '../../model/user.js'
+    );
+    const workspaceId = createId();
+    const activeSecret = 'sk_active11_service_secret_1234567890';
+    const activeId = getUserApiKeyId(activeSecret);
+    const ownUnusedSecret = 'sk_own22222_unused_secret_1234567890';
+    const otherUnusedSecret = 'sk_other333_member_unused_secret';
+    const expiredSecret = 'sk_exp44444_logged_secret_1234567890';
+    const expiredId = getUserApiKeyId(expiredSecret);
+    const revokedId = 'key_deadbeefcafebabe';
+    const byokPrefix = 'sk-proj-a1b2c3d4...o5p6';
+    const requestedIds = [activeId, byokPrefix, expiredId, revokedId, activeId];
+
+    mocks.findGateway.mockResolvedValueOnce({ id: 'gateway_1' });
+    mocks.groupByLogs.mockResolvedValueOnce([
+      {
+        apiKeyId: activeId,
+        apiKeyPrefix: getUserApiKeyPrefix(activeSecret),
+        apiKeyDescription: 'Old Service Name',
+        userId: 'member-2',
+        _max: { createdAt: new Date('2026-09-01T10:00:00Z') },
+      },
+      {
+        apiKeyId: byokPrefix,
+        apiKeyPrefix: byokPrefix,
+        apiKeyDescription: null,
+        userId: null,
+        _max: { createdAt: new Date('2026-09-01T12:00:00Z') },
+      },
+      {
+        apiKeyId: revokedId,
+        apiKeyPrefix: 'sk_deadbeef...babe',
+        apiKeyDescription: 'Retired Worker',
+        userId: 'user-id',
+        _max: { createdAt: new Date('2026-09-02T10:00:00Z') },
+      },
+      {
+        apiKeyId: expiredId,
+        apiKeyPrefix: getUserApiKeyPrefix(expiredSecret),
+        apiKeyDescription: 'Expired Bot',
+        userId: 'user-id',
+        _max: { createdAt: new Date('2026-09-03T10:00:00Z') },
+      },
+    ]);
+    mocks.findUserApiKeys.mockResolvedValueOnce([
+      {
+        apiKey: activeSecret,
+        description: 'Renamed Service',
+        userId: 'member-2',
+        expiredAt: null,
+      },
+      {
+        apiKey: ownUnusedSecret,
+        description: 'Analytics Collector',
+        userId: 'user-id',
+        expiredAt: null,
+      },
+      {
+        apiKey: otherUnusedSecret,
+        description: 'Private Other Key',
+        userId: 'member-2',
+        expiredAt: null,
+      },
+      {
+        apiKey: expiredSecret,
+        description: 'Expired Bot',
+        userId: 'user-id',
+        expiredAt: new Date('2020-01-01T00:00:00Z'),
+      },
+    ]);
+
+    const caller = await createCaller();
+    const keys = await caller.apiKeys({
+      workspaceId,
+      gatewayId: 'gateway_1',
+      apiKeyIds: requestedIds,
+    });
+
+    expect(mocks.groupByLogs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          workspaceId,
+          gatewayId: 'gateway_1',
+          apiKeyId: { in: [activeId, byokPrefix, expiredId, revokedId] },
+        },
+      })
+    );
+    expect(keys).toEqual([
+      {
+        apiKeyId: activeId,
+        apiKeyPrefix: 'sk_active11...7890',
+        description: 'Renamed Service',
+        userId: 'member-2',
+        active: true,
+      },
+      {
+        apiKeyId: byokPrefix,
+        apiKeyPrefix: byokPrefix,
+        description: null,
+        userId: null,
+        active: true,
+      },
+      {
+        apiKeyId: expiredId,
+        apiKeyPrefix: 'sk_exp44444...7890',
+        description: 'Expired Bot',
+        userId: 'user-id',
+        active: false,
+      },
+      {
+        apiKeyId: revokedId,
+        apiKeyPrefix: 'sk_deadbeef...babe',
+        description: 'Retired Worker',
+        userId: 'user-id',
+        active: false,
+      },
+    ]);
+
+    const serialized = JSON.stringify(keys);
+    expect(serialized).not.toContain(activeSecret);
+    expect(serialized).not.toContain(ownUnusedSecret);
+    expect(serialized).not.toContain(expiredSecret);
+    expect(serialized).not.toContain('Analytics Collector');
+    expect(serialized).not.toContain('Private Other Key');
+  });
+
+  test('does not resurrect an older description when a newer log cleared it before revocation', async () => {
+    const workspaceId = createId();
+    const revokedId = 'key_cleared123456789';
+    mocks.findGateway.mockResolvedValueOnce({ id: 'gateway_1' });
+    mocks.groupByLogs.mockResolvedValueOnce([
+      {
+        apiKeyId: revokedId,
+        apiKeyPrefix: 'sk_cleared1...6789',
+        apiKeyDescription: 'Old Label',
+        userId: 'user-id',
+        _max: { createdAt: new Date('2026-09-01T10:00:00Z') },
+      },
+      {
+        apiKeyId: revokedId,
+        apiKeyPrefix: null,
+        apiKeyDescription: null,
+        userId: 'user-id',
+        _max: { createdAt: new Date('2026-09-02T10:00:00Z') },
+      },
+    ]);
+    mocks.findUserApiKeys.mockResolvedValueOnce([]);
+
+    const caller = await createCaller();
+    const keys = await caller.apiKeys({
+      workspaceId,
+      gatewayId: 'gateway_1',
+      apiKeyIds: [revokedId],
+    });
+
+    expect(keys).toEqual([
+      {
+        apiKeyId: revokedId,
+        apiKeyPrefix: 'sk_cleared1...6789',
+        description: null,
+        userId: 'user-id',
+        active: false,
+      },
+    ]);
+  });
+
+  test('short-circuits without querying the database when apiKeyIds is empty', async () => {
+    const caller = await createCaller();
+
+    const keys = await caller.apiKeys({
+      workspaceId: createId(),
+      gatewayId: 'gateway_1',
+      apiKeyIds: [],
+    });
+
+    expect(keys).toEqual([]);
+    expect(mocks.findGateway).not.toHaveBeenCalled();
+    expect(mocks.groupByLogs).not.toHaveBeenCalled();
+    expect(mocks.findUserApiKeys).not.toHaveBeenCalled();
+  });
+
+  test('returns an empty list when the gateway does not exist in the workspace', async () => {
+    mocks.findGateway.mockResolvedValueOnce(null);
+    const caller = await createCaller();
+
+    const keys = await caller.apiKeys({
+      workspaceId: createId(),
+      gatewayId: 'missing_gateway',
+      apiKeyIds: ['key_deadbeefcafebabe'],
+    });
+
+    expect(keys).toEqual([]);
+    expect(mocks.groupByLogs).not.toHaveBeenCalled();
+    expect(mocks.findUserApiKeys).not.toHaveBeenCalled();
+  });
 });
 
 describe('aiGatewayRouter.logDetail', () => {
@@ -1158,6 +1567,9 @@ const summarySelect = {
   tpot: true,
   price: true,
   userId: true,
+  apiKeyId: true,
+  apiKeyPrefix: true,
+  apiKeyDescription: true,
   createdAt: true,
   updatedAt: true,
 };
@@ -1183,6 +1595,9 @@ function createLog(id: string, createdAt: Date, status = 'Pending') {
     requestPayload: {},
     responsePayload: {},
     userId: null,
+    apiKeyId: null,
+    apiKeyPrefix: null,
+    apiKeyDescription: null,
     createdAt,
     updatedAt: createdAt,
   };

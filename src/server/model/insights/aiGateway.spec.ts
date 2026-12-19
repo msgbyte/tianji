@@ -326,4 +326,48 @@ describe('AIGatewayInsightsSqlBuilder', () => {
       `"AIGatewayLogs"."finishReason" = 'content_filter'`
     );
   });
+
+  test('supports grouping and filtering by apiKeyId', () => {
+    const builder = new AIGatewayInsightsSqlBuilder(
+      {
+        insightId,
+        insightType,
+        workspaceId: '',
+        metrics: [
+          {
+            name: 'price',
+            math: 'events',
+          },
+        ],
+        filters: [
+          {
+            name: 'apiKeyId',
+            type: 'string',
+            operator: 'equals',
+            value: 'key_0123456789abcdef',
+          },
+        ],
+        time: {
+          startAt: 1739203200000,
+          endAt: 1744273003917,
+          unit: 'day',
+        },
+        groups: [
+          {
+            value: 'apiKeyId',
+            type: 'string',
+          },
+        ],
+      },
+      {
+        timezone: 'UTC',
+      }
+    );
+
+    const sql = unwrapSQL(builder.build());
+    expect(sql).toContain('"AIGatewayLogs"."apiKeyId" as "%apiKeyId"');
+    expect(sql).toContain(
+      `"AIGatewayLogs"."apiKeyId" = 'key_0123456789abcdef'`
+    );
+  });
 });

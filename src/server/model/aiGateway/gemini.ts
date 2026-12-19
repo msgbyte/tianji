@@ -1014,6 +1014,9 @@ export const geminiHandler = trackAIGatewayHandler(async (req, res) => {
         modelProvider: 'custom',
         stream: parsed.stream,
         userId: resolved.userId,
+        apiKeyId: resolved.apiKeyId,
+        apiKeyPrefix: resolved.apiKeyPrefix,
+        apiKeyDescription: resolved.apiKeyDescription,
         requestPayload: {
           ...(cloudflareInput ?? parsed.body),
           gateway: {

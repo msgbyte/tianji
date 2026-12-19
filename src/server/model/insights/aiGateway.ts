@@ -35,6 +35,7 @@ const AIGATEWAY_STANDARD_FIELDS = [
   'tpot',
   'price',
   'userId',
+  'apiKeyId',
 ];
 
 function getAIGatewayFieldSql(name: string): Prisma.Sql | null {
