@@ -1,5 +1,17 @@
 
 
+## [2.2.6](https://github.com/msgbyte/tianji/compare/v2.2.5...v2.2.6) (2026-12-19)
+
+### Features
+
+* **ai-gateway:** add API key attribution schema and masking helpers ([bafedf7](https://github.com/msgbyte/tianji/commit/bafedf7d4ee195e9938a4af4fb15c12657226102))
+* **client:** add AI Gateway API key log search and analytics breakdown ([ed70dae](https://github.com/msgbyte/tianji/commit/ed70dae397f59310c07f50959f18dff621e8b01e)), closes [#311](https://github.com/msgbyte/tianji/issues/311)
+* **server:** record per-API-key attribution across AI Gateway and insights ([301cad6](https://github.com/msgbyte/tianji/commit/301cad6f70cfb531f335396853201f7addbb243c)), closes [#311](https://github.com/msgbyte/tianji/issues/311)
+
+### Document
+
+* **ai-gateway:** document API key attribution and BYOK masking ([d550b67](https://github.com/msgbyte/tianji/commit/d550b67c7c3e5306da11eec48d0acbd2b655a21a)), closes [#311](https://github.com/msgbyte/tianji/issues/311)
+
 ## [2.2.5](https://github.com/msgbyte/tianji/compare/v2.2.4...v2.2.5) (2026-12-17)
 
 ### Bug Fixes
