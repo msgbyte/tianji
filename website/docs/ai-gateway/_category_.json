@@ -1,0 +1,5 @@
+{
+  "label": "AI Gateway",
+  "position": 17,
+  "description": "Proxy, observe, and analyze LLM requests across providers with per-key attribution and cost tracking."
+}

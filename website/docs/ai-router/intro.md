@@ -166,4 +166,4 @@ The **Logs** tab shows runtime attempts for a router:
 - Final Gateway Log: the linked AI Gateway log ID.
 - Duration.
 
-Use router logs to understand failover behavior. Use the linked AI Gateway logs to inspect token usage, upstream model details, cost, and provider response data.
+Use router logs to understand failover behavior. Use the linked AI Gateway logs to inspect token usage, upstream model details, cost, provider response data, and [API key attribution](../ai-gateway/api-key-attribution.md).

@@ -42,7 +42,7 @@ If you need to revoke an API key:
 3. Confirm the deletion operation
 
 :::warning Note
-After deleting an API key, all applications using that key will no longer be able to access the API.
+After deleting an API key, all applications using that key will no longer be able to access the API. Existing AI Gateway logs and analytics retain the key's recorded description and masked prefix so historical usage is preserved.
 :::
 
 ## Using API Keys
