@@ -14,6 +14,10 @@ import {
   extractAIGatewayResponseContent,
   parseAIGatewayResponseContent,
 } from './AIGatewayLogDetail.utils';
+import {
+  createAIGatewayApiKeyLookup,
+  type AIGatewayApiKeyOption,
+} from './AIGatewayApiKeyLabel';
 
 export type AIGatewayLogItem =
   AppRouterOutput['aiGateway']['logs']['items'][number];
@@ -22,11 +26,35 @@ export type AIGatewayLogDetailItem = AppRouterOutput['aiGateway']['logDetail'];
 
 interface AIGatewayLogDetailProps {
   item: AIGatewayLogItem;
+  apiKeys?: AIGatewayApiKeyOption[];
 }
 
 export const AIGatewayLogDetail: React.FC<AIGatewayLogDetailProps> = React.memo(
-  ({ item }) => {
+  ({ item, apiKeys = [] }) => {
     const { t } = useTranslation();
+    const apiKeyLookup = React.useMemo(
+      () =>
+        createAIGatewayApiKeyLookup(apiKeys, { revokedLabel: t('Revoked') }),
+      [apiKeys, t]
+    );
+    const apiKeyLabel = item.apiKeyId
+      ? apiKeyLookup.formatLogValue(
+          item.apiKeyId,
+          item.apiKeyDescription,
+          item.apiKeyPrefix
+        )
+      : null;
+    const apiKeyDisplayPrefix = item.apiKeyId
+      ? apiKeyLookup.getDisplayPrefix(item.apiKeyId, item.apiKeyPrefix)
+      : null;
+    const apiKeyMeta = item.apiKeyId
+      ? apiKeyLookup.getMeta(item.apiKeyId)
+      : undefined;
+    const apiKeyHasDescription = Boolean(
+      apiKeyMeta
+        ? apiKeyMeta.description?.trim()
+        : item.apiKeyDescription?.trim()
+    );
 
     return (
       <div>
@@ -49,6 +77,25 @@ export const AIGatewayLogDetail: React.FC<AIGatewayLogDetailProps> = React.memo(
 
         <SheetDataSection label={t('User')}>
           {item.userId ?? <span className="text-muted-foreground">-</span>}
+        </SheetDataSection>
+
+        <SheetDataSection label={t('API Key')}>
+          {item.apiKeyId ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={apiKeyHasDescription ? undefined : 'font-mono'}>
+                {apiKeyLabel}
+              </span>
+              {apiKeyDisplayPrefix &&
+                apiKeyLabel !== apiKeyDisplayPrefix &&
+                !apiKeyLabel?.includes(apiKeyDisplayPrefix) && (
+                  <span className="text-muted-foreground font-mono text-xs">
+                    {apiKeyDisplayPrefix}
+                  </span>
+                )}
+            </div>
+          ) : (
+            <span className="text-muted-foreground">-</span>
+          )}
         </SheetDataSection>
 
         <SheetDataSection label={t('Created At')}>

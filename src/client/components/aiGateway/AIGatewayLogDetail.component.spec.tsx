@@ -575,4 +575,78 @@ describe('AIGatewayLogDetail', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Parámetros' }));
     expect(screen.getByText(/"id": "chatcmpl_json"/)).toBeVisible();
   });
+
+  test('renders API key description with masked prefix and falls back to masked prefix when unnamed', () => {
+    const baseItem = mockDetail({
+      id: 'log_apikey',
+      workspaceId: 'workspace_1',
+      gatewayId: 'gateway_1',
+      inputToken: 10,
+      outputToken: 20,
+      cacheReadInputToken: 0,
+      cacheWriteInputToken: 0,
+      stream: false,
+      modelName: 'gpt-5',
+      modelProvider: 'openai',
+      status: 'Success',
+      duration: 100,
+      ttft: -1,
+      tpot: -1,
+      price: 0.002,
+      requestPayload: {},
+      responsePayload: {},
+      userId: 'user_1',
+      apiKeyId: 'key_deadbeefcafebabe',
+      apiKeyPrefix: 'sk_deadbeef...',
+      apiKeyDescription: 'Servicio Historico',
+      createdAt: '2026-08-29T00:00:00.000Z',
+      updatedAt: '2026-08-29T00:00:01.000Z',
+    } as AIGatewayLogDetailItem);
+
+    const { rerender } = render(
+      <AIGatewayLogDetail
+        item={baseItem}
+        apiKeys={[
+          {
+            apiKeyId: 'key_deadbeefcafebabe',
+            apiKeyPrefix: 'sk_deadbeef...',
+            description: 'Servicio Historico',
+            userId: 'user_1',
+            active: false,
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByText('API Key')).toBeVisible();
+    expect(screen.getByText('Servicio Historico (Revoked)')).toBeVisible();
+    expect(screen.getByText('sk_deadbeef...')).toBeVisible();
+
+    const unnamedItem = mockDetail({
+      ...baseItem,
+      id: 'log_apikey_unnamed',
+      apiKeyId: 'key_1111222233334444',
+      apiKeyPrefix: 'sk_11112222...',
+      apiKeyDescription: null,
+      requestPayload: {},
+      responsePayload: {},
+    } as AIGatewayLogDetailItem);
+
+    rerender(
+      <AIGatewayLogDetail
+        item={unnamedItem}
+        apiKeys={[
+          {
+            apiKeyId: 'key_1111222233334444',
+            apiKeyPrefix: 'sk_11112222...',
+            description: null,
+            userId: 'user_1',
+            active: true,
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByText('sk_11112222...')).toBeVisible();
+  });
 });

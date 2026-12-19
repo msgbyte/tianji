@@ -171,6 +171,9 @@ export function AIGatewayObserver({ gatewayId }: { gatewayId: string }) {
           log.modelName,
           log.modelProvider,
           log.userId,
+          log.apiKeyId,
+          log.apiKeyPrefix,
+          log.apiKeyDescription,
           log.finishReason,
         ].some(
           (value) =>
@@ -694,6 +697,18 @@ function LogDetail({ log, live }: { log?: AIGatewayLogItem; live: boolean }) {
           <MetaRow label={t('Workspace ID')} value={log.workspaceId} />
           <MetaRow label={t('Gateway ID')} value={log.gatewayId} />
           <MetaRow label={t('User ID')} value={log.userId ?? '—'} />
+          <MetaRow
+            label={t('API Key')}
+            value={
+              log.apiKeyId
+                ? log.apiKeyDescription?.trim()
+                  ? log.apiKeyPrefix?.trim()
+                    ? `${log.apiKeyDescription.trim()} (${log.apiKeyPrefix.trim()})`
+                    : log.apiKeyDescription.trim()
+                  : (log.apiKeyPrefix?.trim() ?? log.apiKeyId)
+                : '—'
+            }
+          />
           <MetaRow
             label={t('Finish Reason')}
             value={log.finishReason ?? '—'}

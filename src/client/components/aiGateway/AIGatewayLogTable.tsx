@@ -1,6 +1,6 @@
 import { trpc } from '@/api/trpc';
 import { useCurrentWorkspaceId } from '@/store/user';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { VirtualizedInfiniteDataTable } from '../VirtualizedInfiniteDataTable';
 import { useAIGatewayLogColumns } from './useAIGatewayLogColumns';
 import {
@@ -16,14 +16,18 @@ import { Button } from '../ui/button';
 import { Empty } from 'antd';
 import { useEvent } from '@/hooks/useEvent';
 import { AIGatewayLogDetail } from './AIGatewayLogDetail';
+import type { AIGatewayApiKeyOption } from './AIGatewayApiKeyLabel';
 
 interface AIGatewayLogTableProps {
   gatewayId: string;
   logId?: string;
+  apiKeyId?: string;
+  apiKey?: string;
+  apiKeys?: AIGatewayApiKeyOption[];
 }
 export const AIGatewayLogTable: React.FC<AIGatewayLogTableProps> = React.memo(
   (props) => {
-    const { gatewayId, logId } = props;
+    const { gatewayId, logId, apiKeyId, apiKey, apiKeys = [] } = props;
     const workspaceId = useCurrentWorkspaceId();
     const { t } = useTranslation();
 
@@ -38,6 +42,8 @@ export const AIGatewayLogTable: React.FC<AIGatewayLogTableProps> = React.memo(
         workspaceId,
         gatewayId,
         logId,
+        apiKeyId,
+        apiKey,
       },
       {
         getNextPageParam: (lastPage) => lastPage.nextCursor,
@@ -46,11 +52,15 @@ export const AIGatewayLogTable: React.FC<AIGatewayLogTableProps> = React.memo(
 
     const [selectedIndex, setSelectedIndex] = useState(-1);
 
+    useEffect(() => {
+      setSelectedIndex(-1);
+    }, [gatewayId, logId, apiKeyId, apiKey]);
+
     const handleRowSelect = useEvent((index: number) => {
       setSelectedIndex(selectedIndex === index ? -1 : index);
     });
 
-    const { columns } = useAIGatewayLogColumns(handleRowSelect);
+    const { columns } = useAIGatewayLogColumns(handleRowSelect, apiKeys);
 
     // Flatten data for table display
     const flatData = useMemo(
@@ -89,7 +99,7 @@ export const AIGatewayLogTable: React.FC<AIGatewayLogTableProps> = React.memo(
 
             <ScrollArea className="flex-1 py-4 pr-2">
               {selectedItem ? (
-                <AIGatewayLogDetail item={selectedItem} />
+                <AIGatewayLogDetail item={selectedItem} apiKeys={apiKeys} />
               ) : (
                 <Empty />
               )}

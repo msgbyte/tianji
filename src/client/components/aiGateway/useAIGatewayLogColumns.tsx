@@ -6,6 +6,10 @@ import dayjs from 'dayjs';
 import { AIGatewayStatus } from './AIGatewayStatus';
 import { AIGatewayFinishReason } from './AIGatewayFinishReason';
 import { Button } from '@/components/ui/button';
+import {
+  createAIGatewayApiKeyLookup,
+  type AIGatewayApiKeyOption,
+} from './AIGatewayApiKeyLabel';
 
 type AIGatewayLogItem = AppRouterOutput['aiGateway']['logs']['items'][number];
 
@@ -27,8 +31,15 @@ const getOutputTps = (tpot: number) => {
   return (1000 / tpot).toFixed(2);
 };
 
-export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
+export function useAIGatewayLogColumns(
+  onRowSelect?: (index: number) => void,
+  apiKeys: AIGatewayApiKeyOption[] = []
+) {
   const { t } = useTranslation();
+  const apiKeyLookup = useMemo(
+    () => createAIGatewayApiKeyLookup(apiKeys, { revokedLabel: t('Revoked') }),
+    [apiKeys, t]
+  );
 
   const columns = useMemo(() => {
     return [
@@ -80,6 +91,45 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
             );
           }
           return val.substring(0, 8);
+        },
+      }),
+      columnHelper.accessor('apiKeyId', {
+        header: t('API Key'),
+        size: 220,
+        cell: (props) => {
+          const apiKeyId = props.getValue();
+          if (!apiKeyId) {
+            return <span className="text-muted-foreground">-</span>;
+          }
+          const label = apiKeyLookup.formatLogValue(
+            apiKeyId,
+            props.row.original.apiKeyDescription,
+            props.row.original.apiKeyPrefix
+          );
+          const displayPrefix = apiKeyLookup.getDisplayPrefix(
+            apiKeyId,
+            props.row.original.apiKeyPrefix
+          );
+          const meta = apiKeyLookup.getMeta(apiKeyId);
+          const hasDescription = Boolean(
+            meta ? meta.description?.trim() : props.row.original.apiKeyDescription?.trim()
+          );
+          return (
+            <span
+              className={
+                hasDescription
+                  ? 'block truncate'
+                  : 'block truncate font-mono text-xs'
+              }
+              title={
+                label === displayPrefix || label.includes(displayPrefix)
+                  ? label
+                  : `${label} (${displayPrefix})`
+              }
+            >
+              {label}
+            </span>
+          );
         },
       }),
       columnHelper.accessor('status', {
@@ -162,7 +212,7 @@ export function useAIGatewayLogColumns(onRowSelect?: (index: number) => void) {
         cell: (props) => dayjs(props.getValue()).format('YYYY-MM-DD HH:mm:ss'),
       }),
     ];
-  }, [t, onRowSelect]);
+  }, [t, onRowSelect, apiKeyLookup]);
 
   return { columns };
 }

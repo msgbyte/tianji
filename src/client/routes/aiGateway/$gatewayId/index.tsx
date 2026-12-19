@@ -5,7 +5,7 @@ import { AIGatewayOverview } from '@/components/aiGateway/AIGatewayOverview';
 import { AIGatewayAnalytics } from '@/components/aiGateway/AIGatewayAnalytics';
 import { AIGatewayCodeExampleBtn } from '@/components/aiGateway/AIGatewayCodeExampleBtn';
 import { AIGatewayActionsMenu } from '@/components/aiGateway/AIGatewayActionsMenu';
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { SearchInput } from '@/components/ui/input';
 import { useTranslation } from '@i18next-toolkit/react';
 import { Switch } from '@/components/ui/switch';
@@ -29,6 +29,7 @@ import { NotFoundTip } from '@/components/NotFoundTip';
 import { useEvent } from '@/hooks/useEvent';
 import { useWatch } from '@/hooks/useWatch';
 import { useDebounce } from 'ahooks';
+import { normalizeApiKeySearchQuery } from '@tianji/shared';
 
 export const Route = createFileRoute('/aiGateway/$gatewayId/')({
   beforeLoad: routeAuthBeforeLoad,
@@ -40,6 +41,8 @@ function PageComponent() {
   const workspaceId = useCurrentWorkspaceId();
   const [_searchLogId, setSearchLogId] = useState<string>('');
   const searchLogId = useDebounce(_searchLogId);
+  const [_searchApiKey, setSearchApiKey] = useState<string>('');
+  const searchApiKey = useDebounce(_searchApiKey, { wait: 300 });
   const resourceQuery = trpc.aiGateway.info.useQuery({
     workspaceId,
     gatewayId,
@@ -51,6 +54,13 @@ function PageComponent() {
   const hasWritePermission = useHasWritePermission();
   const { t } = useTranslation();
   const trpcUtils = trpc.useUtils();
+
+  useEffect(() => {
+    setSearchApiKey('');
+  }, [gatewayId]);
+
+  const activeApiKeyFilter =
+    normalizeApiKeySearchQuery(searchApiKey) || undefined;
 
   const deleteMutation = trpc.aiGateway.delete.useMutation({
     onError: defaultErrorHandler,
@@ -153,10 +163,12 @@ function PageComponent() {
                   <ManualRefreshButton
                     gatewayId={gatewayId}
                     logId={searchLogId || undefined}
+                    apiKey={activeApiKeyFilter}
                   />
                   <RealtimeUpdateButton
                     gatewayId={gatewayId}
                     logId={searchLogId || undefined}
+                    apiKey={activeApiKeyFilter}
                   />
                 </div>
               </div>
@@ -167,10 +179,17 @@ function PageComponent() {
                   onChange={(e) => setSearchLogId(e.target.value)}
                   containerClassName="max-w-xs"
                 />
+                <SearchInput
+                  placeholder={t('Search by API Key')}
+                  value={_searchApiKey}
+                  onChange={(e) => setSearchApiKey(e.target.value)}
+                  containerClassName="max-w-xs"
+                />
               </div>
               <AIGatewayLogTable
                 gatewayId={gatewayId}
                 logId={searchLogId || undefined}
+                apiKey={activeApiKeyFilter}
               />
             </div>
           </TabsContent>
@@ -183,14 +202,20 @@ function PageComponent() {
 interface RealtimeUpdateButtonProps {
   gatewayId: string;
   logId?: string;
+  apiKey?: string;
 }
 
 interface ManualRefreshButtonProps {
   gatewayId: string;
   logId?: string;
+  apiKey?: string;
 }
 
-function ManualRefreshButton({ gatewayId, logId }: ManualRefreshButtonProps) {
+function ManualRefreshButton({
+  gatewayId,
+  logId,
+  apiKey,
+}: ManualRefreshButtonProps) {
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
   const trpcUtils = trpc.useUtils();
@@ -203,6 +228,7 @@ function ManualRefreshButton({ gatewayId, logId }: ManualRefreshButtonProps) {
         workspaceId,
         gatewayId,
         logId,
+        apiKey,
       });
     } finally {
       setIsRefreshing(false);
@@ -222,20 +248,25 @@ function ManualRefreshButton({ gatewayId, logId }: ManualRefreshButtonProps) {
   );
 }
 
-function RealtimeUpdateButton({ gatewayId, logId }: RealtimeUpdateButtonProps) {
+function RealtimeUpdateButton({
+  gatewayId,
+  logId,
+  apiKey,
+}: RealtimeUpdateButtonProps) {
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
   const [isRealtime, setIsRealtime] = useState(false);
   const trpcUtils = trpc.useUtils();
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  useWatch([isRealtime, gatewayId, logId], () => {
+  useWatch([isRealtime, gatewayId, logId, apiKey], () => {
     if (isRealtime) {
       timerRef.current = setInterval(() => {
         trpcUtils.aiGateway.logs.reset({
           workspaceId,
           gatewayId,
           logId,
+          apiKey,
         });
       }, 4000);
     } else {

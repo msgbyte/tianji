@@ -11,7 +11,13 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   deleteGateway: vi.fn(),
   refetchGateways: vi.fn(),
+  apiKeysUseQuery: vi.fn(),
   actionsMenuProps: { current: null as any },
+  logTableProps: { current: null as any },
+}));
+
+vi.mock('ahooks', () => ({
+  useDebounce: <T,>(value: T) => value,
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -43,7 +49,10 @@ vi.mock('@/api/trpc', () => ({
   defaultErrorHandler: vi.fn(),
   trpc: {
     useUtils: () => ({
-      aiGateway: { all: { refetch: mocks.refetchGateways } },
+      aiGateway: {
+        all: { refetch: mocks.refetchGateways },
+        logs: { reset: vi.fn() },
+      },
     }),
     aiGateway: {
       info: {
@@ -51,6 +60,9 @@ vi.mock('@/api/trpc', () => ({
           isLoading: false,
           data: { id: 'gateway_1', name: 'Primary Gateway' },
         }),
+      },
+      apiKeys: {
+        useQuery: (...args: unknown[]) => mocks.apiKeysUseQuery(...args),
       },
       delete: {
         useMutation: () => ({ mutateAsync: mocks.deleteGateway }),
@@ -60,14 +72,35 @@ vi.mock('@/api/trpc', () => ({
 }));
 
 vi.mock('@/components/CommonWrapper', () => ({
-  CommonWrapper: ({ header }: { header: React.ReactNode }) => (
-    <div>{header}</div>
+  CommonWrapper: ({
+    header,
+    children,
+  }: {
+    header: React.ReactNode;
+    children?: React.ReactNode;
+  }) => (
+    <div>
+      {header}
+      {children}
+    </div>
   ),
 }));
 vi.mock('@/components/CommonHeader', () => ({
   CommonHeader: ({ actions }: { actions: React.ReactNode }) => (
     <div>{actions}</div>
   ),
+}));
+vi.mock('@/components/aiGateway/AIGatewayOverview', () => ({
+  AIGatewayOverview: () => <div>Overview view</div>,
+}));
+vi.mock('@/components/aiGateway/AIGatewayAnalytics', () => ({
+  AIGatewayAnalytics: () => <div>Analytics view</div>,
+}));
+vi.mock('@/components/aiGateway/AIGatewayLogTable', () => ({
+  AIGatewayLogTable: (props: unknown) => {
+    mocks.logTableProps.current = props;
+    return <div aria-label="AI Gateway log table" />;
+  },
 }));
 vi.mock('@/components/aiGateway/AIGatewayCodeExampleBtn', () => ({
   AIGatewayCodeExampleBtn: () => <div>Code example</div>,
@@ -84,6 +117,7 @@ beforeEach(() => {
   mocks.hasAdminPermission = true;
   mocks.hasWritePermission = true;
   mocks.actionsMenuProps.current = null;
+  mocks.logTableProps.current = null;
   mocks.deleteGateway.mockResolvedValue(undefined);
   mocks.refetchGateways.mockResolvedValue(undefined);
 });
@@ -162,5 +196,42 @@ describe('AI Gateway detail route actions', () => {
     expect(screen.getByLabelText('AI Gateway actions')).toBeInTheDocument();
     expect(mocks.actionsMenuProps.current.canEdit).toBe(false);
     expect(mocks.actionsMenuProps.current.canDelete).toBe(false);
+  });
+
+  test('filters gateway logs with an API key search input instead of enumerating all keys', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    const Component = (Route as any).component;
+
+    render(<Component />);
+
+    await user.click(screen.getByRole('tab', { name: 'Logs' }));
+
+    expect(mocks.apiKeysUseQuery).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole('combobox', { name: 'Filter by API Key' })
+    ).not.toBeInTheDocument();
+    expect(mocks.logTableProps.current).toMatchObject({
+      gatewayId: 'gateway_1',
+      apiKey: undefined,
+    });
+
+    const apiKeyInput = screen.getByPlaceholderText('Search by API Key');
+    await user.type(apiKeyInput, '  OpenClaw  ');
+
+    expect(mocks.logTableProps.current).toMatchObject({
+      gatewayId: 'gateway_1',
+      apiKey: 'OpenClaw',
+    });
+
+    await user.clear(apiKeyInput);
+    await user.type(
+      apiKeyInput,
+      'sk_99ef0cf2136abcdef1234567890abcdefaa17'
+    );
+
+    expect(mocks.logTableProps.current).toMatchObject({
+      gatewayId: 'gateway_1',
+      apiKey: 'sk_99ef0cf2...aa17',
+    });
   });
 });
