@@ -5,6 +5,7 @@ import { NotificationApprise } from './apprise';
 import { NotificationFeishu } from './feishu';
 import { NotificationWebhook } from './webhook';
 import { NotificationTeams } from './teams';
+import { NotificationWxPusher } from './wxpusher';
 
 interface NotificationStrategy {
   label: string;
@@ -42,5 +43,10 @@ export const notificationStrategies: NotificationStrategy[] = [
     label: 'Teams',
     name: 'teams',
     form: NotificationTeams,
+  },
+  {
+    label: 'WxPusher',
+    name: 'wxpusher',
+    form: NotificationWxPusher,
   },
 ];
