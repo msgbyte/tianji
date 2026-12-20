@@ -1,9 +1,22 @@
 import type { NotificationProvider } from './type.js';
-import { baseContentTokenizer } from '../token/index.js';
+import {
+  baseContentTokenizer,
+  type ContentToken,
+  token,
+} from '../token/index.js';
 
 interface WxPusherResponse {
   code?: number;
   data?: { code?: number }[];
+}
+
+// The shared plain-text parser skips URL tokens in feed items.
+function withTextLinks(tokens: ContentToken[]): ContentToken[] {
+  return tokens.map((item) => {
+    if (item.type === 'url') return token.text(` ${item.url} `);
+    if (item.type === 'list') return token.list(item.items.map(withTextLinks));
+    return item;
+  });
 }
 
 export const wxpusher: NotificationProvider = {
@@ -16,9 +29,12 @@ export const wxpusher: NotificationProvider = {
       throw new Error('Invalid WxPusher simple push token');
     }
 
-    const content = [title, baseContentTokenizer.parse(message)]
-      .filter(Boolean)
-      .join('\n\n');
+    const body = baseContentTokenizer.parse(withTextLinks(message));
+    const heading = title.trim();
+    const content =
+      body === heading || body.split(/\r?\n/, 1)[0] === heading
+        ? body
+        : [heading, body].filter(Boolean).join('\n\n');
 
     let result: WxPusherResponse;
     try {

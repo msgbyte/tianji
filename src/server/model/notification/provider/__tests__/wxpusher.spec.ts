@@ -1,18 +1,34 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { token } from '../../token/index.js';
+import { type ContentToken, token } from '../../token/index.js';
 import { wxpusher } from '../wxpusher.js';
 
 const fetchMock = vi.fn<typeof fetch>();
-const send = (simplePushToken: string) =>
+const send = (
+  simplePushToken: string,
+  title = 'Backup',
+  message: ContentToken[] = [
+    token.text('Finished'),
+    token.newline(),
+    token.text('Listo'),
+  ]
+) =>
   wxpusher.send(
     {
       name: 'Monitor',
       type: 'wxpusher',
       payload: { simplePushToken },
     },
-    'Backup',
-    [token.text('Finished'), token.newline(), token.text('Listo')]
+    title,
+    message
   );
+
+async function sentContent(title: string, message: ContentToken[]) {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ code: 1000, data: [{ code: 1000 }] })
+  );
+  await send('SPT_demo', title, message);
+  return JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).content;
+}
 
 describe('WxPusher notification provider', () => {
   beforeEach(() => {
@@ -44,6 +60,32 @@ describe('WxPusher notification provider', () => {
         redirect: 'error',
         signal: expect.any(AbortSignal),
       }
+    );
+  });
+
+  test.each([
+    ['Certificate expires', 'Certificate expires', 'Certificate expires'],
+    ['Up', 'Up\nTime: 12:00', 'Up\nTime: 12:00'],
+    ['Down', 'Down\r\nError: timeout', 'Down\r\nError: timeout'],
+    ['Down\r', 'Down\r\nError: timeout', 'Down\r\nError: timeout'],
+    ['Up', 'Updates available', 'Up\n\nUpdates available'],
+  ])('only adds a distinct title: %j', async (title, body, expected) => {
+    expect(await sentContent(title, [token.text(body)])).toBe(expected);
+  });
+
+  test('keeps links in feed reports, including nested lists', async () => {
+    const content = await sentContent('Feed', [
+      token.list([
+        [token.text('Event'), token.url('https://example.com/event', '[→]')],
+        [
+          token.list([
+            [token.text('State'), token.url('https://example.com/state')],
+          ]),
+        ],
+      ]),
+    ]);
+    expect(content).toBe(
+      'Feed\n\nEvent https://example.com/event\nState https://example.com/state'
     );
   });
 
