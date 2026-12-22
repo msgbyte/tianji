@@ -3,7 +3,7 @@ import { ScrollArea } from './ui/scroll-area';
 import { cn } from '@/utils/style';
 import { Badge } from './ui/badge';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { LuCheck, LuLayers, LuPlus, LuSearch } from 'react-icons/lu';
+import { LuLayers, LuPlus, LuSearch } from 'react-icons/lu';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { useFuseSearch } from '@/hooks/useFuseSearch';
@@ -316,13 +316,6 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
                         <div className="min-w-0 truncate font-medium">
                           {item.title}
                         </div>
-
-                        {isSelected && (
-                          <LuCheck
-                            className="ml-auto h-4 w-4 shrink-0"
-                            aria-hidden
-                          />
-                        )}
 
                         {typeof item.number === 'number' && (
                           <span
