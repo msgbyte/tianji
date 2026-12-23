@@ -19,7 +19,7 @@ export const NotificationWxPusher: React.FC = React.memo(() => {
       ]}
       extra={
         <a
-          href="https://wxpusher.zjiecode.com/docs/spt.html"
+          href="https://wxpusher.zjiecode.com/docs/spt.html?utm_source=tianji&utm_medium=integration&utm_campaign=native-integration&utm_content=help-spt"
           target="_blank"
           rel="noopener noreferrer"
         >
