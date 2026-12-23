@@ -1,7 +1,7 @@
 {
   "name": "tianji-cli",
   "version": "0.1.0",
-  "description": "CLI tool for Tianji Worker development and deployment",
+  "description": "CLI tool for local Tianji Worker development",
   "main": "lib/index.js",
   "bin": {
     "tianji": "./bin/tianji"

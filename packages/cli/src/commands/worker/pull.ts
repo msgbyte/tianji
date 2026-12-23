@@ -129,8 +129,11 @@ export const handler = async (argv: Arguments<PullOptions>): Promise<void> => {
           '../../../templates/worker'
         );
 
-        // Copy template files
-        await fs.copy(templateDir, currentDir);
+        // The downloaded Worker supplies the entry point on the first pull.
+        const exampleEntry = path.join(templateDir, 'src', 'index.ts');
+        await fs.copy(templateDir, currentDir, {
+          filter: (source) => source !== exampleEntry,
+        });
 
         // Update package.json with worker name
         const packageJsonPath = path.join(currentDir, 'package.json');
@@ -228,7 +231,11 @@ export const handler = async (argv: Arguments<PullOptions>): Promise<void> => {
     }
     console.log(chalk.white('  # Edit src/index.ts to modify your worker'));
     console.log(chalk.white('  npm run build'));
-    console.log(chalk.white('  tianji worker deploy'));
+    console.log(
+      chalk.white(
+        '  Paste dist/index.js into the Tianji web editor to save, test, and run your worker.'
+      )
+    );
     console.log(chalk.cyan('\n✨ Happy coding!\n'));
   } catch (error) {
     console.error(chalk.red(`\nError: ${error}\n`));

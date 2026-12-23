@@ -87,7 +87,7 @@ export const handler = async (argv: Arguments<LoginOptions>): Promise<void> => {
       chalk.white('  tianji worker init <project-name>  # Create a new worker')
     );
     console.log(
-      chalk.white('  tianji worker deploy               # Deploy your worker\n')
+      chalk.white('  tianji worker pull <worker-id>     # Download worker code\n')
     );
   } catch (error) {
     console.error(chalk.red(`\nError: ${error}\n`));

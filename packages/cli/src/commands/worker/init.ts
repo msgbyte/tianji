@@ -25,7 +25,7 @@ export const handler = async (argv: Arguments<InitOptions>): Promise<void> => {
     ? path.resolve(process.cwd(), projectName)
     : process.cwd();
 
-  const templateDir = path.resolve(__dirname, '../../templates/worker');
+  const templateDir = path.resolve(__dirname, '../../../templates/worker');
 
   console.log(chalk.cyan('\n🚀 Initializing Tianji Worker project...\n'));
 
@@ -87,8 +87,11 @@ export const handler = async (argv: Arguments<InitOptions>): Promise<void> => {
     }
     console.log(chalk.white('  npm install'));
     console.log(chalk.white('  npm run build'));
-    console.log(chalk.white('  tianji login              # if not logged in'));
-    console.log(chalk.white('  tianji worker deploy'));
+    console.log(
+      chalk.white(
+        '  Paste dist/index.js into the Tianji web editor to save, test, and run your worker.'
+      )
+    );
     console.log(chalk.cyan('\n✨ Happy coding!\n'));
   } catch (error) {
     spinner.fail(chalk.red('Failed to create project'));

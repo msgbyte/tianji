@@ -1,16 +1,6 @@
 import { initOpenapiSDK, openApiClient } from 'tianji-client-sdk';
 import { GlobalConfig } from './config.js';
 
-export interface WorkerUpsertInput {
-  id?: string;
-  name: string;
-  description?: string;
-  code: string;
-  active?: boolean;
-  enableCron?: boolean;
-  cronExpression?: string;
-}
-
 export interface WorkerInfo {
   id: string;
   workspaceId: string;
@@ -66,19 +56,6 @@ export class TianjiAPI {
       // Any other error means connection is OK (just worker doesn't exist or other issue)
       return true;
     }
-  }
-
-  /**
-   * Upsert worker (create or update)
-   * Uses the OpenAPI SDK WorkerService
-   */
-  async upsertWorker(input: WorkerUpsertInput): Promise<WorkerInfo> {
-    const result = await openApiClient.WorkerService.workerUpsert({
-      workspaceId: this.config.workspaceId,
-      requestBody: input,
-    });
-
-    return result as WorkerInfo;
   }
 
   /**

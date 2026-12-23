@@ -14,24 +14,21 @@ npm install
 npm run build
 ```
 
-3. Deploy to Tianji:
-```bash
-tianji worker deploy
-```
+3. Sign in to Tianji, open the Worker editor, and paste the contents of `dist/index.js`. Save, test, and run the worker in the web interface.
 
 ## Development
 
 The worker code is located in `src/index.ts`. You can modify it to suit your needs.
 
 The main handler function receives two parameters:
-- `payload`: The request payload (query params + body)
-- `context`: The request context (type, request info)
+- `payload`: Input supplied to the worker
+- `context`: Trigger type and environment variables
 
 ## Configuration
 
 The `.tianjirc` file contains the project configuration:
 - `name`: The worker name
-- `workerId`: The worker ID (auto-generated after first deployment)
+- `workerId`: Optional ID used by `tianji worker pull`
 
 ## Learn More
 

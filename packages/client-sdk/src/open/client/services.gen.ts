@@ -3633,32 +3633,6 @@ export class WorkerService {
     }
     
     /**
-     * Create or update worker
-     * @param data The data for the request.
-     * @param data.workspaceId
-     * @param data.requestBody
-     * @returns unknown Successful response
-     * @throws ApiError
-     */
-    public static workerUpsert(data: $OpenApiTs['/workspace/{workspaceId}/worker/upsert']['post']['req']): CancelablePromise<$OpenApiTs['/workspace/{workspaceId}/worker/upsert']['post']['res'][200]> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/workspace/{workspaceId}/worker/upsert',
-            path: {
-                workspaceId: data.workspaceId
-            },
-            body: data.requestBody,
-            mediaType: 'application/json',
-            errors: {
-                400: 'Invalid input data',
-                401: 'Authorization not provided',
-                403: 'Insufficient access',
-                500: 'Internal server error'
-            }
-        });
-    }
-    
-    /**
      * Delete worker
      * @param data The data for the request.
      * @param data.workspaceId
@@ -3674,35 +3648,6 @@ export class WorkerService {
                 workspaceId: data.workspaceId,
                 workerId: data.workerId
             },
-            errors: {
-                400: 'Invalid input data',
-                401: 'Authorization not provided',
-                403: 'Insufficient access',
-                404: 'Not found',
-                500: 'Internal server error'
-            }
-        });
-    }
-    
-    /**
-     * Toggle worker active status
-     * @param data The data for the request.
-     * @param data.workspaceId
-     * @param data.workerId
-     * @param data.requestBody
-     * @returns unknown Successful response
-     * @throws ApiError
-     */
-    public static workerToggleActive(data: $OpenApiTs['/workspace/{workspaceId}/worker/{workerId}/toggleActive']['patch']['req']): CancelablePromise<$OpenApiTs['/workspace/{workspaceId}/worker/{workerId}/toggleActive']['patch']['res'][200]> {
-        return __request(OpenAPI, {
-            method: 'PATCH',
-            url: '/workspace/{workspaceId}/worker/{workerId}/toggleActive',
-            path: {
-                workspaceId: data.workspaceId,
-                workerId: data.workerId
-            },
-            body: data.requestBody,
-            mediaType: 'application/json',
             errors: {
                 400: 'Invalid input data',
                 401: 'Authorization not provided',
