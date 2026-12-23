@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   const endRequest = vi.fn();
@@ -75,15 +75,22 @@ vi.mock('../../../model/insights/warehouse/connections.js', () => ({
   upsertWarehouseTable: mocks.upsertWarehouseTable,
 }));
 
-vi.mock('../../../model/insights/warehouse/utils.js', () => ({
-  pingWarehouse: mocks.pingWarehouse,
-  disposeWarehouseConnection: mocks.disposeWarehouseConnection,
-  clearWarehouseTablesCache: mocks.clearWarehouseTablesCache,
-  getWarehouseConnection: mocks.getWarehouseConnection,
-  getMysqlFieldType: vi.fn(() => 'varchar'),
-  getPostgresqlFieldType: vi.fn(),
-  extractSchemaFromUrl: vi.fn(() => 'public'),
-}));
+vi.mock('../../../model/insights/warehouse/utils.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../../model/insights/warehouse/utils.js')
+    >();
+  return {
+    ...actual,
+    pingWarehouse: mocks.pingWarehouse,
+    disposeWarehouseConnection: mocks.disposeWarehouseConnection,
+    clearWarehouseTablesCache: mocks.clearWarehouseTablesCache,
+    getWarehouseConnection: mocks.getWarehouseConnection,
+    getMysqlFieldType: vi.fn(() => 'varchar'),
+    getPostgresqlFieldType: vi.fn(() => 'TEXT'),
+    extractSchemaFromUrl: vi.fn(() => 'public'),
+  };
+});
 
 function database(overrides: Partial<any> = {}) {
   return {
@@ -121,9 +128,9 @@ function matchesTenant(where: any, item: { id: string; workspaceId: string }) {
   );
 }
 
-async function createCaller(token = '') {
-  const { warehouseRouter } = await import('./warehouse.js');
+const { warehouseRouter } = await import('./warehouse.js');
 
+async function createCaller(token = '') {
   return warehouseRouter.createCaller({
     token,
     timezone: 'utc',
@@ -145,10 +152,6 @@ async function createCaller(token = '') {
 
 beforeEach(() => {
   vi.clearAllMocks();
-});
-
-afterEach(() => {
-  vi.resetModules();
 });
 
 describe('warehouse database router lifecycle', () => {
@@ -458,20 +461,27 @@ describe('warehouse query authorization', () => {
     ).rejects.toThrow('Database connection not found');
   });
 
-  test('executes a query against a database in the current workspace', async () => {
+  test('executes a query against a database in the current workspace in a MySQL read-only transaction', async () => {
     const workspaceId = createId();
     const currentDatabase = database({ workspaceId });
     mocks.prisma.warehouseDatabase.findFirst.mockImplementation(
       async ({ where }: any) =>
         matchesTenant(where, currentDatabase) ? currentDatabase : null
     );
+    const connQuery = vi.fn(async (sql: string) => {
+      if (sql.startsWith('SELECT')) {
+        return [[{ name: 'Alice' }], [{ name: 'name', type: 253 }]];
+      }
+      return [[], []];
+    });
+    const connRelease = vi.fn();
     mocks.getWarehouseConnection.mockReturnValue({
       driver: 'mysql',
       pool: {
-        query: vi.fn(async () => [
-          [{ name: 'Alice' }],
-          [{ name: 'name', type: 253 }],
-        ]),
+        getConnection: vi.fn(async () => ({
+          query: connQuery,
+          release: connRelease,
+        })),
       },
     });
     const caller = await createCaller();
@@ -479,9 +489,167 @@ describe('warehouse query authorization', () => {
     const result = await caller.query.execute({
       workspaceId,
       databaseId: currentDatabase.id,
-      sql: 'SELECT name FROM customers',
+      sql: "SELECT name FROM customers WHERE note != 'limit'",
     });
 
     expect(result.rows).toEqual([{ name: 'Alice' }]);
+    expect(connQuery.mock.calls.map((c) => c[0])).toEqual([
+      'START TRANSACTION READ ONLY',
+      "SELECT name FROM customers WHERE note != 'limit'\nLIMIT 1000",
+      'ROLLBACK',
+    ]);
+    expect(connRelease).toHaveBeenCalledTimes(1);
   });
+
+  test('executes a PostgreSQL query inside a READ ONLY transaction with extended protocol and ROLLBACK', async () => {
+    const workspaceId = createId();
+    const pgDatabase = database({
+      workspaceId,
+      connectionUri: 'postgresql://user:pass@localhost:5432/analytics',
+      dbDriver: 'postgresql',
+    });
+    mocks.prisma.warehouseDatabase.findFirst.mockImplementation(
+      async ({ where }: any) =>
+        matchesTenant(where, pgDatabase) ? pgDatabase : null
+    );
+    const clientQuery = vi.fn(async (arg: any) => {
+      if (typeof arg === 'object' && arg !== null) {
+        return {
+          rows: [{ total: 42 }],
+          fields: [{ name: 'total', dataTypeID: 23 }],
+        };
+      }
+      return { rows: [], fields: [] };
+    });
+    const clientRelease = vi.fn();
+    mocks.getWarehouseConnection.mockReturnValue({
+      driver: 'postgresql',
+      pool: {
+        connect: vi.fn(async () => ({
+          query: clientQuery,
+          release: clientRelease,
+        })),
+      },
+    });
+    const caller = await createCaller();
+
+    const result = await caller.query.execute({
+      workspaceId,
+      databaseId: pgDatabase.id,
+      sql: 'WITH active AS (SELECT id FROM users) SELECT COUNT(*) AS total FROM active -- limit 1',
+    });
+
+    expect(result.rows).toEqual([{ total: 42 }]);
+    expect(clientQuery.mock.calls).toEqual([
+      ['BEGIN TRANSACTION READ ONLY'],
+      ['SET LOCAL statement_timeout = 30000'],
+      [
+        {
+          text: 'WITH active AS (SELECT id FROM users) SELECT COUNT(*) AS total FROM active -- limit 1\nLIMIT 1000',
+          queryMode: 'extended',
+        },
+      ],
+      ['ROLLBACK'],
+    ]);
+    expect(clientRelease).toHaveBeenCalledTimes(1);
+  });
+
+  test('rolls back and releases PostgreSQL and MySQL connections when query execution fails', async () => {
+    const workspaceId = createId();
+    const pgDatabase = database({
+      workspaceId,
+      connectionUri: 'postgresql://user:pass@localhost:5432/analytics',
+      dbDriver: 'postgresql',
+    });
+    mocks.prisma.warehouseDatabase.findFirst.mockResolvedValueOnce(pgDatabase);
+
+    const pgQuery = vi.fn(async (arg: any) => {
+      if (typeof arg === 'object' && arg !== null) {
+        throw new Error('permission denied');
+      }
+      return { rows: [], fields: [] };
+    });
+    const pgRelease = vi.fn();
+    mocks.getWarehouseConnection.mockReturnValueOnce({
+      driver: 'postgresql',
+      pool: {
+        connect: vi.fn(async () => ({
+          query: pgQuery,
+          release: pgRelease,
+        })),
+      },
+    });
+
+    const caller = await createCaller();
+    await expect(
+      caller.query.execute({
+        workspaceId,
+        databaseId: pgDatabase.id,
+        sql: 'SELECT 1',
+      })
+    ).rejects.toThrow('Query execution failed: permission denied');
+    expect(pgQuery).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(pgRelease).toHaveBeenCalledTimes(1);
+
+    const mysqlDatabase = database({ workspaceId });
+    mocks.prisma.warehouseDatabase.findFirst.mockResolvedValueOnce(
+      mysqlDatabase
+    );
+    const mysqlQuery = vi.fn(async (sql: string) => {
+      if (sql.startsWith('SELECT')) {
+        throw new Error('mysql failure');
+      }
+      return [[], []];
+    });
+    const mysqlRelease = vi.fn();
+    mocks.getWarehouseConnection.mockReturnValueOnce({
+      driver: 'mysql',
+      pool: {
+        getConnection: vi.fn(async () => ({
+          query: mysqlQuery,
+          release: mysqlRelease,
+        })),
+      },
+    });
+
+    await expect(
+      caller.query.execute({
+        workspaceId,
+        databaseId: mysqlDatabase.id,
+        sql: 'SELECT 1',
+      })
+    ).rejects.toThrow('Query execution failed: mysql failure');
+    expect(mysqlQuery).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(mysqlRelease).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    "SELECT 'a\\'; CREATE TABLE t(x int); --'",
+    "SELECT pg_catalog.pg_read_file('/etc/passwd')",
+    'WITH d AS (DELETE FROM users) SELECT * FROM d',
+    'SELECT * FROM users FOR UPDATE',
+    "SELECT * FROM users INTO OUTFILE '/tmp/x'",
+  ])(
+    'rejects malicious SQL before opening a warehouse connection: %s',
+    async (sql) => {
+      const workspaceId = createId();
+      const pgDatabase = database({
+        workspaceId,
+        connectionUri: 'postgresql://user:pass@localhost:5432/analytics',
+        dbDriver: 'postgresql',
+      });
+      mocks.prisma.warehouseDatabase.findFirst.mockResolvedValue(pgDatabase);
+      const caller = await createCaller();
+
+      await expect(
+        caller.query.execute({
+          workspaceId,
+          databaseId: pgDatabase.id,
+          sql,
+        })
+      ).rejects.toThrow('Invalid SQL');
+
+      expect(mocks.getWarehouseConnection).not.toHaveBeenCalled();
+    }
+  );
 });

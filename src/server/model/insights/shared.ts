@@ -17,6 +17,7 @@ import { env } from '../../utils/env.js';
 import { clickhouse } from '../../clickhouse/index.js';
 import { clickhouseHealthManager } from '../../clickhouse/health.js';
 import { logger } from '../../utils/logger.js';
+import { quoteSqlIdentifier, quoteSqlIdentifierPath } from '../../utils/sql.js';
 import { prisma } from '../_client.js';
 
 const { sql, raw } = Prisma;
@@ -293,6 +294,14 @@ export abstract class InsightsSqlBuilder {
     return sql`${this.getDateQuery(`"${tableName}"."${this.getCreateAtFieldName()}"`, unit, timezone)} date`;
   }
 
+  protected quoteIdentifier(identifier: string): Prisma.Sql {
+    return quoteSqlIdentifier(identifier);
+  }
+
+  protected quoteIdentifierPath(...parts: string[]): Prisma.Sql {
+    return quoteSqlIdentifierPath(...parts);
+  }
+
   public build(): Prisma.Sql {
     const tableName = this.getTableName();
     const selectQueryArr = this.buildSelectQueryArr();
@@ -313,7 +322,7 @@ export abstract class InsightsSqlBuilder {
           ]),
           ' , '
         )}
-      from "${raw(tableName)}" ${innerJoinQuery}
+      from ${this.quoteIdentifier(tableName)} ${innerJoinQuery}
       where ${Prisma.join(whereQueryArr, ' AND ')}
       group by ${raw(groupByText)}
       order by 1 desc
@@ -340,13 +349,13 @@ export abstract class InsightsSqlBuilder {
     return sql`
       select
         ${this.buildFetchEventsSelectQuery()},
-        "${raw(tableName)}"."${raw(distinctFieldName)}" as "distinctId",
-        "${raw(tableName)}"."${raw(createAtFieldName)}" as "createdAt"
-      from "${raw(tableName)}"
+        ${this.quoteIdentifierPath(tableName, distinctFieldName)} as "distinctId",
+        ${this.quoteIdentifierPath(tableName, createAtFieldName)} as "createdAt"
+      from ${this.quoteIdentifier(tableName)}
       ${innerJoinQuery}
       where ${Prisma.join(whereQueryArr, ' AND ')}
-      ${cursor ? sql`AND "${raw(tableName)}"."id" < ${cursor}` : Prisma.empty}
-      order by "${raw(tableName)}"."${raw(createAtFieldName)}" desc
+      ${cursor ? sql`AND ${this.quoteIdentifierPath(tableName, 'id')} < ${cursor}` : Prisma.empty}
+      order by ${this.quoteIdentifierPath(tableName, createAtFieldName)} desc
       limit ${raw(String(this.resultLimit))}
     `;
   }

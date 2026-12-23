@@ -35,30 +35,100 @@ export function detectDriverFromUrl(url: string): WarehouseDriver {
   }
 }
 
+const PG_SCHEMA_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 /**
  * Extract schema from PostgreSQL connection URL
- * Defaults to 'public' if not specified
+ * Defaults to 'public' if not specified or invalid
  */
 export function extractSchemaFromUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    return parsed.searchParams.get('schema') || 'public';
+    const schema = parsed.searchParams.get('schema');
+    if (schema && PG_SCHEMA_REGEX.test(schema)) {
+      return schema;
+    }
+    return 'public';
   } catch {
     return 'public';
   }
 }
 
+const INVALID_WAREHOUSE_IDENTIFIER_REGEX = /[`"?\0\r\n]/;
+
 /**
- * Quote a client-provided name as a warehouse SQL identifier.
+ * Validate and quote a warehouse identifier as a double-quoted SQL identifier.
  * `executeQuery` turns `"` into MySQL backticks and mysql2 treats every `?`
- * as a placeholder, so these characters could escape the identifier.
+ * as a placeholder, so these characters (plus control chars) could escape the
+ * identifier or corrupt query parameterization.
  */
-export function quoteWarehouseIdentifier(name: string): Prisma.Sql {
-  if (/[`"?]/.test(name)) {
+export function quoteWarehouseIdentifierText(name: string): string {
+  if (!name || INVALID_WAREHOUSE_IDENTIFIER_REGEX.test(name)) {
     throw new Error(`Invalid warehouse identifier: ${name}`);
   }
 
-  return Prisma.raw(`"${name}"`);
+  return `"${name}"`;
+}
+
+export function quoteWarehouseIdentifier(name: string): Prisma.Sql {
+  return Prisma.raw(quoteWarehouseIdentifierText(name));
+}
+
+export function quoteWarehouseIdentifierPath(...parts: string[]): Prisma.Sql {
+  if (parts.length === 0) {
+    throw new Error('Warehouse identifier path must contain at least one part');
+  }
+
+  return Prisma.raw(parts.map(quoteWarehouseIdentifierText).join('.'));
+}
+
+export function quoteMysqlIdentifierText(name: string): string {
+  if (!name || INVALID_WAREHOUSE_IDENTIFIER_REGEX.test(name)) {
+    throw new Error(`Invalid warehouse identifier: ${name}`);
+  }
+
+  return `\`${name}\``;
+}
+
+/**
+ * Validate a quoted or unquoted warehouse identifier path string (e.g.
+ * `"events"."created_at"`, `"created_at"`, or `created_at`) and return a
+ * safely quoted Prisma.Sql fragment.
+ */
+export function quoteWarehouseIdentifierReference(reference: string): Prisma.Sql {
+  const trimmed = reference.trim();
+  if (!trimmed) {
+    throw new Error(`Invalid warehouse identifier: ${reference}`);
+  }
+
+  const rawParts = trimmed.split('.');
+  const parts = rawParts.map((part) => {
+    const segment = part.trim();
+    if (segment.startsWith('"') && segment.endsWith('"') && segment.length >= 2) {
+      return segment.slice(1, -1);
+    }
+    return segment;
+  });
+
+  return quoteWarehouseIdentifierPath(...parts);
+}
+
+/**
+ * Strip `multipleStatements` from a MySQL connection URI so URL query
+ * parameters cannot re-enable stacked statements when creating a pool.
+ */
+export function sanitizeMysqlConnectionUri(url: string): string {
+  try {
+    const parsed = new URL(url);
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (key.toLowerCase() === 'multiplestatements') {
+        parsed.searchParams.delete(key);
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return url;
+  }
 }
 
 export interface WarehouseTableMeta {
@@ -213,13 +283,87 @@ export function getWarehouseConnection(
     return { driver: 'postgresql', pool };
   }
 
-  // Default to MySQL
+  // Default to MySQL with multipleStatements explicitly disabled
   let pool = mysqlConnections.get(url);
   if (!pool) {
-    pool = createMysqlPool(url);
+    pool = createMysqlPool({
+      uri: sanitizeMysqlConnectionUri(url),
+      multipleStatements: false,
+    });
     mysqlConnections.set(url, pool);
   }
   return { driver: 'mysql', pool };
+}
+
+export const DEFAULT_WAREHOUSE_QUERY_TIMEOUT_MS = 30_000;
+
+/**
+ * Execute a single validated SELECT query inside an explicit database read-only
+ * transaction and always ROLLBACK before releasing the borrowed connection.
+ */
+export async function executeWarehouseReadOnlyQuery(
+  connection: WarehouseConnection,
+  sql: string,
+  options: { timeoutMs?: number } = {}
+): Promise<{
+  columns: { name: string; type: string }[];
+  rows: any[];
+}> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_WAREHOUSE_QUERY_TIMEOUT_MS;
+
+  if (connection.driver === 'postgresql') {
+    const client = await connection.pool.connect();
+    try {
+      await client.query('BEGIN TRANSACTION READ ONLY');
+      if (Number.isSafeInteger(timeoutMs) && timeoutMs > 0) {
+        await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
+      }
+      // Extended query protocol forbids multi-statement strings at the PG wire level.
+      const result = await client.query({
+        text: sql,
+        queryMode: 'extended',
+      } as pg.QueryConfig);
+      const columns = (result.fields ?? []).map((field) => ({
+        name: field.name,
+        type: getPostgresqlFieldType(field.dataTypeID),
+      }));
+      return {
+        columns,
+        rows: result.rows ?? [],
+      };
+    } finally {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback errors if the connection failed
+      } finally {
+        client.release();
+      }
+    }
+  }
+
+  const conn = await connection.pool.getConnection();
+  try {
+    await conn.query('START TRANSACTION READ ONLY');
+    const [rows, fields] = await conn.query(sql);
+    const rowsArray = Array.isArray(rows) ? rows : [];
+    const columns = (Array.isArray(fields) ? fields : []).map((field) => ({
+      name: field.name,
+      type: getMysqlFieldType(field.type ?? -1),
+    }));
+    return {
+      columns,
+      rows: rowsArray,
+    };
+  } finally {
+    try {
+      await conn.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors if the connection failed
+    } finally {
+      conn.release();
+    }
+  }
 }
 
 /**
@@ -250,7 +394,10 @@ export async function pingWarehouse(
   }
 
   // MySQL
-  const conn = await createMysqlConnection(url);
+  const conn = await createMysqlConnection({
+    uri: sanitizeMysqlConnectionUri(url),
+    multipleStatements: false,
+  });
   try {
     await conn.query('SELECT 1');
     return true;
@@ -322,7 +469,9 @@ async function getMysqlTables(pool: MysqlPool): Promise<WarehouseTableMeta[]> {
 
   const tables = await Promise.all<WarehouseTableMeta>(
     tableNames.map(async (table) => {
-      const [res] = await pool.query(`SHOW CREATE TABLE ${table}`);
+      const [res] = await pool.query(
+        `SHOW CREATE TABLE \`${table.replaceAll('`', '``')}\``
+      );
 
       const tableName = get(res, [0, 'Table']);
       const ddl = get(res, [0, 'Create Table']);

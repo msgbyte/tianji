@@ -162,4 +162,47 @@ describe('warehouse connection lifecycle', () => {
     expect(firstPool.end).toHaveBeenCalledTimes(1);
     expect(secondPool).not.toBe(firstPool);
   });
+
+  test('disables multipleStatements and strips it from MySQL connection URIs', async () => {
+    const utils = await importUtils();
+    const url =
+      'mysql://user:pass@localhost:3306/db?multipleStatements=true&charset=utf8mb4';
+
+    utils.getWarehouseConnection(url, 'mysql');
+
+    expect(mocks.createMysqlPool).toHaveBeenCalledWith({
+      uri: 'mysql://user:pass@localhost:3306/db?charset=utf8mb4',
+      multipleStatements: false,
+    });
+  });
+
+  test('validates warehouse identifiers and rejects dangerous characters', async () => {
+    const utils = await importUtils();
+
+    expect(utils.quoteWarehouseIdentifier('events').sql).toBe('"events"');
+    expect(utils.quoteWarehouseIdentifierPath('events', 'user_id').sql).toBe(
+      '"events"."user_id"'
+    );
+    expect(utils.quoteMysqlIdentifierText('events')).toBe('`events`');
+
+    for (const bad of ['', 'a"b', 'a`b', 'a?b', 'a\nb', 'a\0b']) {
+      expect(() => utils.quoteWarehouseIdentifier(bad)).toThrow(
+        'Invalid warehouse identifier'
+      );
+      expect(() => utils.quoteMysqlIdentifierText(bad)).toThrow(
+        'Invalid warehouse identifier'
+      );
+    }
+
+    expect(
+      utils.extractSchemaFromUrl(
+        'postgresql://user:pass@localhost:5432/db?schema=analytics'
+      )
+    ).toBe('analytics');
+    expect(
+      utils.extractSchemaFromUrl(
+        'postgresql://user:pass@localhost:5432/db?schema=public%20-c%20bad'
+      )
+    ).toBe('public');
+  });
 });

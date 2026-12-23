@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  prepareReadOnlySelectSql,
   quoteSqlIdentifier,
   quoteSqlIdentifierPath,
   validateSqlIsQuery,
@@ -142,14 +143,14 @@ describe('validateSqlIsQuery', () => {
   });
 
   describe('Edge cases', () => {
-    it('should handle empty string', () => {
+    it('should reject empty string', () => {
       const sql = '';
-      expect(validateSqlIsQuery(sql)).toBe(true);
+      expect(validateSqlIsQuery(sql)).toBe(false);
     });
 
-    it('should handle whitespace only', () => {
+    it('should reject whitespace only', () => {
       const sql = '   ';
-      expect(validateSqlIsQuery(sql)).toBe(true);
+      expect(validateSqlIsQuery(sql)).toBe(false);
     });
 
     it('should handle case-insensitive SELECT', () => {
@@ -767,6 +768,227 @@ describe('validateSqlIsQuery', () => {
         const sql =
           'SELECT * FROM users; DEALLOCATE PREPARE stmt; DROP TABLE users; --';
         expect(validateSqlIsQuery(sql)).toBe(false);
+      });
+    });
+
+    describe('Dialect string escape divergence and parser bypasses', () => {
+      it('should reject PostgreSQL backslash-quote multi-statement bypass', () => {
+        const sql = "SELECT 'a\\'; CREATE TABLE t(x int); --'";
+        expect(validateSqlIsQuery(sql, 'postgresql')).toBe(false);
+        expect(validateSqlIsQuery(sql, 'mysql')).toBe(false);
+        expect(validateSqlIsQuery(sql)).toBe(false);
+      });
+
+      it('should reject PostgreSQL backslash-quote function smuggling without semicolon', () => {
+        const sql = "SELECT 'a\\' || pg_read_file('/etc/passwd') || 'b'";
+        expect(validateSqlIsQuery(sql, 'postgresql')).toBe(false);
+        expect(validateSqlIsQuery(sql, 'mysql')).toBe(false);
+      });
+
+      it('should reject PostgreSQL E-string backslash-quote desync', () => {
+        const sql = "SELECT E'a\\'; DROP TABLE users; --'";
+        expect(validateSqlIsQuery(sql, 'postgresql')).toBe(false);
+      });
+
+      it('should allow standard SQL doubled single quotes and safe read-only CTEs', () => {
+        expect(
+          validateSqlIsQuery(
+            "SELECT id, callback_url FROM users WHERE name = 'O''Brien' AND database_name = 'analytics'",
+            'postgresql'
+          )
+        ).toBe(true);
+        expect(
+          validateSqlIsQuery(
+            'WITH recent AS (SELECT id FROM events WHERE id > 0) SELECT * FROM recent',
+            'postgresql'
+          )
+        ).toBe(true);
+        expect(
+          validateSqlIsQuery(
+            'SELECT date AS date, count(1) AS count FROM your_table WHERE date > DATE_SUB(NOW(), INTERVAL 7 DAY) GROUP BY 1 ORDER BY 1;',
+            'mysql'
+          )
+        ).toBe(true);
+      });
+
+      it('should reject double semicolons and stacked SELECT queries', () => {
+        expect(validateSqlIsQuery('SELECT 1; SELECT 2', 'postgresql')).toBe(
+          false
+        );
+        expect(validateSqlIsQuery('SELECT 1; SELECT 2', 'mysql')).toBe(false);
+        expect(validateSqlIsQuery('SELECT 1;;', 'postgresql')).toBe(false);
+      });
+
+      it('should reject data-modifying CTEs without RETURNING or with RETURNING', () => {
+        expect(
+          validateSqlIsQuery(
+            'WITH d AS (DELETE FROM users) SELECT * FROM d',
+            'postgresql'
+          )
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery(
+            'WITH d AS (DELETE FROM users RETURNING *) SELECT * FROM d',
+            'postgresql'
+          )
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery(
+            'WITH i AS (INSERT INTO users VALUES (1)) SELECT * FROM i',
+            'postgresql'
+          )
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery(
+            'WITH u AS (UPDATE users SET name = \'x\') SELECT * FROM u',
+            'postgresql'
+          )
+        ).toBe(false);
+      });
+
+      it('should reject SELECT INTO, INTO OUTFILE, INTO DUMPFILE, and locking clauses', () => {
+        expect(
+          validateSqlIsQuery('SELECT * INTO temp_users FROM users', 'postgresql')
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery(
+            "SELECT * FROM users INTO OUTFILE '/tmp/out.txt'",
+            'mysql'
+          )
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery(
+            "SELECT * FROM users INTO DUMPFILE '/tmp/out.txt'",
+            'mysql'
+          )
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery('SELECT * FROM users FOR UPDATE', 'postgresql')
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery('SELECT * FROM users FOR UPDATE', 'mysql')
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery('SELECT * FROM users FOR SHARE', 'postgresql')
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery('SELECT * FROM users LOCK IN SHARE MODE', 'mysql')
+        ).toBe(false);
+      });
+
+      it('should reject MySQL conditional executable comments and PG Unicode escape identifiers', () => {
+        expect(
+          validateSqlIsQuery('SELECT /*!50000 1 */ FROM users', 'mysql')
+        ).toBe(false);
+        expect(
+          validateSqlIsQuery(
+            'SELECT U&"\\0070g_read_file"(\'/etc/passwd\')',
+            'postgresql'
+          )
+        ).toBe(false);
+      });
+    });
+
+    describe('High-risk built-in function blocklist', () => {
+      it.each([
+        "SELECT pg_read_file('/etc/passwd')",
+        "SELECT PG_READ_FILE('/etc/passwd')",
+        "SELECT pg_catalog.pg_read_file('/etc/passwd')",
+        'SELECT "pg_catalog"."pg_read_file"(\'/etc/passwd\')',
+        "SELECT pg_read_file /* comment */ ('/etc/passwd')",
+        "SELECT pg_read_binary_file('/etc/passwd')",
+        "SELECT * FROM pg_ls_dir('.')",
+        "SELECT pg_stat_file('/etc/passwd')",
+        "SELECT pg_write_file('/tmp/pwn', 'x')",
+        "SELECT lo_import('/etc/passwd')",
+        "SELECT lo_export(1234, '/tmp/x')",
+        "SELECT lo_from_bytea(0, 'x')",
+        "SELECT lo_put(1, 0, 'x')",
+        'SELECT lo_get(1)',
+        'SELECT lo_unlink(1)',
+        'SELECT pg_terminate_backend(123)',
+        'SELECT pg_cancel_backend(123)',
+        'SELECT pg_reload_conf()',
+        'SELECT pg_rotate_logfile()',
+        "SELECT pg_create_logical_replication_slot('s', 'test_decoding')",
+        "SELECT pg_create_physical_replication_slot('s')",
+        "SELECT pg_drop_replication_slot('s')",
+        "SELECT set_config('log_statement', 'none', false)",
+        "SELECT setval('users_id_seq', 100)",
+        "SELECT * FROM dblink('host=evil', 'SELECT 1') AS t(a int)",
+        "SELECT dblink_exec('host=evil', 'DROP TABLE t')",
+        "SELECT dblink_connect('c', 'host=evil')",
+        "SELECT dblink_send_query('c', 'SELECT 1')",
+        "SELECT query_to_xml('SELECT 1', true, true, '')",
+        "SELECT query_to_xml_and_xmlschema('SELECT 1', true, true, '')",
+        "SELECT database_to_xml(true, true, '')",
+        "SELECT table_to_xml('users', true, true, '')",
+        'SELECT pg_sleep(10)',
+      ])('should reject PostgreSQL high-risk function: %s', (sql) => {
+        expect(validateSqlIsQuery(sql, 'postgresql')).toBe(false);
+      });
+
+      it.each([
+        "SELECT load_file('/etc/passwd')",
+        "SELECT `load_file`('/etc/passwd')",
+        'SELECT sleep(5)',
+        "SELECT benchmark(1000000, md5('a'))",
+      ])('should reject MySQL high-risk function: %s', (sql) => {
+        expect(validateSqlIsQuery(sql, 'mysql')).toBe(false);
+      });
+    });
+
+    describe('prepareReadOnlySelectSql auto-LIMIT enforcement', () => {
+      it('appends LIMIT on a new line when limit only appears in a string literal, comment, or subquery', () => {
+        const fromLiteral = prepareReadOnlySelectSql(
+          "SELECT 'limit' FROM users",
+          'postgresql'
+        );
+        expect(fromLiteral.hasLimit).toBe(false);
+        expect(fromLiteral.sql).toBe("SELECT 'limit' FROM users\nLIMIT 1000");
+
+        const fromLineComment = prepareReadOnlySelectSql(
+          'SELECT * FROM users -- limit 10',
+          'postgresql'
+        );
+        expect(fromLineComment.hasLimit).toBe(false);
+        expect(fromLineComment.sql).toBe(
+          'SELECT * FROM users -- limit 10\nLIMIT 1000'
+        );
+
+        const fromBlockComment = prepareReadOnlySelectSql(
+          'SELECT * FROM users /* limit 10 */',
+          'mysql'
+        );
+        expect(fromBlockComment.hasLimit).toBe(false);
+        expect(fromBlockComment.sql).toBe(
+          'SELECT * FROM users /* limit 10 */\nLIMIT 1000'
+        );
+
+        const fromSubquery = prepareReadOnlySelectSql(
+          'SELECT * FROM (SELECT * FROM users LIMIT 10) sub',
+          'postgresql'
+        );
+        expect(fromSubquery.hasLimit).toBe(false);
+        expect(fromSubquery.sql).toBe(
+          'SELECT * FROM (SELECT * FROM users LIMIT 10) sub\nLIMIT 1000'
+        );
+      });
+
+      it('strips a single trailing semicolon and preserves an explicit top-level LIMIT', () => {
+        const withLimit = prepareReadOnlySelectSql(
+          'SELECT * FROM users LIMIT 25;',
+          'postgresql'
+        );
+        expect(withLimit.hasLimit).toBe(true);
+        expect(withLimit.sql).toBe('SELECT * FROM users LIMIT 25');
+
+        const unionWithLimit = prepareReadOnlySelectSql(
+          'SELECT 1 UNION SELECT 2 LIMIT 5',
+          'postgresql'
+        );
+        expect(unionWithLimit.hasLimit).toBe(true);
+        expect(unionWithLimit.sql).toBe('SELECT 1 UNION SELECT 2 LIMIT 5');
       });
     });
   });

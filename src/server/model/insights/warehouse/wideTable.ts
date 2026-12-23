@@ -6,6 +6,8 @@ import {
   getWarehouseConnection,
   MYSQL_DATE_FORMATS,
   quoteWarehouseIdentifier,
+  quoteWarehouseIdentifierPath,
+  quoteWarehouseIdentifierReference,
   WarehouseWideTableInsightsApplication,
 } from './utils.js';
 import dayjs from 'dayjs';
@@ -73,6 +75,14 @@ export class WarehouseWideTableInsightsSqlBuilder extends InsightsSqlBuilder {
     );
   }
 
+  protected override quoteIdentifier(identifier: string): Prisma.Sql {
+    return quoteWarehouseIdentifier(identifier);
+  }
+
+  protected override quoteIdentifierPath(...parts: string[]): Prisma.Sql {
+    return quoteWarehouseIdentifierPath(...parts);
+  }
+
   protected buildOptimizedDateRangeQuery(): Prisma.Sql {
     const { time } = this.query;
     const { startAt, endAt } = time;
@@ -85,9 +95,11 @@ export class WarehouseWideTableInsightsSqlBuilder extends InsightsSqlBuilder {
     let startTime = String(dayjs(startAt).valueOf());
     let endTime = String(dayjs(endAt).valueOf());
 
-    let field = enableDateBasedOptimizedEventTable
-      ? `"${application.dateBasedCreatedAtField ?? application.createdAtField}"`
-      : `"${application.createdAtField}"`;
+    const field = quoteWarehouseIdentifier(
+      enableDateBasedOptimizedEventTable
+        ? (application.dateBasedCreatedAtField ?? application.createdAtField)
+        : application.createdAtField
+    );
 
     if (this.enableDateBasedOptimizedEventTable()) {
       // if enable date based optimized event table,
@@ -113,7 +125,7 @@ export class WarehouseWideTableInsightsSqlBuilder extends InsightsSqlBuilder {
       }
     }
 
-    return sql`${raw(field)} BETWEEN ${startTime} AND ${endTime}`;
+    return sql`${field} BETWEEN ${startTime} AND ${endTime}`;
   }
 
   protected getTableName(): string {
@@ -128,8 +140,8 @@ export class WarehouseWideTableInsightsSqlBuilder extends InsightsSqlBuilder {
     return this.getApplication().distinctField;
   }
 
-  protected getDateQuery(
-    field: string,
+  protected buildWarehouseDateQuery(
+    fieldSql: Prisma.Sql,
     unit: string,
     timezone: string,
     type: z.infer<typeof dateTypeSchema> = 'timestampMs'
@@ -145,27 +157,41 @@ export class WarehouseWideTableInsightsSqlBuilder extends InsightsSqlBuilder {
     switch (type) {
       case 'timestamp':
         // Unix timestamp in seconds - convert to datetime first
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)})`;
+        timeExpression = sql`FROM_UNIXTIME(${fieldSql})`;
         break;
       case 'timestampMs':
         // Unix timestamp in milliseconds - convert to seconds first, then to datetime
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)} / 1000)`;
+        timeExpression = sql`FROM_UNIXTIME(${fieldSql} / 1000)`;
         break;
       case 'date':
         // Date string format (YYYY-MM-DD) - convert to datetime
-        timeExpression = sql`STR_TO_DATE(${raw(field)}, '%Y-%m-%d')`;
+        timeExpression = sql`STR_TO_DATE(${fieldSql}, '%Y-%m-%d')`;
         break;
       case 'datetime':
         // Datetime string format (YYYY-MM-DD HH:MM:SS) - use directly
-        timeExpression = sql`STR_TO_DATE(${raw(field)}, '%Y-%m-%d %H:%i:%s')`;
+        timeExpression = sql`STR_TO_DATE(${fieldSql}, '%Y-%m-%d %H:%i:%s')`;
         break;
       default:
         // Default to timestampMs for backwards compatibility
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)} / 1000)`;
+        timeExpression = sql`FROM_UNIXTIME(${fieldSql} / 1000)`;
         break;
     }
 
     return sql`DATE_FORMAT(CONVERT_TZ(${timeExpression}, '+00:00', ${timezone}), '${raw(format)}')`;
+  }
+
+  protected getDateQuery(
+    field: string,
+    unit: string,
+    timezone: string,
+    type: z.infer<typeof dateTypeSchema> = 'timestampMs'
+  ): Prisma.Sql {
+    return this.buildWarehouseDateQuery(
+      quoteWarehouseIdentifierReference(field),
+      unit,
+      timezone,
+      type
+    );
   }
 
   private buildOptimizedDateQuerySql(): Prisma.Sql {
@@ -177,14 +203,19 @@ export class WarehouseWideTableInsightsSqlBuilder extends InsightsSqlBuilder {
       this.enableDateBasedOptimizedEventTable() &&
       application.dateBasedCreatedAtField
     ) {
-      const field = `"${application.dateBasedCreatedAtField}"`;
+      if (!(unit in MYSQL_DATE_FORMATS)) {
+        throw new Error(`Invalid date unit: ${unit}`);
+      }
+      const field = quoteWarehouseIdentifier(
+        application.dateBasedCreatedAtField
+      );
       const format =
         MYSQL_DATE_FORMATS[unit as keyof typeof MYSQL_DATE_FORMATS];
 
-      return sql`DATE_FORMAT(${raw(field)}, '${raw(format)}') date`;
+      return sql`DATE_FORMAT(${field}, '${raw(format)}') date`;
     } else {
-      return sql`${this.getDateQuery(
-        `"${application.createdAtField}"`,
+      return sql`${this.buildWarehouseDateQuery(
+        quoteWarehouseIdentifier(application.createdAtField),
         unit,
         timezone,
         application.createdAtFieldType
@@ -210,11 +241,14 @@ export class WarehouseWideTableInsightsSqlBuilder extends InsightsSqlBuilder {
 
         return sql`count(${quoteWarehouseIdentifier(item.name)}) as ${alias}`;
       } else if (item.math === 'sessions') {
+        const distinctField = quoteWarehouseIdentifier(
+          application.distinctField
+        );
         if (item.name === '$all_event') {
-          return sql`count(distinct "${raw(application.distinctField)}") as ${alias}`;
+          return sql`count(distinct ${distinctField}) as ${alias}`;
         }
 
-        return sql`count(distinct case WHEN ${quoteWarehouseIdentifier(item.name)} = ${item.name} THEN "${raw(application.distinctField)}" END) as ${alias}`;
+        return sql`count(distinct case WHEN ${quoteWarehouseIdentifier(item.name)} = ${item.name} THEN ${distinctField} END) as ${alias}`;
       }
 
       return null;

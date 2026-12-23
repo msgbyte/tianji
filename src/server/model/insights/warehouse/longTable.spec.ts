@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { WarehouseLongTableInsightsSqlBuilder } from './longTable.js';
+import {
+  insightsLongTableWarehouseEvents,
+  insightsLongTableWarehouseFilterParams,
+  WarehouseLongTableInsightsSqlBuilder,
+} from './longTable.js';
 import { unwrapSQL } from '../../../utils/prisma.js';
 import dayjs from 'dayjs';
 import { env } from '../../../utils/env.js';
@@ -228,4 +232,91 @@ describe('WarehouseInsightsSqlBuilder', () => {
     expect(query).toContain('INNER JOIN "event_parameters"');
     expect(query).toContain('"events"."event_timestamp" as "createdAt"');
   });
+
+  test.each([
+    { eventTable: { name: 'events" UNION SELECT 1 --' } },
+    { eventTable: { name: 'events` UNION SELECT 1 --' } },
+    { eventTable: { eventNameField: 'event_name" = 1 OR 1=1 --' } },
+    { eventTable: { createdAtField: 'event_timestamp`' } },
+    { eventTable: { dateBasedCreatedAtField: 'event_date"' } },
+    { eventParametersTable: { name: 'event_parameters`' } },
+    { eventParametersTable: { eventNameField: 'event_name"' } },
+    { eventParametersTable: { paramsNameField: 'event_param_key`' } },
+    { eventParametersTable: { paramsValueField: 'event_param_value"' } },
+  ])(
+    'rejects malicious warehouse longTable config identifiers: %j',
+    async (overrides) => {
+      const previous = env.insights.warehouse.applicationsJson;
+      env.insights.warehouse.applicationsJson = JSON.stringify([
+        {
+          name: 'malicious_long',
+          type: 'longTable',
+          databaseUrl: 'mysql://user:pass@localhost:3306/db',
+          eventTable: {
+            name: 'events',
+            eventNameField: 'event_name',
+            createdAtField: 'event_timestamp',
+            ...(overrides.eventTable ?? {}),
+          },
+          eventParametersTable: {
+            name: 'event_parameters',
+            eventNameField: 'event_name',
+            paramsNameField: 'event_param_key',
+            paramsValueField: 'event_param_value',
+            createdAtField: 'event_timestamp',
+            ...(overrides.eventParametersTable ?? {}),
+          },
+        },
+      ]);
+      clearWarehouseApplicationsCache(INIT_WORKSPACE_ID);
+
+      try {
+        const builder = new WarehouseLongTableInsightsSqlBuilder(
+          {
+            insightId: 'malicious_long',
+            insightType,
+            workspaceId: INIT_WORKSPACE_ID,
+            metrics: [{ name: 'click', math: 'events' }],
+            filters: [
+              {
+                name: 'plan',
+                value: 'pro',
+                operator: 'equals',
+                type: 'string',
+              },
+            ],
+            groups: [{ value: 'plan', type: 'string' }],
+            time: {
+              startAt: dayjs('2025-08-01').valueOf(),
+              endAt: dayjs('2025-08-03').valueOf(),
+              unit: 'day',
+            },
+          },
+          { timezone: 'UTC' }
+        );
+        await builder.initialize();
+        expect(() => builder.build()).toThrow('Invalid warehouse identifier');
+
+        if (overrides.eventTable) {
+          await expect(
+            insightsLongTableWarehouseEvents(
+              'malicious_long',
+              INIT_WORKSPACE_ID
+            )
+          ).rejects.toThrow('Invalid warehouse identifier');
+        }
+        if (overrides.eventParametersTable?.name || overrides.eventParametersTable?.paramsNameField) {
+          await expect(
+            insightsLongTableWarehouseFilterParams(
+              'malicious_long',
+              INIT_WORKSPACE_ID
+            )
+          ).rejects.toThrow('Invalid warehouse identifier');
+        }
+      } finally {
+        env.insights.warehouse.applicationsJson = previous;
+        clearWarehouseApplicationsCache(INIT_WORKSPACE_ID);
+      }
+    }
+  );
 });

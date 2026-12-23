@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
 import {
   findWarehouseApplication,
+  quoteWarehouseIdentifier,
+  quoteWarehouseIdentifierPath,
   WarehouseWideTableInsightsApplication,
 } from './utils.js';
 import dayjs from 'dayjs';
@@ -12,7 +14,7 @@ export async function buildRetentionQuery(
   startAt: number,
   endAt: number
 ): Promise<Prisma.Sql> {
-  const { sql, raw } = Prisma;
+  const { sql } = Prisma;
   const userApplicationId = env.insights.warehouse.retention.userApplicationId;
 
   // Only support wideTable application for retention
@@ -52,25 +54,31 @@ export async function buildRetentionQuery(
     alias: string
   ): Prisma.Sql => {
     if (application.dateBasedCreatedAtField) {
-      return sql`"${raw(alias)}"."${raw(application.dateBasedCreatedAtField)}"`;
+      return quoteWarehouseIdentifierPath(
+        alias,
+        application.dateBasedCreatedAtField
+      );
     }
 
-    const field = `"${alias}"."${application.createdAtField}"`;
+    const field = quoteWarehouseIdentifierPath(
+      alias,
+      application.createdAtField
+    );
     const type = application.createdAtFieldType ?? 'timestampMs';
 
     if (type === 'timestamp') {
-      return sql`DATE(FROM_UNIXTIME(${raw(field)}))`;
+      return sql`DATE(FROM_UNIXTIME(${field}))`;
     }
     if (type === 'timestampMs') {
-      return sql`DATE(FROM_UNIXTIME(${raw(field)} / 1000))`;
+      return sql`DATE(FROM_UNIXTIME(${field} / 1000))`;
     }
     if (type === 'date') {
-      return sql`DATE(${raw(field)})`;
+      return sql`DATE(${field})`;
     }
     if (type === 'datetime') {
-      return sql`DATE(${raw(field)})`;
+      return sql`DATE(${field})`;
     }
-    return sql`DATE(FROM_UNIXTIME(${raw(field)} / 1000))`;
+    return sql`DATE(FROM_UNIXTIME(${field} / 1000))`;
   };
 
   const buildDateRangeConditionForApp = (
@@ -79,9 +87,12 @@ export async function buildRetentionQuery(
   ): Prisma.Sql => {
     const hasDateBased = Boolean(application.dateBasedCreatedAtField);
     const type = application.createdAtFieldType ?? 'timestampMs';
-    const field = hasDateBased
-      ? sql`"${raw(alias)}"."${raw(application.dateBasedCreatedAtField!)}"`
-      : sql`"${raw(alias)}"."${raw(application.createdAtField)}"`;
+    const field = quoteWarehouseIdentifierPath(
+      alias,
+      hasDateBased
+        ? application.dateBasedCreatedAtField!
+        : application.createdAtField
+    );
 
     if (hasDateBased) {
       const startTime = dayjs(startAt).startOf('day').format('YYYY-MM-DD');
@@ -115,14 +126,19 @@ export async function buildRetentionQuery(
     return sql`${field} BETWEEN ${startTime} AND ${endTime}`;
   };
 
+  const userDistinctField = quoteWarehouseIdentifier(userApp.distinctField);
+  const userTableName = quoteWarehouseIdentifier(userApp.tableName);
+  const eventTable = quoteWarehouseIdentifier(eventTableName);
+  const eventUserField = quoteWarehouseIdentifierPath('e', eventUserIdField);
+
   const query = sql`
 WITH "first_seen" AS (
   SELECT
-    "${raw(userApp.distinctField)}" AS "user_id",
+    ${userDistinctField} AS "user_id",
     MIN(${buildActivityDateExprForApp(userApp, 'u')}) AS "cohort_date"
-  FROM "${raw(userApp.tableName)}" AS "u"
+  FROM ${userTableName} AS "u"
   WHERE ${buildDateRangeConditionForApp(userApp, 'u')}
-  GROUP BY "${raw(userApp.distinctField)}"
+  GROUP BY ${userDistinctField}
 )
 SELECT
   "fs"."cohort_date" AS "date",
@@ -133,7 +149,7 @@ SELECT
   COUNT(DISTINCT CASE WHEN DATEDIFF(${buildActivityDateExprForApp(app, 'e')}, "fs"."cohort_date") = 7 THEN "fs"."user_id" END) AS "d7",
   COUNT(DISTINCT CASE WHEN DATEDIFF(${buildActivityDateExprForApp(app, 'e')}, "fs"."cohort_date") = 14 THEN "fs"."user_id" END) AS "d14"
 FROM "first_seen" AS "fs"
-LEFT JOIN "${raw(eventTableName)}" AS "e" ON "e"."${raw(eventUserIdField)}" = "fs"."user_id" AND ${buildDateRangeConditionForApp(app, 'e')}
+LEFT JOIN ${eventTable} AS "e" ON ${eventUserField} = "fs"."user_id" AND ${buildDateRangeConditionForApp(app, 'e')}
 GROUP BY 1
 ORDER BY 1 DESC`;
 

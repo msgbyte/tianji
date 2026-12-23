@@ -8,10 +8,12 @@ import {
   LanguageModel,
 } from 'ai';
 import {
+  executeWarehouseReadOnlyQuery,
   getWarehouseConnection,
   getWarehouseTable,
   getWarehouseTables,
 } from './utils.js';
+import { prepareReadOnlySelectSql } from '../../../utils/sql.js';
 import z from 'zod';
 import { logger } from '../../../utils/logger.js';
 import { omit, pickBy } from 'lodash-es';
@@ -143,24 +145,17 @@ export const createWarehouseAITools = (
                 throw new Error('PostgreSQL connection is not supported yet');
               }
 
-              // Auto-add LIMIT if not present
-              let finalSql = sql.trim();
-              const trimmedSqlLower = finalSql.toLowerCase();
-              if (!trimmedSqlLower.includes('limit')) {
-                // Remove trailing semicolon if present
-                if (finalSql.endsWith(';')) {
-                  finalSql = finalSql.slice(0, -1).trim();
-                }
-                finalSql = `${finalSql} LIMIT 1000`;
-              }
+              const { sql: finalSql } = prepareReadOnlySelectSql(
+                sql,
+                connection.driver
+              );
 
               logger.info('[queryWarehouse]:' + finalSql);
 
-              // const [res] = env.isDev
-              //   ? [chatByCountryDemo] // TODO: remove this after testing
-              //   : await connection.query(finalSql);
-
-              const [res] = await connection.pool.query(finalSql);
+              const { rows: res } = await executeWarehouseReadOnlyQuery(
+                connection,
+                finalSql
+              );
 
               logger.info('[queryWarehouse] result:' + JSON.stringify(res));
 

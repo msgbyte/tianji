@@ -15,7 +15,10 @@ import {
   getWarehouseApplications,
   getWarehouseConnection,
   MYSQL_DATE_FORMATS,
+  quoteMysqlIdentifierText,
   quoteWarehouseIdentifier,
+  quoteWarehouseIdentifierPath,
+  quoteWarehouseIdentifierReference,
   WarehouseLongTableInsightsApplication,
 } from './utils.js';
 
@@ -86,19 +89,30 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
     return this.getEventTable().eventNameField;
   }
 
+  protected override quoteIdentifier(identifier: string): Prisma.Sql {
+    return quoteWarehouseIdentifier(identifier);
+  }
+
+  protected override quoteIdentifierPath(...parts: string[]): Prisma.Sql {
+    return quoteWarehouseIdentifierPath(...parts);
+  }
+
   private getValueField(type: FilterInfoType): Prisma.Sql {
     const eventParametersTable = this.getEventParametersTable();
 
-    const valueField =
+    const valueColumn =
       type === 'number'
-        ? sql`"${raw(eventParametersTable.name)}"."${raw(eventParametersTable.paramsValueNumberField ?? eventParametersTable.paramsValueField)}"`
+        ? (eventParametersTable.paramsValueNumberField ??
+          eventParametersTable.paramsValueField)
         : type === 'string'
-          ? sql`"${raw(eventParametersTable.name)}"."${raw(eventParametersTable.paramsValueStringField ?? eventParametersTable.paramsValueField)}"`
+          ? (eventParametersTable.paramsValueStringField ??
+            eventParametersTable.paramsValueField)
           : type === 'date'
-            ? sql`"${raw(eventParametersTable.name)}"."${raw(eventParametersTable.paramsValueDateField ?? eventParametersTable.paramsValueField)}"`
-            : sql`"${raw(eventParametersTable.name)}"."${raw(eventParametersTable.paramsValueField)}"`;
+            ? (eventParametersTable.paramsValueDateField ??
+              eventParametersTable.paramsValueField)
+            : eventParametersTable.paramsValueField;
 
-    return valueField;
+    return quoteWarehouseIdentifierPath(eventParametersTable.name, valueColumn);
   }
 
   private buildFilterQueryOperator(
@@ -116,8 +130,8 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
     );
   }
 
-  protected getDateQuery(
-    field: string,
+  protected buildWarehouseDateQuery(
+    fieldSql: Prisma.Sql,
     unit: string,
     timezone: string,
     type: z.infer<typeof dateTypeSchema> = 'timestampMs'
@@ -133,27 +147,41 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
     switch (type) {
       case 'timestamp':
         // Unix timestamp in seconds - convert to datetime first
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)})`;
+        timeExpression = sql`FROM_UNIXTIME(${fieldSql})`;
         break;
       case 'timestampMs':
         // Unix timestamp in milliseconds - convert to seconds first, then to datetime
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)} / 1000)`;
+        timeExpression = sql`FROM_UNIXTIME(${fieldSql} / 1000)`;
         break;
       case 'date':
         // Date string format (YYYY-MM-DD) - convert to datetime
-        timeExpression = sql`STR_TO_DATE(${raw(field)}, '%Y-%m-%d')`;
+        timeExpression = sql`STR_TO_DATE(${fieldSql}, '%Y-%m-%d')`;
         break;
       case 'datetime':
         // Datetime string format (YYYY-MM-DD HH:MM:SS) - use directly
-        timeExpression = sql`STR_TO_DATE(${raw(field)}, '%Y-%m-%d %H:%i:%s')`;
+        timeExpression = sql`STR_TO_DATE(${fieldSql}, '%Y-%m-%d %H:%i:%s')`;
         break;
       default:
         // Default to timestampMs for backwards compatibility
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)} / 1000)`;
+        timeExpression = sql`FROM_UNIXTIME(${fieldSql} / 1000)`;
         break;
     }
 
     return sql`DATE_FORMAT(CONVERT_TZ(${timeExpression}, '+00:00', ${timezone}), '${raw(format)}')`;
+  }
+
+  protected getDateQuery(
+    field: string,
+    unit: string,
+    timezone: string,
+    type: z.infer<typeof dateTypeSchema> = 'timestampMs'
+  ): Prisma.Sql {
+    return this.buildWarehouseDateQuery(
+      quoteWarehouseIdentifierReference(field),
+      unit,
+      timezone,
+      type
+    );
   }
 
   protected buildOptimizedDateRangeQuery(): Prisma.Sql {
@@ -168,9 +196,12 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
     let startTime = String(dayjs(startAt).valueOf());
     let endTime = String(dayjs(endAt).valueOf());
 
-    let field = enableDateBasedOptimizedEventTable
-      ? `"${eventTable.name}"."${eventTable.dateBasedCreatedAtField ?? eventTable.createdAtField}"`
-      : `"${eventTable.name}"."${eventTable.createdAtField}"`;
+    const field = quoteWarehouseIdentifierPath(
+      eventTable.name,
+      enableDateBasedOptimizedEventTable
+        ? (eventTable.dateBasedCreatedAtField ?? eventTable.createdAtField)
+        : eventTable.createdAtField
+    );
 
     if (this.enableDateBasedOptimizedEventTable()) {
       // if enable date based optimized event table,
@@ -196,7 +227,7 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
       }
     }
 
-    return sql`${raw(field)} BETWEEN ${startTime} AND ${endTime}`;
+    return sql`${field} BETWEEN ${startTime} AND ${endTime}`;
   }
 
   protected getOptimizedDateQuery(): Prisma.Sql {
@@ -210,42 +241,14 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
         ? 'date'
         : eventTable.createdAtFieldType
       : eventTable.createdAtFieldType;
-    const field = enableDateBasedOptimizedEventTable
-      ? `"${eventTable.name}"."${eventTable.dateBasedCreatedAtField ?? eventTable.createdAtField}"`
-      : `"${eventTable.name}"."${eventTable.createdAtField}"`;
+    const field = quoteWarehouseIdentifierPath(
+      eventTable.name,
+      enableDateBasedOptimizedEventTable
+        ? (eventTable.dateBasedCreatedAtField ?? eventTable.createdAtField)
+        : eventTable.createdAtField
+    );
 
-    // Check if unit exists in MYSQL_DATE_FORMATS before using it
-    if (!(unit in MYSQL_DATE_FORMATS)) {
-      throw new Error(`Invalid date unit: ${unit}`);
-    }
-
-    const format = MYSQL_DATE_FORMATS[unit as keyof typeof MYSQL_DATE_FORMATS];
-    let timeExpression: Prisma.Sql;
-
-    switch (type) {
-      case 'timestamp':
-        // Unix timestamp in seconds - convert to datetime first
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)})`;
-        break;
-      case 'timestampMs':
-        // Unix timestamp in milliseconds - convert to seconds first, then to datetime
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)} / 1000)`;
-        break;
-      case 'date':
-        // Date string format (YYYY-MM-DD) - convert to datetime
-        timeExpression = sql`STR_TO_DATE(${raw(field)}, '%Y-%m-%d')`;
-        break;
-      case 'datetime':
-        // Datetime string format (YYYY-MM-DD HH:MM:SS) - use directly
-        timeExpression = sql`STR_TO_DATE(${raw(field)}, '%Y-%m-%d %H:%i:%s')`;
-        break;
-      default:
-        // Default to timestampMs for backwards compatibility
-        timeExpression = sql`FROM_UNIXTIME(${raw(field)} / 1000)`;
-        break;
-    }
-
-    return sql`DATE_FORMAT(CONVERT_TZ(${timeExpression}, '+00:00', ${timezone}), '${raw(format)}')`;
+    return this.buildWarehouseDateQuery(field, unit, timezone, type);
   }
 
   protected buildOptimizedDateQuerySql(): Prisma.Sql {
@@ -257,14 +260,20 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
       this.enableDateBasedOptimizedEventTable() &&
       eventTable.dateBasedCreatedAtField
     ) {
-      const field = `"${eventTable.name}"."${eventTable.dateBasedCreatedAtField}"`;
+      if (!(unit in MYSQL_DATE_FORMATS)) {
+        throw new Error(`Invalid date unit: ${unit}`);
+      }
+      const field = quoteWarehouseIdentifierPath(
+        eventTable.name,
+        eventTable.dateBasedCreatedAtField
+      );
       const format =
         MYSQL_DATE_FORMATS[unit as keyof typeof MYSQL_DATE_FORMATS];
 
-      return sql`DATE_FORMAT(${raw(field)}, '${raw(format)}') date`;
+      return sql`DATE_FORMAT(${field}, '${raw(format)}') date`;
     } else {
-      return sql`${this.getDateQuery(
-        `"${eventTable.name}"."${eventTable.createdAtField}"`,
+      return sql`${this.buildWarehouseDateQuery(
+        quoteWarehouseIdentifierPath(eventTable.name, eventTable.createdAtField),
         unit,
         timezone,
         eventTable.createdAtFieldType
@@ -279,6 +288,10 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
   buildSelectQueryArr() {
     const { metrics } = this.query;
     const eventTable = this.getEventTable();
+    const eventNameField = quoteWarehouseIdentifierPath(
+      eventTable.name,
+      eventTable.eventNameField
+    );
 
     return metrics.map((item) => {
       const alias = item.alias ?? item.name;
@@ -288,7 +301,7 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
           return sql`count(1) as ${quoteWarehouseIdentifier(alias)}`;
         }
 
-        return sql`sum(case WHEN "${raw(eventTable.name)}"."${raw(eventTable.eventNameField)}" = ${item.name} THEN 1 ELSE 0 END) as ${quoteWarehouseIdentifier(alias)}`;
+        return sql`sum(case WHEN ${eventNameField} = ${item.name} THEN 1 ELSE 0 END) as ${quoteWarehouseIdentifier(alias)}`;
       } else if (item.math === 'sessions') {
         const sessionIdField = eventTable.sessionIdField;
         if (!sessionIdField) {
@@ -296,12 +309,16 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
             'sessions metric requires `sessionIdField` to be configured in warehouse application eventTable'
           );
         }
+        const sessionIdRef = quoteWarehouseIdentifierPath(
+          eventTable.name,
+          sessionIdField
+        );
 
         if (item.name === '$all_event') {
-          return sql`count(distinct "${raw(eventTable.name)}"."${raw(sessionIdField)}") as ${quoteWarehouseIdentifier(alias)}`;
+          return sql`count(distinct ${sessionIdRef}) as ${quoteWarehouseIdentifier(alias)}`;
         }
 
-        return sql`count(distinct case WHEN "${raw(eventTable.name)}"."${raw(eventTable.eventNameField)}" = ${item.name} THEN "${raw(eventTable.name)}"."${raw(sessionIdField)}" ELSE null END) as ${quoteWarehouseIdentifier(alias)}`;
+        return sql`count(distinct case WHEN ${eventNameField} = ${item.name} THEN ${sessionIdRef} ELSE null END) as ${quoteWarehouseIdentifier(alias)}`;
       }
 
       return null;
@@ -340,7 +357,7 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
 
     let innerJoinQuery = Prisma.empty;
     if (filters.length > 0 || groups.length > 0) {
-      innerJoinQuery = sql`INNER JOIN "${raw(eventParametersTable.name)}" ON "${raw(eventTable.name)}"."${raw(eventTable.eventNameField)}" = "${raw(eventParametersTable.name)}"."${raw(eventParametersTable.eventNameField)}"`;
+      innerJoinQuery = sql`INNER JOIN ${quoteWarehouseIdentifier(eventParametersTable.name)} ON ${quoteWarehouseIdentifierPath(eventTable.name, eventTable.eventNameField)} = ${quoteWarehouseIdentifierPath(eventParametersTable.name, eventParametersTable.eventNameField)}`;
 
       if (filters.length > 0) {
         innerJoinQuery = sql`${innerJoinQuery} AND ${Prisma.join(
@@ -356,9 +373,12 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
       }
 
       if (groups.length > 0) {
+        const paramsNameRef = quoteWarehouseIdentifierPath(
+          eventParametersTable.name,
+          eventParametersTable.paramsNameField
+        );
         const groupConditions = groups.map(
-          (g) =>
-            sql`"${raw(eventParametersTable.name)}"."${raw(eventParametersTable.paramsNameField)}" = ${g.value}`
+          (g) => sql`${paramsNameRef} = ${g.value}`
         );
         innerJoinQuery = sql`${innerJoinQuery} AND ${Prisma.join(
           groupConditions,
@@ -375,6 +395,10 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
   buildWhereQueryArr() {
     const { metrics } = this.query;
     const eventTable = this.getEventTable();
+    const eventNameField = quoteWarehouseIdentifierPath(
+      eventTable.name,
+      eventTable.eventNameField
+    );
 
     const whereConditions = [
       // date
@@ -387,7 +411,7 @@ export class WarehouseLongTableInsightsSqlBuilder extends InsightsSqlBuilder {
             return sql`1 = 1`;
           }
 
-          return sql`"${raw(eventTable.name)}"."${raw(eventTable.eventNameField)}" = ${item.name}`;
+          return sql`${eventNameField} = ${item.name}`;
         }),
         ' OR ',
         '(',
@@ -505,12 +529,18 @@ export async function insightsLongTableWarehouseEvents(
     throw new Error('PostgreSQL connection is not supported yet');
   }
 
+  const eventNameColumn = quoteMysqlIdentifierText(eventTable.eventNameField);
+  const dateColumn = quoteMysqlIdentifierText(
+    eventTable.dateBasedCreatedAtField ?? eventTable.createdAtField
+  );
+  const tableName = quoteMysqlIdentifierText(eventTable.name);
+
   const [rows] = await connection.pool.query(`
 SELECT DISTINCT event_name
 FROM (
-    SELECT \`${eventTable.eventNameField}\` as event_name, \`${eventTable.dateBasedCreatedAtField ?? eventTable.createdAtField}\` as date
-    FROM \`${eventTable.name}\`
-    ORDER BY \`${eventTable.dateBasedCreatedAtField ?? eventTable.createdAtField}\` DESC
+    SELECT ${eventNameColumn} as event_name, ${dateColumn} as date
+    FROM ${tableName}
+    ORDER BY ${dateColumn} DESC
 ) t
 LIMIT 100;`);
 
@@ -545,12 +575,21 @@ export async function insightsLongTableWarehouseFilterParams(
     throw new Error('PostgreSQL connection is not supported yet');
   }
 
+  const paramsNameColumn = quoteMysqlIdentifierText(
+    eventParametersTable.paramsNameField
+  );
+  const dateColumn = quoteMysqlIdentifierText(
+    eventParametersTable.dateBasedCreatedAtField ??
+      eventParametersTable.createdAtField
+  );
+  const tableName = quoteMysqlIdentifierText(eventParametersTable.name);
+
   const [rows] = await connection.pool.query(`
 SELECT DISTINCT param_value
 FROM (
-    SELECT \`${eventParametersTable.paramsNameField}\` as param_value, \`${eventParametersTable.dateBasedCreatedAtField ?? eventParametersTable.createdAtField}\` as date
-    FROM \`${eventParametersTable.name}\`
-    ORDER BY \`${eventParametersTable.dateBasedCreatedAtField ?? eventParametersTable.createdAtField}\` DESC
+    SELECT ${paramsNameColumn} as param_value, ${dateColumn} as date
+    FROM ${tableName}
+    ORDER BY ${dateColumn} DESC
 ) t
 LIMIT 100;`);
 

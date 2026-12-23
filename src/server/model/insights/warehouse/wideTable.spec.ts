@@ -203,4 +203,63 @@ describe('WarehouseWideTableInsightsSqlBuilder', () => {
     await builder.initialize();
     expect(() => builder.build()).toThrow('Invalid warehouse identifier');
   });
+
+  test.each([
+    { tableName: 'events"; DROP TABLE users; --' },
+    { tableName: 'events`; DROP TABLE users; --' },
+    { distinctField: 'user_id") FROM users --' },
+    { distinctField: 'user_id`)' },
+    { createdAtField: 'event_timestamp" OR 1=1 --' },
+    { dateBasedCreatedAtField: 'event_date` OR 1=1 --' },
+  ])(
+    'rejects malicious warehouse wideTable config identifiers: %j',
+    async (overrides) => {
+      const previous = env.insights.warehouse.applicationsJson;
+      env.insights.warehouse.applicationsJson = JSON.stringify([
+        {
+          name: 'malicious_wide',
+          type: 'wideTable',
+          tableName: 'events',
+          fields: [{ name: 'event_name', type: 'string' }],
+          distinctField: 'user_id',
+          createdAtField: 'event_timestamp',
+          dateBasedCreatedAtField: 'event_date',
+          ...overrides,
+        },
+      ]);
+      clearWarehouseApplicationsCache(INIT_WORKSPACE_ID);
+
+      try {
+        const builder = createBuilder({
+          insightId: 'malicious_wide',
+          metrics: [{ name: '$all_event', math: 'sessions' }],
+        });
+        await builder.initialize();
+        if (overrides.createdAtField) {
+          // Single-day range exercises createdAtField instead of dateBasedCreatedAtField
+          const singleDayBuilder = createBuilder({
+            insightId: 'malicious_wide',
+            metrics: [{ name: '$all_event', math: 'sessions' }],
+            time: {
+              startAt: dayjs('2025-08-01T00:00:00Z').valueOf(),
+              endAt: dayjs('2025-08-01T12:00:00Z').valueOf(),
+              unit: 'hour',
+            },
+          });
+          await singleDayBuilder.initialize();
+          expect(() => singleDayBuilder.build()).toThrow(
+            'Invalid warehouse identifier'
+          );
+          expect(() => singleDayBuilder.buildFetchEventsQuery(undefined)).toThrow(
+            'Invalid warehouse identifier'
+          );
+        } else {
+          expect(() => builder.build()).toThrow('Invalid warehouse identifier');
+        }
+      } finally {
+        env.insights.warehouse.applicationsJson = previous;
+        clearWarehouseApplicationsCache(INIT_WORKSPACE_ID);
+      }
+    }
+  );
 });

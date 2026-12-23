@@ -12,16 +12,14 @@ import { WarehouseDatabaseTableModelSchema } from '../../../prisma/zod/warehouse
 import {
   pingWarehouse,
   getWarehouseConnection,
-  getMysqlFieldType,
-  getPostgresqlFieldType,
-  extractSchemaFromUrl,
+  executeWarehouseReadOnlyQuery,
   clearWarehouseTablesCache,
   disposeWarehouseConnection,
   type WarehouseDriver,
 } from '../../../model/insights/warehouse/utils.js';
 import { upsertWarehouseTable } from '../../../model/insights/warehouse/connections.js';
 import { logger } from '../../../utils/logger.js';
-import { validateSqlIsQuery } from '../../../utils/sql.js';
+import { prepareReadOnlySelectSql } from '../../../utils/sql.js';
 
 const warehouseDriverSchema = z.enum(['mysql', 'postgresql']);
 
@@ -266,27 +264,6 @@ export const warehouseRouter = router({
         const { databaseId, sql, workspaceId } = input;
         const startTime = Date.now();
 
-        // Validate SQL - only allow SELECT statements
-        const trimmedSql = sql.trim().toLowerCase();
-        if (!trimmedSql.startsWith('select')) {
-          throw new Error('Only SELECT queries are allowed');
-        }
-
-        // Check for dangerous behavior
-        if (!validateSqlIsQuery(sql)) {
-          throw new Error('Invalid SQL, should only allow SELECT statements');
-        }
-
-        // Auto-add LIMIT if not present
-        let finalSql = sql.trim();
-        if (!trimmedSql.includes('limit')) {
-          // Remove trailing semicolon if present
-          if (finalSql.endsWith(';')) {
-            finalSql = finalSql.slice(0, -1).trim();
-          }
-          finalSql = `${finalSql} LIMIT 1000`;
-        }
-
         // Get database connection URI and driver
         const database = await prisma.warehouseDatabase.findFirst({
           where: { id: databaseId, workspaceId },
@@ -299,32 +276,19 @@ export const warehouseRouter = router({
 
         const driver = (database.dbDriver || 'mysql') as WarehouseDriver;
 
-        // Execute query
+        // Strictly validate single read-only SELECT query for the target dialect
+        // and apply LIMIT via AST inspection (not substring matching).
+        const { sql: finalSql } = prepareReadOnlySelectSql(sql, driver);
+
+        // Execute query inside an explicit read-only transaction with ROLLBACK
         const connection = getWarehouseConnection(
           database.connectionUri,
           driver
         );
 
         try {
-          let columns: { name: string; type: string }[];
-          let rowsArray: any[];
-
-          if (connection.driver === 'postgresql') {
-            const result = await connection.pool.query(finalSql);
-            rowsArray = result.rows;
-            columns = result.fields.map((field) => ({
-              name: field.name,
-              type: getPostgresqlFieldType(field.dataTypeID),
-            }));
-          } else {
-            // MySQL query
-            const [rows, fields] = await connection.pool.query(finalSql);
-            rowsArray = Array.isArray(rows) ? rows : [];
-            columns = fields.map((field) => ({
-              name: field.name,
-              type: getMysqlFieldType(field.type ?? -1),
-            }));
-          }
+          const { columns, rows: rowsArray } =
+            await executeWarehouseReadOnlyQuery(connection, finalSql);
 
           const executionTime = Date.now() - startTime;
 
