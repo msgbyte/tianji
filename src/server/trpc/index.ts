@@ -53,7 +53,11 @@ export const trpcExpressMiddleware = trpcExpress.createExpressMiddleware({
   router: appRouter,
   createContext,
   onError: ({ path, error }) => {
-    console.error('Error:', path, error);
+    console.error(
+      'Error:',
+      path,
+      path === 'worker.testCode' ? error.code : error
+    );
   },
 });
 
@@ -119,7 +123,7 @@ For detailed authentication instructions and code examples, see the [Authenticat
 
 ---
 
-**Note:** This OpenAPI documentation provides programmatic access to all Tianji features. For detailed usage instructions, examples, and best practices, please visit our [official website](https://tianji.dev/).
+Use the signed-in Tianji dashboard to test, save, or execute code. See the [official website](https://tianji.dev/) for details.
 `.trim();
 
 export const trpcOpenapiDocument = generateOpenApiDocument(appRouter, {

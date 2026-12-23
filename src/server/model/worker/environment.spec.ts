@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   loadWorkerEnvironment,
   loadWorkerEnvironmentForExecution,
-  resolveWorkerEnvironment,
-  resolveWorkerEnvironmentForExecution,
+  resolveWorkerTestEnvironment,
   syncWorkerEnvironmentVariables,
   toSafeWorkerEnvironmentVariable,
   workerEnvironmentVariablesInputSchema,
@@ -75,7 +74,21 @@ describe('worker environment runtime resolution', () => {
     });
   });
 
-  test('preserves a same-type saved Secret when its draft value is omitted', async () => {
+  test('loads only saved Text variables for a test without draft inputs', async () => {
+    prismaMocks.findMany.mockResolvedValue([
+      { key: 'LABEL', value: 'visible' },
+    ]);
+    await expect(resolveWorkerTestEnvironment('worker-a')).resolves.toEqual({
+      environment: { LABEL: 'visible' },
+      secretValues: [],
+    });
+    expect(prismaMocks.findMany).toHaveBeenCalledWith({
+      where: { workerId: 'worker-a', type: 'Text' },
+      select: { key: true, value: true },
+    });
+  });
+
+  test('omits a saved Secret even when a draft renames it', async () => {
     prismaMocks.findMany.mockResolvedValue([
       {
         id: 'env_secret',
@@ -86,10 +99,15 @@ describe('worker environment runtime resolution', () => {
     ]);
 
     await expect(
-      resolveWorkerEnvironment('worker-a', [
+      resolveWorkerTestEnvironment('worker-a', [
         { id: 'env_secret', key: 'RENAMED_TOKEN', type: 'Secret' },
+        { key: 'LABEL', type: 'Text', value: 'draft' },
       ])
-    ).resolves.toEqual({ RENAMED_TOKEN: 'saved-secret' });
+    ).resolves.toEqual({ environment: { LABEL: 'draft' }, secretValues: [] });
+    expect(prismaMocks.findMany).toHaveBeenCalledWith({
+      where: { workerId: 'worker-a' },
+      select: { id: true, type: true },
+    });
   });
 
   test('resolves draft Secret replacements for execution log redaction', async () => {
@@ -103,7 +121,7 @@ describe('worker environment runtime resolution', () => {
     ]);
 
     await expect(
-      resolveWorkerEnvironmentForExecution('worker-a', [
+      resolveWorkerTestEnvironment('worker-a', [
         {
           id: 'env_secret',
           key: 'TOKEN',
@@ -119,7 +137,7 @@ describe('worker environment runtime resolution', () => {
 
   test('rejects a new Secret draft without a value', async () => {
     await expect(
-      resolveWorkerEnvironment(undefined, [
+      resolveWorkerTestEnvironment(undefined, [
         { key: 'TOKEN', type: 'Secret' },
       ])
     ).rejects.toThrow('A value is required for a new Secret');

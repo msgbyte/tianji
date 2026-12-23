@@ -1,6 +1,10 @@
 import { initTRPC, TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { jwtVerify } from '../middleware/auth.js';
+import {
+  isDashboardRequest,
+  type DashboardSection,
+} from '../middleware/dashboard.js';
 import { getWorkspaceUser } from '../model/workspace.js';
 import {
   ROLES,
@@ -31,7 +35,6 @@ const WORKSPACE_MUTATION_AUDIT_EXCLUDED_PATHS = new Set([
   'monitor.testNotifyScript',
   'notification.test',
   'sharedModule.validate',
-  'worker.testCode',
   'workspace.previewCron',
 ]);
 
@@ -50,6 +53,7 @@ const WORKSPACE_MUTATION_AUDIT_EXISTING_PATHS = new Set([
   'worker.delete',
   'worker.execute',
   'worker.rollbackToRevision',
+  'worker.testCode',
   'worker.toggleActive',
   'worker.upsert',
   'workspace.delete',
@@ -127,13 +131,17 @@ const rateLimit = middleware(async (opts) => {
 
 export const publicProcedure = t.procedure.use(prom).use(rateLimit);
 
-export async function resolveAuthUser(ctx: Context): Promise<{
+type AuthUser = {
+  authMethod: 'apiKey' | 'jwt' | 'session';
+  apiKeyId?: string;
   id: string;
   username?: string | null;
   role: string;
   apiKeyRole?: string | null;
   apiKeyWorkspaceId?: string | null;
-} | null> {
+};
+
+export async function resolveAuthUser(ctx: Context): Promise<AuthUser | null> {
   // auth with token
   const token = ctx.token;
 
@@ -159,6 +167,8 @@ export async function resolveAuthUser(ctx: Context): Promise<{
       };
 
       return {
+        authMethod: 'apiKey',
+        apiKeyId: user.apiKeyId,
         id: user.id,
         username: user.username,
         role: resolveEffectiveSystemRole(user.role, apiKeyScope),
@@ -167,7 +177,7 @@ export async function resolveAuthUser(ctx: Context): Promise<{
     } else {
       // auth with jwt
       try {
-        return jwtVerify(token);
+        return { ...jwtVerify(token), authMethod: 'jwt' };
       } catch (err) {
         throw new TRPCError({ code: 'UNAUTHORIZED', message: 'TokenInvalid' });
       }
@@ -180,6 +190,7 @@ export async function resolveAuthUser(ctx: Context): Promise<{
 
   if (session?.user?.id) {
     return {
+      authMethod: 'session',
       id: session.user.id,
       username: session.user.name,
       role: SYSTEM_ROLES.user,
@@ -187,6 +198,31 @@ export async function resolveAuthUser(ctx: Context): Promise<{
   }
 
   return null;
+}
+
+type AuthenticatedContext = Context & { user: AuthUser };
+
+export function isDashboardSession(
+  ctx: AuthenticatedContext,
+  section: DashboardSection
+) {
+  return (
+    ctx.user.authMethod === 'session' &&
+    ctx.req.baseUrl === '/trpc' &&
+    isDashboardRequest(ctx.req, section)
+  );
+}
+
+export function requireDashboardSession(
+  ctx: AuthenticatedContext,
+  section: DashboardSection
+) {
+  if (!isDashboardSession(ctx, section)) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'Use the signed-in Tianji dashboard to run or change code.',
+    });
+  }
 }
 
 const isUser = middleware(async (opts) => {
@@ -291,21 +327,19 @@ function createWorkspacePermissionMiddleware(
       });
     }
 
-    if (Array.isArray(roles) && roles.length > 0) {
-      const effectiveRole = resolveScopedWorkspaceRole(
-        workspaceId,
-        info.role,
-        ctx.user
-      );
-      if (!effectiveRole || !roles.includes(effectiveRole as ROLES)) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message: `Workspace roles not has this permission, need ${roles}`,
-        });
-      }
+    const effectiveRole = resolveScopedWorkspaceRole(
+      workspaceId,
+      info.role,
+      ctx.user
+    );
+    if (roles.length && !roles.includes(effectiveRole as ROLES)) {
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: `Workspace roles not has this permission, need ${roles}`,
+      });
     }
 
-    const result = await opts.next();
+    const result = await opts.next({ ctx: { workspaceRole: effectiveRole } });
 
     if (
       auditMutations &&

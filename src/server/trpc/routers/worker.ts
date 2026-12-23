@@ -1,4 +1,5 @@
 import {
+  requireDashboardSession,
   router,
   workspaceAdminProcedure,
   workspaceProcedure,
@@ -13,36 +14,31 @@ import {
   FunctionWorkerExecutionModelSchema,
 } from '../../prisma/zod/index.js';
 import { createAuditLog } from '../../model/auditLog.js';
-import {
-  execStoredWorker,
-  execWorker,
-} from '../../model/worker/index.js';
+import { execStoredWorker, execWorker } from '../../model/worker/index.js';
 import { WorkspaceAuditLogType } from '@prisma/client';
 import { env } from '../../utils/env.js';
 import { workerCronManager } from '../../model/worker/manager.js';
 import { OPENAPI_TAG } from '../../utils/const.js';
 import { OpenApiMeta } from 'trpc-to-openapi';
 import { TRPCError } from '@trpc/server';
+import { isEqual } from 'lodash-es';
+import { getRateLimitIp } from '../../middleware/authRateLimit.js';
+import { acquireWorkerTest } from '../../middleware/workerTestLimit.js';
 import {
   toSafeWorkerEnvironmentVariable,
-  resolveWorkerEnvironmentForExecution,
+  resolveWorkerTestEnvironment,
   workerEnvironmentVariablesInputSchema,
 } from '../../model/worker/environment.js';
 import { createId } from '@paralleldrive/cuid2';
 import { getWorkspaceUser } from '../../model/workspace.js';
-import {
-  ROLES,
-  hasWriteLevelApiKeyRole,
-  resolveScopedWorkspaceRole,
-  type ApiKeyAuthScope,
-} from '@tianji/shared';
+import { ROLES } from '@tianji/shared';
 import {
   loadModuleArtifactsForBindings,
-  loadWorkerModuleArtifacts,
   resolveWorkerModuleBindingsFromCode,
   validateWorkerModuleBindings,
   wrapSharedModuleDeclaration,
 } from '../../model/sharedModule/bindings.js';
+import type { WorkerModuleBindingInput } from '../../model/sharedModule/bindings.js';
 
 const workerUserSchema = z.object({
   id: z.string(),
@@ -75,6 +71,20 @@ const workerModuleBindingsInputSchema = z.array(
     importAlias: z.string().startsWith('@shared/'),
   })
 );
+
+const workerTestInput = z.object({
+  code: z.string(),
+  payload: z.record(z.string(), z.any()).optional(),
+  workerId: z.cuid2().optional(),
+  environmentVariables: workerEnvironmentVariablesInputSchema.optional(),
+  moduleBindings: workerModuleBindingsInputSchema.optional(),
+});
+
+const editWorkerProcedure = workspaceProcedure.use(({ ctx, next }) => {
+  requireDashboardSession(ctx, 'worker');
+  requireWorkerEnabled();
+  return next();
+});
 
 export const workerRouter = router({
   // Get all workers in workspace
@@ -166,14 +176,7 @@ export const workerRouter = router({
     }),
 
   // Create or update worker
-  upsert: workspaceProcedure
-    .meta(
-      buildWorkerOpenapi({
-        method: 'POST',
-        path: '/upsert',
-        summary: 'Create or update worker',
-      })
-    )
+  upsert: editWorkerProcedure
     .input(
       z.object({
         id: z.cuid2().optional(),
@@ -204,16 +207,7 @@ export const workerRouter = router({
         workspaceId,
       } = input;
 
-      const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
-      const effectiveRole = resolveScopedWorkspaceRole(
-        workspaceId,
-        workspaceUser?.role,
-        ctx.user
-      );
-      const hasAdminPermission = isWorkspaceAdmin(effectiveRole ?? undefined);
-      const hasWritePermission =
-        hasAdminPermission || effectiveRole === ROLES.write;
-      const canEditOwned = hasWriteLevelApiKeyRole(ctx.user);
+      const hasAdminPermission = isWorkspaceAdmin(ctx.workspaceRole);
       let currentOwnerId: string | null = null;
       let currentModuleBindings: Array<{
         moduleId: string;
@@ -237,20 +231,16 @@ export const workerRouter = router({
         });
 
         if (!existingWorker) {
-          throw new TRPCError({ code: 'NOT_FOUND', message: 'Worker not found' });
+          throw new TRPCError({
+            code: 'NOT_FOUND',
+            message: 'Worker not found',
+          });
         }
 
         currentOwnerId = existingWorker.ownerId;
         currentModuleBindings = existingWorker.moduleBindings ?? [];
-        if (
-          !hasWritePermission &&
-          (!canEditOwned || currentOwnerId !== ctx.user.id)
-        ) {
-          throw new TRPCError({ code: 'FORBIDDEN' });
-        }
-      } else if (!hasWritePermission) {
-        throw new TRPCError({ code: 'FORBIDDEN' });
       }
+      assertCanEditWorker(ctx.workspaceRole, ctx.user.id, currentOwnerId);
 
       if (
         ownerId !== undefined &&
@@ -399,14 +389,7 @@ export const workerRouter = router({
     }),
 
   // Toggle worker active status
-  toggleActive: workspaceProcedure
-    .meta(
-      buildWorkerOpenapi({
-        method: 'PATCH',
-        path: '/{workerId}/toggleActive',
-        summary: 'Toggle worker active status',
-      })
-    )
+  toggleActive: editWorkerProcedure
     .input(
       z.object({
         workerId: z.string().cuid2(),
@@ -428,12 +411,7 @@ export const workerRouter = router({
         throw new Error('Worker not found');
       }
 
-      await assertCanEditWorker(
-        workspaceId,
-        ctx.user.id,
-        worker.ownerId,
-        ctx.user
-      );
+      assertCanEditWorker(ctx.workspaceRole, ctx.user.id, worker.ownerId);
 
       // Use workerCronManager.upsert to update both database and cron manager state
       const updatedWorker = await workerCronManager.upsert({
@@ -466,11 +444,10 @@ export const workerRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const { workerId, workspaceId, payload = undefined } = input;
+      requireDashboardSession(ctx, 'worker');
+      const { workerId, workspaceId, payload } = input;
 
-      if (!env.enableFunctionWorker) {
-        throw new Error('Function worker is not enabled');
-      }
+      requireWorkerEnabled();
 
       // Verify worker exists and belongs to workspace
       const worker = await prisma.functionWorker.findUnique({
@@ -482,6 +459,13 @@ export const workerRouter = router({
 
       if (!worker) {
         throw new Error('Worker not found');
+      }
+
+      if (!worker.active) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'Worker is not active',
+        });
       }
 
       const execution = await execStoredWorker(worker, payload, {
@@ -797,133 +781,56 @@ export const workerRouter = router({
       }));
     }),
   testCode: workspaceProcedure
-    .input(
-      z.object({
-        code: z.string(),
-        payload: z.record(z.string(), z.any()).optional(),
-        workerId: z.cuid2().optional(),
-        environmentVariables: workerEnvironmentVariablesInputSchema.optional(),
-        moduleBindings: workerModuleBindingsInputSchema.optional(),
-      })
-    )
+    .input(workerTestInput)
     .mutation(async ({ input, ctx }) => {
-      const {
-        code,
-        payload = undefined,
-        workerId,
-        environmentVariables,
-        moduleBindings,
-        workspaceId,
-      } = input;
-
-      if (!env.enableFunctionWorker) {
-        throw new Error('Function worker is not enabled');
-      }
-
-      let currentModuleBindings: Array<{
-        moduleId: string;
-        moduleRevisionId: string;
-        importAlias: string;
-      }> = [];
-
-      if (workerId) {
-        const worker = await prisma.functionWorker.findUnique({
-          where: { id: workerId, workspaceId },
-          select: {
-            id: true,
-            ownerId: true,
-            moduleBindings: {
-              select: {
-                moduleId: true,
-                moduleRevisionId: true,
-                importAlias: true,
-              },
-            },
-          },
-        });
-
-        if (!worker) {
-          throw new Error('Worker not found');
+      const { workspaceId, workerId } = input;
+      const { user, workspaceRole } = ctx;
+      const executionId = createId();
+      const started = Date.now();
+      let outcome = 'INTERNAL_SERVER_ERROR';
+      try {
+        requireDashboardSession(ctx, 'worker');
+        requireWorkerEnabled();
+        if (
+          !isWorkspaceAdmin(workspaceRole) &&
+          (!workerId ||
+            (workspaceRole !== ROLES.write && workspaceRole !== ROLES.readOnly))
+        ) {
+          throw new TRPCError({ code: 'FORBIDDEN' });
         }
 
-        await assertCanEditWorker(
-          workspaceId,
-          ctx.user.id,
-          worker.ownerId,
-          ctx.user
+        const execution = await runWorkerTest(
+          input,
+          user.id,
+          workspaceRole,
+          executionId,
+          started
         );
-        currentModuleBindings = worker.moduleBindings ?? [];
-      } else {
-        // Draft code is not associated with a worker owner, so testing it
-        // remains restricted to workspace administrators.
-        await assertCanEditWorker(workspaceId, ctx.user.id, null, ctx.user);
-      }
-
-      const { environment, secretValues } =
-        await resolveWorkerEnvironmentForExecution(
-          workerId,
-          environmentVariables
-        );
-
-      if (workerId && secretValues.length > 0) {
-        const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
-        const effectiveRole = resolveScopedWorkspaceRole(
+        outcome = execution.status;
+        return execution;
+      } catch (error) {
+        if (error instanceof TRPCError) outcome = error.code;
+        throw error;
+      } finally {
+        await createAuditLog({
           workspaceId,
-          workspaceUser?.role,
-          ctx.user
-        );
-        if (!isWorkspaceAdmin(effectiveRole ?? undefined)) {
-          throw new TRPCError({
-            code: 'FORBIDDEN',
-            message:
-              'Only workspace administrators can test code with worker secrets',
-          });
-        }
-      }
-      const resolvedModuleBindings =
-        moduleBindings ??
-        (await resolveWorkerModuleBindingsFromCode(
-          workspaceId,
-          code,
-          currentModuleBindings
-        ));
-      const nextModuleBindings =
-        moduleBindings !== undefined ||
-        currentModuleBindings.length > 0 ||
-        resolvedModuleBindings.length > 0
-          ? resolvedModuleBindings
-          : undefined;
-
-      if (nextModuleBindings !== undefined) {
-        await validateWorkerModuleBindings(workspaceId, nextModuleBindings, {
-          allowedArchivedBindings: currentModuleBindings,
+          relatedType: WorkspaceAuditLogType.FunctionWorker,
+          relatedId: workerId ?? executionId,
+          content: `worker.testCode ${JSON.stringify({
+            actorId: user.id,
+            authMethod: user.authMethod,
+            apiKeyId: user.apiKeyId,
+            ip: getRateLimitIp(ctx.req),
+            executionId,
+            workerId,
+            outcome,
+            durationMs: Date.now() - started,
+          })}`,
         });
       }
-      const modules = nextModuleBindings
-        ? await loadModuleArtifactsForBindings(nextModuleBindings)
-        : workerId
-          ? await loadWorkerModuleArtifacts(workerId)
-          : [];
-      const execution = await execWorker(code, {
-        scope: { kind: 'test', workspaceId, executionId: createId() },
-        requestPayload: payload,
-        context: { type: 'test' },
-        environment,
-        secretValues,
-        modules,
-      });
-
-      return execution;
     }),
 
-  rollbackToRevision: workspaceProcedure
-    .meta(
-      buildWorkerOpenapi({
-        method: 'POST',
-        path: '/{workerId}/rollback',
-        summary: 'Rollback worker to a specific revision',
-      })
-    )
+  rollbackToRevision: editWorkerProcedure
     .input(
       z.object({
         workerId: z.string().cuid2(),
@@ -945,12 +852,7 @@ export const workerRouter = router({
         throw new Error('Worker not found');
       }
 
-      await assertCanEditWorker(
-        workspaceId,
-        ctx.user.id,
-        worker.ownerId,
-        ctx.user
-      );
+      assertCanEditWorker(ctx.workspaceRole, ctx.user.id, worker.ownerId);
 
       const revision = await prisma.functionWorkerRevision.findUnique({
         where: {
@@ -1084,7 +986,109 @@ export const workerRouter = router({
     }),
 });
 
-function isWorkspaceAdmin(role?: string): boolean {
+async function runWorkerTest(
+  input: z.infer<typeof workerTestInput> & { workspaceId: string },
+  userId: string,
+  role: string | null,
+  executionId: string,
+  started: number
+) {
+  const { workspaceId, workerId, code, moduleBindings, environmentVariables } =
+    input;
+  const admin = isWorkspaceAdmin(role);
+  let currentBindings: WorkerModuleBindingInput[] = [];
+  if (workerId) {
+    const worker = await prisma.functionWorker.findUnique({
+      where: { id: workerId, workspaceId },
+      select: {
+        ownerId: true,
+        code: !admin,
+        environmentVariables: !admin && {
+          where: { type: 'Secret' },
+          select: { id: true },
+          take: 1,
+        },
+        moduleBindings: {
+          select: { moduleId: true, moduleRevisionId: true, importAlias: true },
+        },
+      },
+    });
+    if (!worker) {
+      throw new TRPCError({ code: 'NOT_FOUND', message: 'Worker not found' });
+    }
+    currentBindings = worker.moduleBindings;
+    // A saved ID alone does not make submitted code or imports a saved revision.
+    if (
+      !admin &&
+      ((worker.ownerId !== userId && role !== ROLES.write) ||
+        worker.code !== code ||
+        (moduleBindings !== undefined &&
+          (moduleBindings.length !== currentBindings.length ||
+            !currentBindings.every((saved) =>
+              moduleBindings.some((binding) => isEqual(binding, saved))
+            ))) ||
+        worker.environmentVariables.length > 0 ||
+        environmentVariables?.some((variable) => variable.type === 'Secret'))
+    ) {
+      throw new TRPCError({ code: 'FORBIDDEN' });
+    }
+  }
+
+  const { environment, secretValues } = await resolveWorkerTestEnvironment(
+    workerId,
+    admin ? environmentVariables : undefined
+  );
+  if (
+    !admin &&
+    environmentVariables &&
+    (environmentVariables.length !== Object.keys(environment).length ||
+      environmentVariables.some(({ key, value }) => environment[key] !== value))
+  ) {
+    throw new TRPCError({ code: 'FORBIDDEN' });
+  }
+  // Only authorized tests can consume the workspace's shared execution budget.
+  const release = await acquireWorkerTest(userId, workspaceId, executionId);
+  try {
+    const bindings = admin
+      ? (moduleBindings ??
+        (await resolveWorkerModuleBindingsFromCode(
+          workspaceId,
+          code,
+          currentBindings
+        )))
+      : currentBindings;
+    if (bindings.length) {
+      await validateWorkerModuleBindings(workspaceId, bindings, {
+        allowedArchivedBindings: currentBindings,
+      });
+    }
+    const modules = bindings.length
+      ? await loadModuleArtifactsForBindings(bindings)
+      : [];
+    return await execWorker(code, {
+      scope: { kind: 'test', workspaceId, executionId },
+      requestPayload: input.payload,
+      context: { type: 'test' },
+      testStartedAt: started,
+      environment,
+      secretValues,
+      modules,
+    });
+  } finally {
+    await release();
+  }
+}
+
+function requireWorkerEnabled() {
+  if (!env.enableFunctionWorker) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'Function worker is not enabled',
+    });
+  }
+}
+
+function isWorkspaceAdmin(role?: string | null): boolean {
   return role === ROLES.owner || role === ROLES.admin;
 }
 
@@ -1126,37 +1130,21 @@ function formatModuleBindingAudit(
   }
   for (const binding of currentBindings) {
     if (!nextByModuleId.has(binding.moduleId)) {
-      changes.push(`unbound ${binding.importAlias}@${binding.moduleRevisionId}`);
+      changes.push(
+        `unbound ${binding.importAlias}@${binding.moduleRevisionId}`
+      );
     }
   }
 
   return changes.length > 0 ? `; modules: ${changes.join(', ')}` : '';
 }
 
-async function assertCanEditWorker(
-  workspaceId: string,
+function assertCanEditWorker(
+  role: string | null,
   userId: string,
-  ownerId: string | null,
-  scope?: ApiKeyAuthScope
-): Promise<void> {
-  if (!hasWriteLevelApiKeyRole(scope)) {
-    throw new TRPCError({ code: 'FORBIDDEN' });
-  }
-
-  if (ownerId === userId) {
-    return;
-  }
-
-  const workspaceUser = await getWorkspaceUser(workspaceId, userId);
-  const effectiveRole = resolveScopedWorkspaceRole(
-    workspaceId,
-    workspaceUser?.role,
-    scope
-  );
-  if (
-    !isWorkspaceAdmin(effectiveRole ?? undefined) &&
-    effectiveRole !== ROLES.write
-  ) {
+  ownerId: string | null
+) {
+  if (ownerId !== userId && role !== ROLES.write && !isWorkspaceAdmin(role)) {
     throw new TRPCError({ code: 'FORBIDDEN' });
   }
 }

@@ -37,7 +37,7 @@ return {count, ttl}
 `;
 
 let redisClient: Promise<Redis> | undefined;
-function getRedisClient(url: string): Promise<Redis> {
+export function getRateLimitRedisClient(url: string): Promise<Redis> {
   if (!redisClient) {
     const client = new Redis(url, {
       lazyConnect: true,
@@ -61,7 +61,7 @@ function getRedisClient(url: string): Promise<Redis> {
   return redisClient;
 }
 
-function getRateLimitIp(req: Request): string {
+export function getRateLimitIp(req: Request): string {
   // Only trust a forwarded header explicitly configured for the deployment.
   const header = process.env.CLIENT_IP_HEADER?.toLowerCase();
   const forwarded = header ? req.headers[header] : undefined;
@@ -81,7 +81,7 @@ export async function consumeAuthRateLimit(
   const { limit, windowMs } = policies[policy];
   const ipHash = createHash('sha256').update(getRateLimitIp(req)).digest('hex');
   try {
-    const client = await getRedisClient(env.cache.redisUrl);
+    const client = await getRateLimitRedisClient(env.cache.redisUrl);
     const [count, ttl] = (await client.eval(
       consumeScript,
       1,

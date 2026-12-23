@@ -1,11 +1,6 @@
 import { WorkspaceAuditLogType } from '@prisma/client';
 import { TRPCError } from '@trpc/server';
-import {
-  ROLES,
-  hasWriteLevelApiKeyRole,
-  resolveScopedWorkspaceRole,
-  type ApiKeyAuthScope,
-} from '@tianji/shared';
+import { ROLES } from '@tianji/shared';
 import { z } from 'zod';
 import { createAuditLog } from '../../model/auditLog.js';
 import { prisma } from '../../model/_client.js';
@@ -17,6 +12,7 @@ import {
 import { wrapSharedModuleDeclaration } from '../../model/sharedModule/bindings.js';
 import { getWorkspaceUser } from '../../model/workspace.js';
 import {
+  requireDashboardSession,
   router,
   workspaceAdminProcedure,
   workspaceProcedure,
@@ -45,6 +41,15 @@ const publishInput = z.object({
   ownerId: z.cuid2().nullable().optional(),
 });
 
+const editModuleProcedure = workspaceProcedure.use(({ ctx, next }) => {
+  requireDashboardSession(ctx, 'worker');
+  const isAdmin =
+    ctx.workspaceRole === ROLES.owner || ctx.workspaceRole === ROLES.admin;
+  return next({
+    ctx: { isAdmin, canWrite: isAdmin || ctx.workspaceRole === ROLES.write },
+  });
+});
+
 export const sharedModuleRouter = router({
   all: workspaceProcedure.query(async ({ input }) =>
     prisma.sharedModule.findMany({
@@ -57,35 +62,31 @@ export const sharedModuleRouter = router({
     })
   ),
 
-  get: workspaceProcedure
-    .input(moduleIdInput)
-    .query(async ({ input }) =>
-      prisma.sharedModule.findUnique({
-        where: { id: input.moduleId, workspaceId: input.workspaceId },
-        include: { owner: { select: userSelect } },
-      })
-    ),
+  get: workspaceProcedure.input(moduleIdInput).query(async ({ input }) =>
+    prisma.sharedModule.findUnique({
+      where: { id: input.moduleId, workspaceId: input.workspaceId },
+      include: { owner: { select: userSelect } },
+    })
+  ),
 
-  validate: workspaceProcedure
-    .input(z.object({ source: z.string().min(1), moduleId: z.cuid2().optional() }))
+  validate: editModuleProcedure
+    .input(
+      z.object({ source: z.string().min(1), moduleId: z.cuid2().optional() })
+    )
     .mutation(async ({ input, ctx }) => {
-      const workspaceUser = await getWorkspaceUser(input.workspaceId, ctx.user.id);
-      const effectiveRole = resolveScopedWorkspaceRole(
-        input.workspaceId,
-        workspaceUser?.role,
-        ctx.user
-      );
-      const isAdmin = isWorkspaceAdmin(effectiveRole ?? undefined);
-      const canWrite = isAdmin || effectiveRole === ROLES.write;
+      const { canWrite } = ctx;
       if (input.moduleId) {
         const module = await prisma.sharedModule.findUnique({
           where: { id: input.moduleId, workspaceId: input.workspaceId },
           select: { ownerId: true },
         });
         if (!module) {
-          throw new TRPCError({ code: 'NOT_FOUND', message: 'Shared module not found' });
+          throw new TRPCError({
+            code: 'NOT_FOUND',
+            message: 'Shared module not found',
+          });
         }
-        assertCanEditSharedModule(canWrite, ctx.user.id, module.ownerId, ctx.user);
+        assertCanEditSharedModule(canWrite, ctx.user.id, module.ownerId);
       } else if (!canWrite) {
         throw new TRPCError({ code: 'FORBIDDEN' });
       }
@@ -93,30 +94,21 @@ export const sharedModuleRouter = router({
       return compileForApi(input.source);
     }),
 
-  publish: workspaceProcedure
+  publish: editModuleProcedure
     .input(publishInput)
     .mutation(async ({ input, ctx }) => {
       const { workspaceId, id, ownerId, source, ...data } = input;
-      const workspaceUser = await getWorkspaceUser(workspaceId, ctx.user.id);
-      const effectiveRole = resolveScopedWorkspaceRole(
-        workspaceId,
-        workspaceUser?.role,
-        ctx.user
-      );
-      const isAdmin = isWorkspaceAdmin(effectiveRole ?? undefined);
-      const canWrite = isAdmin || effectiveRole === ROLES.write;
+      const { isAdmin, canWrite } = ctx;
 
       if (!id && !canWrite) {
         throw new TRPCError({ code: 'FORBIDDEN' });
       }
 
-      let existing:
-        | {
-            ownerId: string | null;
-            archivedAt: Date | null;
-            importAlias: string;
-          }
-        | null = null;
+      let existing: {
+        ownerId: string | null;
+        archivedAt: Date | null;
+        importAlias: string;
+      } | null = null;
       if (id) {
         existing = await prisma.sharedModule.findUnique({
           where: { id, workspaceId },
@@ -128,12 +120,7 @@ export const sharedModuleRouter = router({
             message: 'Shared module not found',
           });
         }
-        assertCanEditSharedModule(
-          canWrite,
-          ctx.user.id,
-          existing.ownerId,
-          ctx.user
-        );
+        assertCanEditSharedModule(canWrite, ctx.user.id, existing.ownerId);
         if (existing.archivedAt) {
           throw new TRPCError({
             code: 'BAD_REQUEST',
@@ -230,7 +217,10 @@ export const sharedModuleRouter = router({
         where: { id: input.moduleId, workspaceId: input.workspaceId },
       });
       if (!module) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Shared module not found' });
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'Shared module not found',
+        });
       }
       if (module.archivedAt) {
         return module;
@@ -267,7 +257,9 @@ export const sharedModuleRouter = router({
       return prisma.functionWorkerModuleBinding.findMany({
         where: { moduleId: input.moduleId },
         include: {
-          worker: { select: { id: true, name: true, active: true, revision: true } },
+          worker: {
+            select: { id: true, name: true, active: true, revision: true },
+          },
           moduleRevision: { select: { id: true, revision: true } },
         },
         orderBy: { updatedAt: 'desc' },
@@ -329,25 +321,19 @@ async function assertModuleInWorkspace(workspaceId: string, moduleId: string) {
     select: { id: true },
   });
   if (!module) {
-    throw new TRPCError({ code: 'NOT_FOUND', message: 'Shared module not found' });
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Shared module not found',
+    });
   }
 }
 
 function assertCanEditSharedModule(
   canWrite: boolean,
   userId: string,
-  ownerId: string | null,
-  scope?: ApiKeyAuthScope
+  ownerId: string | null
 ) {
-  if (!hasWriteLevelApiKeyRole(scope)) {
-    throw new TRPCError({ code: 'FORBIDDEN' });
-  }
-
   if (!canWrite && ownerId !== userId) {
     throw new TRPCError({ code: 'FORBIDDEN' });
   }
-}
-
-function isWorkspaceAdmin(role?: string) {
-  return role === ROLES.owner || role === ROLES.admin;
 }

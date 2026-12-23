@@ -70,10 +70,9 @@ type WorkerEnvironmentVariableRow = {
   value: string;
 };
 
-function validateWorkerEnvironmentInputs(
-  existingRows: WorkerEnvironmentVariableRow[],
-  inputs: WorkerEnvironmentVariableInput[]
-) {
+function validateWorkerEnvironmentInputs<
+  T extends Pick<WorkerEnvironmentVariableRow, 'id' | 'type'>,
+>(existingRows: T[], inputs: WorkerEnvironmentVariableInput[]) {
   const existingById = new Map(existingRows.map((row) => [row.id, row]));
   const submittedIds = new Set<string>();
 
@@ -138,59 +137,49 @@ export async function loadWorkerEnvironmentForExecution(
   });
 
   return {
-    environment: Object.fromEntries(
-      rows.map(({ key, value }) => [key, value])
-    ),
+    environment: Object.fromEntries(rows.map(({ key, value }) => [key, value])),
     secretValues: rows.flatMap(({ type, value }) =>
       type === 'Secret' && value.length > 0 ? [value] : []
     ),
   };
 }
 
-export async function resolveWorkerEnvironmentForExecution(
+// Never load a deployed Secret into a test, even for workspace owners.
+export async function resolveWorkerTestEnvironment(
   workerId?: string,
   drafts?: WorkerEnvironmentVariableInput[]
 ): Promise<ResolvedWorkerEnvironment> {
   if (drafts === undefined) {
-    return workerId
-      ? loadWorkerEnvironmentForExecution(workerId)
-      : { environment: {}, secretValues: [] };
+    const text = workerId
+      ? await prisma.functionWorkerEnvironmentVariable.findMany({
+          where: { workerId, type: 'Text' },
+          select: { key: true, value: true },
+        })
+      : [];
+    return {
+      environment: Object.fromEntries(
+        text.map(({ key, value }) => [key, value])
+      ),
+      secretValues: [],
+    };
   }
 
-  const existingRows: WorkerEnvironmentVariableRow[] = workerId
-    ? await prisma.functionWorkerEnvironmentVariable.findMany({
-        where: { workerId },
-      })
-    : [];
-  const existingById = validateWorkerEnvironmentInputs(existingRows, drafts);
-  const resolved = drafts.map((draft) => ({
-    key: draft.key,
-    type: draft.type,
-    value:
-      draft.value === undefined
-        ? (existingById.get(draft.id as string)?.value as string)
-        : draft.value,
-  }));
-
-  return {
-    environment: Object.fromEntries(
-      resolved.map(({ key, value }) => [key, value])
-    ),
-    secretValues: resolved.flatMap(({ type, value }) =>
-      type === 'Secret' && value.length > 0 ? [value] : []
-    ),
-  };
-}
-
-export async function resolveWorkerEnvironment(
-  workerId?: string,
-  drafts?: WorkerEnvironmentVariableInput[]
-): Promise<Record<string, string>> {
-  const { environment } = await resolveWorkerEnvironmentForExecution(
-    workerId,
-    drafts
-  );
-  return environment;
+  const existing =
+    workerId && drafts.some((draft) => draft.id)
+      ? await prisma.functionWorkerEnvironmentVariable.findMany({
+          where: { workerId },
+          select: { id: true, type: true },
+        })
+      : [];
+  validateWorkerEnvironmentInputs(existing, drafts);
+  const environment: Record<string, string> = Object.create(null);
+  const secretValues: string[] = [];
+  for (const { key, type, value } of drafts) {
+    if (value === undefined) continue;
+    environment[key] = value;
+    if (type === 'Secret' && value) secretValues.push(value);
+  }
+  return { environment, secretValues };
 }
 
 export function toSafeWorkerEnvironmentVariable(
