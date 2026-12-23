@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   getRunner: vi.fn(),
   ensureRunner: vi.fn(),
+  setActive: vi.fn(),
+  runCodeInVM: vi.fn(),
   audit: vi.fn(),
   getMonitorData: vi.fn(),
   getMonitorPublicInfos: vi.fn(),
@@ -67,6 +69,7 @@ vi.mock('../../model/monitor/index.js', () => ({
     upsert: mocks.upsert,
     getRunner: mocks.getRunner,
     ensureRunner: mocks.ensureRunner,
+    setActive: mocks.setActive,
   },
   getMonitorData: mocks.getMonitorData,
   getMonitorPublicInfos: mocks.getMonitorPublicInfos,
@@ -76,16 +79,26 @@ vi.mock('../../model/monitor/index.js', () => ({
 vi.mock('../../model/notification/token/index.js', () => ({
   token: { paragraph: (text: string) => ({ type: 'paragraph', content: text }) },
 }));
-vi.mock('../../utils/vm/index.js', () => ({ runCodeInVM: vi.fn() }));
+vi.mock('../../utils/vm/index.js', () => ({ runCodeInVM: mocks.runCodeInVM }));
 
 const { monitorRouter } = await import('./monitor.js');
 
-function createCaller(token = 'test-token') {
+function createCaller(token = 'test-token', baseUrl = '/trpc') {
   return monitorRouter.createCaller({
     token,
     timezone: 'utc',
     language: 'en',
-    req: {} as any,
+    req: {
+      method: 'POST',
+      baseUrl,
+      protocol: 'https',
+      headers: {
+        host: 'dashboard.example',
+        origin: 'https://dashboard.example',
+        referer: 'https://dashboard.example/monitor/add',
+        'sec-fetch-site': 'same-origin',
+      },
+    } as any,
     origin: '',
   });
 }
@@ -249,6 +262,63 @@ test('triggerMonitor rejects readOnly members and allows write members', async (
 
   mocks.getWorkspaceUser.mockResolvedValueOnce({ role: 'write' });
   await caller.triggerMonitor({ workspaceId, monitorId });
+  expect(manualTrigger).toHaveBeenCalledOnce();
+});
+
+test('custom monitor code requires a dashboard session even when reusing a saved monitor', async () => {
+  const workspaceId = createId();
+  const monitorId = createId();
+  const code = 'return 1;';
+  const custom = {
+    workspaceId,
+    type: 'custom',
+    name: 'Script',
+    payload: { code },
+  };
+  const manualTrigger = vi.fn();
+  mocks.getSession.mockResolvedValue({ user: { id: 'user-id', name: 'User' } });
+  mocks.verifyUserApiKey.mockResolvedValue({ id: 'user-id', role: 'admin' });
+  mocks.findMonitor.mockResolvedValue(custom);
+  mocks.ensureRunner.mockImplementation(
+    async (_workspaceId, _monitorId, authorize) => {
+      authorize(custom);
+      return { manualTrigger };
+    }
+  );
+  mocks.setActive.mockRejectedValue({ code: 'P2025' });
+  for (const api of [
+    caller,
+    createCaller('sk_owner'),
+    createCaller('', '/open'),
+  ]) {
+    await expect(
+      api.testCustomScript({ workspaceId, code })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(api.upsert(custom)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    await expect(
+      api.upsert({ ...custom, id: monitorId, type: 'http' })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(
+      api.triggerMonitor({ workspaceId, monitorId })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    for (const active of [true, false]) {
+      await expect(
+        api.changeActive({ workspaceId, monitorId, active })
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
+  }
+  expect(mocks.upsert).not.toHaveBeenCalled();
+  expect(mocks.runCodeInVM).not.toHaveBeenCalled();
+  expect(manualTrigger).not.toHaveBeenCalled();
+  const dashboard = createCaller('');
+  mocks.runCodeInVM.mockResolvedValue({ logger: [], result: 1, usage: 2 });
+  expect(await dashboard.testCustomScript({ workspaceId, code })).toMatchObject(
+    { result: 1 }
+  );
+  await dashboard.upsert(custom);
+  await dashboard.triggerMonitor({ workspaceId, monitorId });
   expect(manualTrigger).toHaveBeenCalledOnce();
 });
 

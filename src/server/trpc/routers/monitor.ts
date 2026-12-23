@@ -2,6 +2,8 @@ import {
   Context,
   OpenApiMetaInfo,
   publicProcedure,
+  isDashboardSession,
+  requireDashboardSession,
   resolveAuthUser,
   router,
   workspaceAdminProcedure,
@@ -323,7 +325,8 @@ export const monitorRouter = router({
       })
     )
     .output(MonitorModelSchema)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      if (input.type === 'custom') requireDashboardSession(ctx, 'monitor');
       const {
         id,
         workspaceId,
@@ -359,8 +362,10 @@ export const monitorRouter = router({
       if (id) {
         const existing = await prisma.monitor.findUnique({
           where: { id, workspaceId },
-          select: { payload: true },
+          select: { type: true, payload: true },
         });
+        if (existing?.type === 'custom')
+          requireDashboardSession(ctx, 'monitor');
         // Token rotation is handled by the admin-only regeneration endpoint.
         const pushToken = get(existing?.payload, 'pushToken');
         if (pushToken) {
@@ -473,7 +478,8 @@ export const monitorRouter = router({
         usage: z.number(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
+      requireDashboardSession(ctx, 'monitor');
       const res = await runCodeInVM(input.code);
 
       return {
@@ -527,7 +533,11 @@ export const monitorRouter = router({
       try {
         const runner = await monitorManager.ensureRunner(
           workspaceId,
-          monitorId
+          monitorId,
+          (monitor) => {
+            if (monitor.type === 'custom')
+              requireDashboardSession(ctx, 'monitor');
+          }
         );
 
         await runner.manualTrigger();
@@ -557,6 +567,7 @@ export const monitorRouter = router({
           )}(${String(user.id)})`,
         });
 
+        if (err instanceof TRPCError) throw err;
         throw new Error(`Manual trigger failed: ${errorMessage}`);
       }
     }),
@@ -612,11 +623,15 @@ export const monitorRouter = router({
       const { workspaceId, monitorId, active } = input;
       const user = ctx.user;
 
-      const { monitor } = await monitorManager.setActive(
-        workspaceId,
-        monitorId,
-        active
-      );
+      const allowCustom = isDashboardSession(ctx, 'monitor');
+      const { monitor } = await monitorManager
+        .setActive(workspaceId, monitorId, active, allowCustom)
+        .catch((error) => {
+          if (!allowCustom && error.code === 'P2025') {
+            throw new TRPCError({ code: 'FORBIDDEN' });
+          }
+          throw error;
+        });
 
       if (active === true) {
         await prisma.monitorEvent.create({

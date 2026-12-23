@@ -356,8 +356,7 @@ export const workspaceRouter = router({
         'timezone' in settings &&
         get(prev, ['settings', 'timezone']) !== settings.timezone
       ) {
-        // should be restart all monitor
-        await monitorManager.restartWithWorkspaceId(workspaceId);
+        monitorManager.updateWorkspace(res);
       }
 
       clearWorkspaceSettingsCache(workspaceId);

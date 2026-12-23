@@ -1,13 +1,10 @@
-import { Monitor } from '@prisma/client';
+import type { Monitor, Workspace } from '@prisma/client';
 import { prisma } from '../_client.js';
 import { MonitorRunner } from './runner.js';
 import { logger } from '../../utils/logger.js';
 import { MonitorWithNotification } from './types.js';
 import { promMonitorRunnerCounter } from '../../utils/prometheus/client.js';
-import {
-  monitorBroadcast,
-  type MonitorBroadcastEvent,
-} from './broadcast.js';
+import { monitorBroadcast, type MonitorBroadcastEvent } from './broadcast.js';
 
 export type MonitorUpsertData = Pick<
   Monitor,
@@ -152,15 +149,16 @@ export class MonitorManager {
   }
 
   async reconcile(workspaceId: string, monitorId: string): Promise<void> {
-    return this.runLifecycle(monitorId, () =>
+    await this.runLifecycle(monitorId, () =>
       this.reconcileUnlocked(workspaceId, monitorId)
     );
   }
 
   private async reconcileUnlocked(
     workspaceId: string,
-    monitorId: string
-  ): Promise<void> {
+    monitorId: string,
+    authorize?: (monitor: Monitor) => void
+  ) {
     const monitor = await prisma.monitor.findUnique({
       where: {
         id: monitorId,
@@ -176,7 +174,8 @@ export class MonitorManager {
       return;
     }
 
-    await this.applyMonitorStateUnlocked(monitor);
+    authorize?.(monitor);
+    return this.applyMonitorStateUnlocked(monitor);
   }
 
   async reconcileAll(): Promise<void> {
@@ -213,12 +212,19 @@ export class MonitorManager {
     await this.reconcile(event.workspaceId, event.monitorId);
   }
 
-  async setActive(workspaceId: string, monitorId: string, active: boolean) {
+  async setActive(
+    workspaceId: string,
+    monitorId: string,
+    active: boolean,
+    allowCustom = false
+  ) {
     return this.runLifecycle(monitorId, async () => {
       const monitor = await prisma.monitor.update({
         where: {
           workspaceId,
           id: monitorId,
+          // Check the type in the write itself, even if another replica just edited it.
+          ...(!allowCustom && { type: { not: 'custom' } }),
         },
         data: {
           active,
@@ -252,17 +258,11 @@ export class MonitorManager {
     return runner;
   }
 
-  /**
-   * Restart all runner basic on workspace id
-   */
-  async restartWithWorkspaceId(workspaceId: string): Promise<void> {
-    const monitorIds = Object.values(this.monitorRunner)
-      .filter((runner) => runner.workspace.id === workspaceId)
-      .map((runner) => runner.monitor.id);
-
-    await Promise.all(
-      monitorIds.map((monitorId) => this.reconcile(workspaceId, monitorId))
-    );
+  updateWorkspace(workspace: Workspace) {
+    // Restarting a runner for a timezone change would execute its code immediately.
+    for (const runner of Object.values(this.monitorRunner)) {
+      if (runner.workspace.id === workspace.id) runner.workspace = workspace;
+    }
   }
 
   /**
@@ -283,22 +283,29 @@ export class MonitorManager {
     return runner;
   }
 
-  /**
-   * ensure runner has been created.
-   */
-  async ensureRunner(workspaceId: string, monitorId: string) {
-    const runner = this.getRunner(monitorId);
-    if (runner) {
-      return runner;
-    }
+  async ensureRunner(
+    workspaceId: string,
+    monitorId: string,
+    authorize: (monitor: Monitor) => void
+  ) {
+    return this.runLifecycle(monitorId, async () => {
+      const runner = this.getRunner(monitorId);
+      if (runner) {
+        if (runner.monitor.workspaceId !== workspaceId) {
+          throw new Error('Monitor not found or inactive');
+        }
+        authorize(runner.monitor);
+        return runner;
+      }
 
-    await this.reconcile(workspaceId, monitorId);
-
-    const reconciledRunner = this.getRunner(monitorId);
-    if (!reconciledRunner) {
-      throw new Error('Monitor not found or inactive');
-    }
-
-    return reconciledRunner;
+      // A cold start runs the monitor before manualTrigger can be called.
+      const created = await this.reconcileUnlocked(
+        workspaceId,
+        monitorId,
+        authorize
+      );
+      if (!created) throw new Error('Monitor not found or inactive');
+      return created;
+    });
   }
 }

@@ -9,7 +9,7 @@ import {
 } from './daily.js';
 import { prisma } from '../model/_client.js';
 import { env } from '../utils/env.js';
-import { monitorManager } from '../model/monitor/index.js';
+import { monitorBroadcast } from '../model/monitor/broadcast.js';
 
 const originalAiGatewayLogClearDays = env.aiGatewayLogClearDays;
 const originalAutoDisableMonitorDays = env.autoDisableMonitorDays;
@@ -28,39 +28,30 @@ afterEach(() => {
 });
 
 describe('autoDisableContinuousDownMonitorDaily', () => {
-  test('uses synchronized stop when automatically disabling a monitor', async () => {
+  test('automatically stops failing monitors including custom scripts on all replicas', async () => {
     env.autoDisableMonitorDays = 3;
-    vi.spyOn(prisma, '$queryRaw').mockResolvedValue([
-      {
-        id: 'monitor-a',
-        name: 'API',
-        workspaceId: 'workspace-a',
-      },
-    ]);
-    const setActive = vi
-      .spyOn(monitorManager, 'setActive')
-      .mockResolvedValue({
-        monitor: {
-          id: 'monitor-a',
-          workspaceId: 'workspace-a',
-          name: 'API',
-          active: false,
-        } as any,
-        runner: undefined,
-      });
-    const update = vi
-      .spyOn(prisma.monitor, 'update')
-      .mockResolvedValue({} as any);
+    const candidate = {
+      id: 'monitor-a',
+      name: 'Script',
+      workspaceId: 'workspace-a',
+    };
+    vi.spyOn(prisma, '$queryRaw').mockResolvedValue([candidate]);
+    const update = vi.spyOn(prisma.monitor, 'update').mockResolvedValue({
+      ...candidate,
+      type: 'custom',
+      active: false,
+    } as any);
+    const publish = vi.spyOn(monitorBroadcast, 'publish').mockResolvedValue();
     vi.spyOn(prisma.monitorEvent, 'create').mockResolvedValue({} as any);
 
     await autoDisableContinuousDownMonitorDaily();
 
-    expect(setActive).toHaveBeenCalledWith(
-      'workspace-a',
-      'monitor-a',
-      false
-    );
-    expect(update).not.toHaveBeenCalled();
+    expect(update.mock.calls[0][0].where).toEqual({
+      id: candidate.id,
+      workspaceId: candidate.workspaceId,
+    });
+    expect(update.mock.calls[0][0].data).toEqual({ active: false });
+    expect(publish).toHaveBeenCalledWith('stop', candidate.workspaceId, candidate.id);
   });
 });
 

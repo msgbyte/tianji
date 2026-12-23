@@ -372,6 +372,52 @@ describe('MonitorManager broadcast lifecycle', () => {
     }
   });
 
+  test('checks the actual script before either a cold start or a cached trigger', async () => {
+    const manager = new MonitorManager();
+    const script = { ...activeMonitor, type: 'custom' };
+    mocks.prisma.monitor.findUnique.mockResolvedValue(script);
+    const denyScripts = (monitor: { type: string }) => {
+      if (monitor.type === 'custom') throw new Error('Dashboard required');
+    };
+    await expect(
+      manager.ensureRunner(workspace.id, script.id, denyScripts)
+    ).rejects.toThrow('Dashboard required');
+    expect(mocks.runnerInstances).toHaveLength(0);
+    await manager.reconcile(workspace.id, script.id);
+    const running = mocks.runnerInstances[0];
+    await expect(
+      manager.ensureRunner(workspace.id, script.id, denyScripts)
+    ).rejects.toThrow('Dashboard required');
+    await expect(
+      manager.ensureRunner('other', script.id, vi.fn())
+    ).rejects.toThrow('Monitor not found');
+    manager.updateWorkspace({
+      ...workspace,
+      settings: { timezone: 'Europe/Madrid' },
+    } as any);
+    expect(running.workspace.settings.timezone).toBe('Europe/Madrid');
+    expect(running.startMonitor).toHaveBeenCalledOnce();
+    expect(running.stopMonitor).not.toHaveBeenCalled();
+    expect(mocks.runnerInstances).toHaveLength(1);
+  });
+
+  test('only a dashboard activation can start a monitor that changed to custom', async () => {
+    const manager = new MonitorManager();
+    const script = { ...activeMonitor, type: 'custom' };
+    mocks.prisma.monitor.update.mockImplementation(async ({ where }) => {
+      if (where.type?.not === script.type)
+        throw new Error('No matching monitor');
+      return script;
+    });
+    await expect(
+      manager.setActive(workspace.id, script.id, true, false)
+    ).rejects.toThrow('No matching monitor');
+    expect(mocks.runnerInstances).toHaveLength(0);
+    expect(mocks.monitorBroadcast.publish).not.toHaveBeenCalled();
+    await manager.setActive(workspace.id, script.id, true, true);
+    expect(mocks.runnerInstances[0].startMonitor).toHaveBeenCalledOnce();
+  });
+
   test('successful active change publishes when local runner rebuild fails', async () => {
     const manager = new MonitorManager();
     mocks.prisma.monitor.update.mockResolvedValue(activeMonitor);
