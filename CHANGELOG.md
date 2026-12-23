@@ -1,5 +1,24 @@
 
 
+## [2.2.7](https://github.com/msgbyte/tianji/compare/v2.2.6...v2.2.7) (2026-12-23)
+
+### Bug Fixes
+
+* **client:** remove the redundant checkmark from selected resources ([070a750](https://github.com/msgbyte/tianji/commit/070a7509a3716d01106153d8b630684280cdb10a))
+* **client:** use authenticated dashboard controls for worker runs ([abe85ef](https://github.com/msgbyte/tianji/commit/abe85ef1173647718ec4717a03767231122ecaea))
+* **cli:** remove remote worker deployment and execution controls ([4af9937](https://github.com/msgbyte/tianji/commit/4af9937b56a2aea1a47305bf49328b40570be02b))
+* **insights:** enforce read-only warehouse queries and quote config identifiers ([cb82b48](https://github.com/msgbyte/tianji/commit/cb82b48a8e3bab55c683c69b5a5bf75e460ca55f))
+* **insights:** restrict SQL execution to dashboard sessions ([8b72d2f](https://github.com/msgbyte/tianji/commit/8b72d2f2aa006abf19a11154def4ce1601558941))
+* **monitor:** require dashboard sessions for custom scripts ([aa4d282](https://github.com/msgbyte/tianji/commit/aa4d282d5ebd9fba0f1f88a269ed6aafc8958a18))
+* **page:** isolate static pages and harden custom domain validation ([f1d4582](https://github.com/msgbyte/tianji/commit/f1d4582c783006ab8ca36e750952d5b3ee2a2a5c))
+* **ssrf:** harden axios request sanitization and socket IP validation ([69c4fbc](https://github.com/msgbyte/tianji/commit/69c4fbcc6d19d4c5d0d1e14b3dcbf63fbe22a361))
+* **worker:** require dashboard sessions for code changes and execution ([17c6c7c](https://github.com/msgbyte/tianji/commit/17c6c7c28ae6bb213481142755d7b6f6ad35d352))
+* **worker:** retire public HTTP execution and isolate test traffic ([3e355c0](https://github.com/msgbyte/tianji/commit/3e355c02e8520b13e5ed773705c6fadb3c704d03))
+
+### Document
+
+* **worker:** explain dashboard execution and test isolation ([a88ad52](https://github.com/msgbyte/tianji/commit/a88ad52fa98de827255c099974ead4b6bde671a9))
+
 ## [2.2.6](https://github.com/msgbyte/tianji/compare/v2.2.5...v2.2.6) (2026-12-19)
 
 ### Features
