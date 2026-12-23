@@ -375,22 +375,22 @@ describe('execWorker', () => {
     await execution;
   });
 
-  test('batches HTTP execution records without blocking on flush', async () => {
+  test('batches cron execution records without blocking on flush', async () => {
     await execStoredWorker(
       {
-        id: 'worker-http-batch',
+        id: 'worker-cron-batch',
         workspaceId: 'workspace-a',
         code: 'async function fetch() { return true; }',
       },
-      { ok: true },
-      { type: 'http' }
+      undefined,
+      { type: 'cron' }
     );
 
     expect(enqueueMock).toHaveBeenCalledOnce();
     expect(flushMock).not.toHaveBeenCalled();
   });
 
-  test('caches environment and module artifacts for HTTP executions and invalidates via delWorkerCache', async () => {
+  test('caches cron environment and module artifacts until invalidation', async () => {
     const storedWorker = {
       id: 'worker-cached',
       workspaceId: 'workspace-a',
@@ -407,8 +407,8 @@ describe('execWorker', () => {
       });
     loadWorkerModuleArtifactsMock.mockResolvedValue([]);
 
-    await execStoredWorker(storedWorker, undefined, { type: 'http' });
-    await execStoredWorker(storedWorker, undefined, { type: 'http' });
+    await execStoredWorker(storedWorker, undefined, { type: 'cron' });
+    await execStoredWorker(storedWorker, undefined, { type: 'cron' });
 
     expect(loadWorkerEnvironmentForExecutionMock).toHaveBeenCalledTimes(1);
     expect(loadWorkerModuleArtifactsMock).toHaveBeenCalledTimes(1);
@@ -416,40 +416,14 @@ describe('execWorker', () => {
       vi.mocked(runCodeInIVM).mock.calls[1]?.[1]?.__workerContext.env
     ).toEqual({ TOKEN: 'first-secret' });
 
-    await delWorkerCache(storedWorker.id, storedWorker.workspaceId);
-    await execStoredWorker(storedWorker, undefined, { type: 'http' });
+    await delWorkerCache(storedWorker.id);
+    await execStoredWorker(storedWorker, undefined, { type: 'cron' });
 
     expect(loadWorkerEnvironmentForExecutionMock).toHaveBeenCalledTimes(2);
     expect(loadWorkerModuleArtifactsMock).toHaveBeenCalledTimes(2);
     expect(
       vi.mocked(runCodeInIVM).mock.calls[2]?.[1]?.__workerContext.env
     ).toEqual({ TOKEN: 'second-secret' });
-  });
-
-  test('reuses precomputed requestPayloadBytes without re-stringifying requestPayload', async () => {
-    const stringifySpy = vi.spyOn(JSON, 'stringify');
-    const largePayload = { message: 'x'.repeat(2048) };
-
-    try {
-      await execWorker('async function fetch(params) { return params; }', {
-        scope: {
-          kind: 'worker',
-          workspaceId: 'workspace-a',
-          workerId: 'worker_precomputed_bytes',
-        },
-        requestPayload: largePayload,
-        requestPayloadBytes: 4096,
-        context: { type: 'http' },
-      });
-
-      expect(stringifySpy).not.toHaveBeenCalledWith(largePayload);
-      expect(promWorkerRequestPayloadSizeObserveMock).toHaveBeenCalledWith(4096);
-      expect(vi.mocked(runCodeInIVM).mock.calls[0]?.[2]).toEqual({
-        requestPayloadBytes: 4096,
-      });
-    } finally {
-      stringifySpy.mockRestore();
-    }
   });
 
   test('does not persist request payload for disabled worker ids', async () => {

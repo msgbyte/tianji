@@ -148,7 +148,7 @@ export class WorkerCronManager {
           return updatedWorker;
         });
 
-        await delWorkerCache(id, workspaceId);
+        await delWorkerCache(id);
         void workerCronBroadcast.publish('update', workspaceId, worker.id);
         await this.applyWorkerStateUnlocked(worker);
 
@@ -219,7 +219,7 @@ export class WorkerCronManager {
         },
       });
 
-      await delWorkerCache(workerId, workspaceId);
+      await delWorkerCache(workerId);
       await this.removeRunner(workerId);
       void workerCronBroadcast.publish('delete', workspaceId, workerId);
 
@@ -328,7 +328,7 @@ export class WorkerCronManager {
 
   async handleBroadcast(event: WorkerCronBroadcastEvent): Promise<void> {
     if (event.action !== 'create') {
-      await delWorkerCache(event.workerId, event.workspaceId);
+      await delWorkerCache(event.workerId);
     }
     await this.reconcile(event.workspaceId, event.workerId);
   }

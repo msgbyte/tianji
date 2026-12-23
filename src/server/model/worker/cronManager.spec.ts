@@ -174,7 +174,7 @@ describe('WorkerCronManager lifecycle synchronization', () => {
 
     await manager.handleBroadcast(remoteEvent('update'));
 
-    expect(mocks.delWorkerCache).toHaveBeenCalledWith('worker-a', 'workspace-a');
+    expect(mocks.delWorkerCache).toHaveBeenCalledWith('worker-a');
 
     expect(mocks.prisma.functionWorker.findUnique).toHaveBeenCalledWith({
       where: {
@@ -344,7 +344,7 @@ describe('WorkerCronManager lifecycle synchronization', () => {
       'workspace-a',
       'worker-a'
     );
-    expect(mocks.delWorkerCache).toHaveBeenCalledWith('worker-a', 'workspace-a');
+    expect(mocks.delWorkerCache).toHaveBeenCalledWith('worker-a');
     expect(manager.getRunner('worker-a')?.worker.code).toBe(
       'return "new";'
     );

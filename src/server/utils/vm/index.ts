@@ -3,6 +3,7 @@ import {
   buildSandbox,
   describeDisposedIsolateError,
   environmentScript,
+  startWorkerTestTimer,
 } from './sandbox.js';
 import { env } from '../env.js';
 import { runCodeInVM2 } from './sandbox-vm2.js';
@@ -24,9 +25,7 @@ export interface VMExecutionResult {
   memoryUsage?: ivm.HeapStatistics;
 }
 
-export async function runCodeInVM(
-  _code: string
-): Promise<VMExecutionResult> {
+export async function runCodeInVM(_code: string): Promise<VMExecutionResult> {
   const code = `;(async () => {${_code}})();`;
 
   try {
@@ -64,7 +63,7 @@ export async function runCodeInVM(
 export async function runCodeInIVM(
   _code: string,
   globals: Record<string, any> = {},
-  options: { requestPayloadBytes?: number } = {}
+  options: { requestPayloadBytes?: number; testDeadline?: number } = {}
 ): Promise<VMExecutionResult> {
   const start = Date.now();
   // const transformedCode = await transformTypescriptCode(_code);
@@ -80,6 +79,7 @@ export async function runCodeInIVM(
 ${sourceCode}`;
 
   const isolate = new ivm.Isolate({ memoryLimit: env.sandbox.memoryLimit });
+  const test = startWorkerTestTimer(isolate, options.testDeadline);
   const logger: any[][] = [];
   const requestLog: string[] = [];
 
@@ -94,7 +94,8 @@ ${sourceCode}`;
 
     buildSandbox(context, {
       globals,
-      requestLog,
+      testSignal: test?.signal,
+      requestLog: test ? undefined : requestLog,
       console: {
         log: (...args: any[]) => {
           logger.push(['log', Date.now(), ...args]);
@@ -115,7 +116,7 @@ ${sourceCode}`;
         timeout: env.sandbox.timeout,
       });
     } catch (e) {
-      console.trace(e);
+      if (!test) console.trace(e);
       err = e;
     }
 
@@ -124,11 +125,13 @@ ${sourceCode}`;
       return {
         logger,
         result: res,
-        error: describeDisposedIsolateError(
-          err,
-          requestLog,
-          options.requestPayloadBytes
-        ),
+        error:
+          test?.signal.reason ??
+          describeDisposedIsolateError(
+            err,
+            requestLog,
+            options.requestPayloadBytes
+          ),
         usage: Date.now() - start,
       };
     }
@@ -145,6 +148,7 @@ ${sourceCode}`;
       memoryUsage,
     };
   } finally {
+    test?.close();
     try {
       context?.release();
     } catch {}

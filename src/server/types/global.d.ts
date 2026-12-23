@@ -15,7 +15,6 @@ declare global {
 
     interface Request {
       rawBody: unknown;
-      rawBodyLength?: number;
       user?: User;
     }
   }

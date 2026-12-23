@@ -30,7 +30,6 @@ import { aiGatewayImageRouter, aiGatewayRouter } from './router/aiGateway.js';
 import { aiRouterRouter } from './router/aiRouter.js';
 import { admitAIGatewayRequest } from './model/aiGateway/shutdown.js';
 import { pushRouter } from './router/push.js';
-import { workerRouter } from './router/worker.js';
 import { insightsRouter } from './router/insights.js';
 import { shortlinkRouter } from './router/shortlink.js';
 import {
@@ -81,7 +80,6 @@ app.use(
     limit: '10mb',
     verify: (req, _res, buf) => {
       const expressReq = req as express.Request;
-      expressReq.rawBodyLength = buf.length;
       if (shouldKeepRawBody(expressReq)) {
         expressReq.rawBody = buf;
       }
@@ -109,7 +107,6 @@ app.use('/api/insights', insightsRouter);
 app.use('/api/page', pageRouter);
 app.use('/api/billing', billingRouter);
 app.use('/api/push', pushRouter);
-app.use('/api/worker', workerRouter);
 app.use('/monitor', monitorRouter);
 app.use('/telemetry', telemetryRouter);
 app.use('/serverStatus', serverStatusRouter);

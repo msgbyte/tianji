@@ -149,6 +149,17 @@ test('returns 403 when a workspace-scoped API key targets a different workspace 
   expect(result.text).not.toContain('upstream-secret');
 });
 
+test.each(['get', 'post', 'put', 'patch', 'delete'] as const)(
+  'the retired Worker HTTP endpoint returns 404 for %s',
+  async (method) => {
+    const result = await request(app)[method]('/api/worker/workspace/worker')
+      .set('Accept', 'text/html')
+      .set('Authorization', 'Bearer caller-secret');
+    expect(result.status).toBe(404);
+    expect(result.body).toEqual({ message: 'API endpoint not found.' });
+  }
+);
+
 test.each(['GET', 'POST', 'PUT', 'OPTIONS'])(
   'unknown API %s returns JSON 404, not the SPA',
   async (method) => {

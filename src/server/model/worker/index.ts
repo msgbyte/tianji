@@ -84,20 +84,6 @@ function redactWorkerLogValue(value: any, secretValues: string[]): any {
   return value;
 }
 
-const { get: getWorker, del: delWorkerRecordCache } = buildQueryWithCache(
-  'worker',
-  async (workerId: string, workspaceId: string) => {
-    const worker = await prisma.functionWorker.findUnique({
-      where: {
-        id: workerId,
-        workspaceId,
-      },
-    });
-
-    return worker;
-  }
-);
-
 const {
   get: getCachedWorkerEnvironment,
   del: delWorkerEnvironmentCache,
@@ -112,11 +98,8 @@ const {
   loadWorkerModuleArtifacts(workerId)
 );
 
-export { getWorker };
-
-export async function delWorkerCache(workerId: string, workspaceId: string) {
+export async function delWorkerCache(workerId: string) {
   await Promise.all([
-    delWorkerRecordCache(workerId, workspaceId),
     delWorkerEnvironmentCache(workerId),
     delWorkerModuleArtifactsCache(workerId),
   ]);
@@ -124,8 +107,8 @@ export async function delWorkerCache(workerId: string, workspaceId: string) {
 
 export interface ExecWorkerOptions {
   scope: WorkerKVExecutionScope;
+  testStartedAt?: number;
   requestPayload?: Record<string, any>;
-  requestPayloadBytes?: number;
   context?: Record<string, any>;
   environment?: Record<string, string>;
   secretValues?: string[];
@@ -164,6 +147,11 @@ export async function execWorker(
 ) {
   const workerId =
     options.scope.kind === 'worker' ? options.scope.workerId : undefined;
+  // Only the server-selected scope controls test privileges, never the payload.
+  const testDeadline =
+    options.scope.kind === 'test'
+      ? (options.testStartedAt ?? Date.now()) + 30_000
+      : undefined;
   const requestPayload = options.requestPayload;
   const context = options.context;
   const workerRequestPayload: Record<string, any> = isPlainObject(requestPayload)
@@ -174,12 +162,7 @@ export async function execWorker(
     env: isPlainObject(options.environment) ? options.environment : {},
   };
   const shouldStoreRequestPayload = shouldStoreWorkerRequestPayload(workerId);
-  const requestPayloadSizeBytes =
-    typeof options.requestPayloadBytes === 'number' &&
-    Number.isFinite(options.requestPayloadBytes) &&
-    options.requestPayloadBytes >= 0
-      ? options.requestPayloadBytes
-      : getWorkerRequestPayloadSizeBytes(workerRequestPayload);
+  const requestPayloadSizeBytes = getWorkerRequestPayloadSizeBytes(workerRequestPayload);
   const secretsToRedact = [
     ...new Set((options.secretValues ?? []).filter(Boolean)),
   ].sort(
@@ -226,6 +209,7 @@ export async function execWorker(
     } = hasSharedModules
       ? await runWorkerModuleInIVM(code, {
           modules: options.modules!,
+          testDeadline,
           globals: {
             __workerKV: workerKVProxy,
             __workspaceKV: workspaceKVProxy,
@@ -516,7 +500,7 @@ export async function execWorker(
             : 'fetch is not defined';
         })();
       })()
-        `, vmGlobals, { requestPayloadBytes: requestPayloadSizeBytes });
+        `, vmGlobals, { requestPayloadBytes: requestPayloadSizeBytes, testDeadline });
 
     const used_heap_size = memoryUsage?.used_heap_size;
 
@@ -575,10 +559,12 @@ export async function execWorker(
 
     return payload;
   } catch (e) {
-    logger.error(
-      'ExecWorker error:',
-      redactWorkerLogString(String(e), secretsToRedact)
-    );
+    if (workerId) {
+      logger.error(
+        'ExecWorker error:',
+        redactWorkerLogString(String(e), secretsToRedact)
+      );
+    }
 
     // Record Prometheus metrics for failure
     const workerIdLabel = workerId || 'anonymous';
@@ -612,11 +598,10 @@ export async function execWorker(
 
 export async function execStoredWorker(
   worker: { id: string; workspaceId: string; code: string },
-  requestPayload?: Record<string, any>,
-  context?: Record<string, any>,
-  options?: { requestPayloadBytes?: number }
+  requestPayload: Record<string, any> | undefined,
+  context: { type: 'manual' | 'cron' }
 ) {
-  const useCache = context?.type !== 'manual';
+  const useCache = context.type === 'cron';
   const [{ environment, secretValues }, modules] = await Promise.all([
     useCache
       ? getCachedWorkerEnvironment(worker.id)
@@ -633,14 +618,13 @@ export async function execStoredWorker(
       workerId: worker.id,
     },
     requestPayload,
-    requestPayloadBytes: options?.requestPayloadBytes,
     context,
     environment,
     secretValues,
     modules,
   });
 
-  if (context?.type === 'manual') {
+  if (context.type === 'manual') {
     await execRecordWriter.flush();
   }
 

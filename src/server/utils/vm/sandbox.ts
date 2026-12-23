@@ -3,7 +3,7 @@ import EventEmitter from 'events';
 import ivm, { Context } from 'isolated-vm';
 import { types } from 'node:util';
 import { env } from '../env.js';
-import { sanitizeAxiosRequestConfig } from '../ssrf.js';
+import { sanitizeAxiosRequestConfig, SsrfBlockedError } from '../ssrf.js';
 
 function isTransferable(data: any): data is ivm.Transferable {
   const dataType = typeof data;
@@ -275,6 +275,7 @@ function makeTransferable(data: any) {
 }
 
 interface SandboxGlobals {
+  testSignal?: AbortSignal;
   console?: {
     log: (...args: any[]) => void;
     warn: (...args: any[]) => void;
@@ -334,8 +335,96 @@ const defaultSandboxGlobals = {
   },
 };
 
+// isolated-vm's CPU timeout does not bound time spent awaiting host promises.
+export function startWorkerTestTimer(isolate: ivm.Isolate, deadline?: number) {
+  if (deadline === undefined) return;
+  const controller = new AbortController();
+  const expire = () => {
+    controller.abort(new Error('Worker test timed out'));
+    if (!isolate.isDisposed) isolate.dispose();
+  };
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    expire();
+    throw controller.signal.reason;
+  }
+  const timer = setTimeout(expire, remaining);
+  return {
+    signal: controller.signal,
+    close() {
+      clearTimeout(timer);
+      // Cancel fire-and-forget requests before releasing the test slot.
+      controller.abort();
+    },
+  };
+}
+
+const testRequestOptions: Record<string, true> = {
+  url: true,
+  baseURL: true,
+  method: true,
+  headers: true,
+  params: true,
+  data: true,
+  timeout: true,
+  auth: true,
+  responseType: true,
+};
+
+async function sanitizeTestRequest(
+  config: AxiosRequestConfig,
+  signal: AbortSignal,
+  requestNumber: number
+) {
+  signal.throwIfAborted();
+  if (requestNumber > 10) {
+    throw new Error('Worker test request limit reached');
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new SsrfBlockedError('Request config must be an object.');
+  }
+  for (const key of Object.keys(config)) {
+    if (!Object.hasOwn(testRequestOptions, key)) {
+      throw new SsrfBlockedError(
+        `Request option "${key}" is not allowed in a Worker test.`
+      );
+    }
+  }
+  if (
+    config.headers !== undefined &&
+    (!config.headers ||
+      typeof config.headers !== 'object' ||
+      Array.isArray(config.headers) ||
+      Object.entries(config.headers).some(
+        ([key, value]) =>
+          typeof value !== 'string' ||
+          /^(host|:authority|connection|upgrade|proxy-.*|content-length|transfer-encoding)$/i.test(
+            key.trim()
+          )
+      ))
+  ) {
+    throw new SsrfBlockedError('Invalid Worker test request headers.');
+  }
+  if (
+    config.responseType !== undefined &&
+    !['json', 'text', 'arraybuffer'].includes(config.responseType)
+  ) {
+    throw new SsrfBlockedError('Unsupported Worker test response type.');
+  }
+  const safe = await sanitizeAxiosRequestConfig(config, {
+    allowPrivate: false,
+    blockCluster: true,
+  });
+  signal.throwIfAborted();
+  safe.signal = signal;
+  safe.maxBodyLength = 1024 * 1024;
+  safe.maxContentLength = 1024 * 1024;
+  return safe;
+}
+
 export function buildSandbox(context: Context, globals: SandboxGlobals = {}) {
   const jail = context.global;
+  let testRequestCount = 0;
   jail.setSync('global', jail.derefInto());
   jail.setSync('_ivm', ivm);
   for (const [key, value] of Object.entries(globals.globals ?? {})) {
@@ -348,7 +437,10 @@ export function buildSandbox(context: Context, globals: SandboxGlobals = {}) {
   jail.setSync(
     '_request',
     new ivm.Reference(async (config: AxiosRequestConfig) => {
-      const safeConfig = await sanitizeAxiosRequestConfig(config);
+      // Await all validation failures before crossing the isolated-vm bridge.
+      const safeConfig = globals.testSignal
+        ? await sanitizeTestRequest(config, globals.testSignal, ++testRequestCount)
+        : await sanitizeAxiosRequestConfig(config);
       let responseBytes: number | undefined;
       const result = await axios.request({
         ...safeConfig,

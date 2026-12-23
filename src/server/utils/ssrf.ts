@@ -15,6 +15,7 @@ export class SsrfBlockedError extends Error {
 
 export interface OutboundUrlOptions {
   allowPrivate?: boolean;
+  blockCluster?: boolean;
 }
 
 const PUBLIC_ADDRESS_REQUIRED =
@@ -44,7 +45,30 @@ export function isPrivateNetworkAllowed(): boolean {
 }
 
 function resolveAllowPrivate(options?: OutboundUrlOptions): boolean {
+  if (options?.blockCluster) return false;
   return options?.allowPrivate ?? isPrivateNetworkAllowed();
+}
+
+function assertOutsideCluster(host: string) {
+  const name = host.toLowerCase().replace(/\.$/, '');
+  const service = process.env.KUBERNETES_SERVICE_HOST?.toLowerCase().replace(
+    /^\[|\]$|\.$/g,
+    ''
+  );
+  if (
+    (!isIP(name) &&
+      (!name.includes('.') ||
+        /(^|\.)svc(\.|$)|(^|\.)kubernetes\.default$|\.(cluster\.local|internal)$/.test(
+          name
+        ))) ||
+    name === service ||
+    (service &&
+      isIP(service) &&
+      isIP(name) &&
+      ipaddr.process(name).toString() === ipaddr.process(service).toString())
+  ) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED);
+  }
 }
 
 export function assertSafeIpAddress(
@@ -113,6 +137,7 @@ export function parseOutboundUrl(
   const allowPrivate = resolveAllowPrivate(options);
   const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
 
+  if (options?.blockCluster) assertOutsideCluster(hostname);
   if (isIP(hostname)) {
     assertSafeIpAddress(hostname, allowPrivate);
   } else if (!allowPrivate && /(^|\.)localhost\.?$/i.test(hostname)) {
@@ -124,9 +149,11 @@ export function parseOutboundUrl(
 
 export async function resolveSafeAddresses(
   hostname: string,
-  allowPrivate = isPrivateNetworkAllowed()
+  options?: OutboundUrlOptions
 ): Promise<LookupAddress[]> {
+  const allowPrivate = resolveAllowPrivate(options);
   const cleanHost = hostname.replace(/^\[|\]$/g, '');
+  if (options?.blockCluster) assertOutsideCluster(cleanHost);
   const ipVersion = isIP(cleanHost);
   if (ipVersion) {
     assertSafeIpAddress(cleanHost, allowPrivate);
@@ -146,6 +173,7 @@ export async function resolveSafeAddresses(
 
   for (const { address } of addresses) {
     assertSafeIpAddress(address, allowPrivate);
+    if (options?.blockCluster) assertOutsideCluster(address);
   }
 
   return addresses;
@@ -155,19 +183,17 @@ export async function validateOutboundUrl(
   value: string,
   options?: OutboundUrlOptions
 ): Promise<URL> {
-  const allowPrivate = resolveAllowPrivate(options);
-  const parsed = parseOutboundUrl(value, { allowPrivate });
+  const parsed = parseOutboundUrl(value, options);
   const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
   if (!isIP(hostname)) {
-    await resolveSafeAddresses(hostname, allowPrivate);
+    await resolveSafeAddresses(hostname, options);
   }
   return parsed;
 }
 
-export function createSafeLookup(allowPrivate?: boolean): LookupFunction {
+export function createSafeLookup(policy?: OutboundUrlOptions): LookupFunction {
   return (host, options, callback) => {
-    const allow = allowPrivate ?? isPrivateNetworkAllowed();
-    resolveSafeAddresses(host, allow).then(
+    resolveSafeAddresses(host, policy).then(
       (addresses) => {
         const rawFamily =
           typeof options === 'number' ? options : options?.family;
@@ -198,21 +224,19 @@ export function createSafeLookup(allowPrivate?: boolean): LookupFunction {
   };
 }
 
-const publicHttpAgent = new http.Agent({
-  keepAlive: true,
-  lookup: createSafeLookup(false),
-});
-const publicHttpsAgent = new https.Agent({
-  keepAlive: true,
-  lookup: createSafeLookup(false),
-});
-const privateAllowedHttpAgent = new http.Agent({
-  keepAlive: true,
-  lookup: createSafeLookup(true),
-});
-const privateAllowedHttpsAgent = new https.Agent({
-  keepAlive: true,
-  lookup: createSafeLookup(true),
+function createSafeAgents(policy: OutboundUrlOptions) {
+  const options = { keepAlive: true, lookup: createSafeLookup(policy) };
+  return {
+    httpAgent: new http.Agent(options),
+    httpsAgent: new https.Agent(options),
+  };
+}
+
+const publicAgents = createSafeAgents({ allowPrivate: false });
+const privateAllowedAgents = createSafeAgents({ allowPrivate: true });
+const outsideClusterAgents = createSafeAgents({
+  allowPrivate: false,
+  blockCluster: true,
 });
 
 export function getSafeAxiosOptions(
@@ -225,8 +249,11 @@ export function getSafeAxiosOptions(
   return {
     maxRedirects: 0,
     proxy: false,
-    httpAgent: allowPrivate ? privateAllowedHttpAgent : publicHttpAgent,
-    httpsAgent: allowPrivate ? privateAllowedHttpsAgent : publicHttpsAgent,
+    ...(options?.blockCluster
+      ? outsideClusterAgents
+      : allowPrivate
+        ? privateAllowedAgents
+        : publicAgents),
   };
 }
 
@@ -273,9 +300,14 @@ export async function sanitizeAxiosRequestConfig(
   }
 
   const targetUrl = resolveAxiosTargetUrl(config);
-  await validateOutboundUrl(targetUrl, options);
+  const parsed = await validateOutboundUrl(targetUrl, options);
 
   const sanitized: AxiosRequestConfig = { ...config };
+  if (options?.blockCluster) {
+    // Send the exact URL we validated, including when the input used baseURL.
+    sanitized.url = parsed.href;
+    delete sanitized.baseURL;
+  }
   for (const key of FORBIDDEN_AXIOS_CONFIG_KEYS) {
     delete (sanitized as Record<string, unknown>)[key];
   }

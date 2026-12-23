@@ -4,6 +4,7 @@ import {
   buildSandbox,
   describeDisposedIsolateError,
   environmentScript,
+  startWorkerTestTimer,
 } from './sandbox.js';
 import { transformTypescriptCode } from './utils.js';
 import type { VMExecutionResult } from './index.js';
@@ -15,6 +16,7 @@ export interface WorkerModuleArtifact {
 
 export interface RunWorkerModuleOptions {
   modules: WorkerModuleArtifact[];
+  testDeadline?: number;
   globals?: Record<string, any>;
   requestPayload: Record<string, any>;
   requestPayloadBytes?: number;
@@ -48,6 +50,7 @@ export async function runWorkerModuleInIVM(
 
   const start = Date.now();
   const isolate = new ivm.Isolate({ memoryLimit: env.sandbox.memoryLimit });
+  const test = startWorkerTestTimer(isolate, options.testDeadline);
   const logs: any[][] = [];
   const requestLog: string[] = [];
   const modules: ivm.Module[] = [];
@@ -61,7 +64,8 @@ export async function runWorkerModuleInIVM(
     context = await isolate.createContext();
     buildSandbox(context, {
       globals: options.globals,
-      requestLog,
+      testSignal: test?.signal,
+      requestLog: test ? undefined : requestLog,
       console: {
         log: (...args: any[]) => logs.push(['log', Date.now(), ...args]),
         warn: (...args: any[]) => logs.push(['warn', Date.now(), ...args]),
@@ -78,7 +82,9 @@ export async function runWorkerModuleInIVM(
       const moduleByAlias = new Map<string, ivm.Module>();
       for (const artifact of options.modules) {
         if (moduleByAlias.has(artifact.importAlias)) {
-          throw new Error(`Duplicate shared module binding: ${artifact.importAlias}`);
+          throw new Error(
+            `Duplicate shared module binding: ${artifact.importAlias}`
+          );
         }
         const module = await isolate.compileModule(artifact.compiledCode, {
           filename: artifact.importAlias,
@@ -109,7 +115,9 @@ export async function runWorkerModuleInIVM(
       await workerModule.instantiate(context, (specifier) => {
         const dependency = moduleByAlias.get(specifier);
         if (!dependency) {
-          throw new Error(`Module import is not bound to this worker: ${specifier}`);
+          throw new Error(
+            `Module import is not bound to this worker: ${specifier}`
+          );
         }
         return dependency;
       });
@@ -128,7 +136,9 @@ export async function runWorkerModuleInIVM(
       ) {
         handler = defaultExport;
       } else if (defaultExport instanceof ivm.Reference) {
-        const fetchExport = await defaultExport.get('fetch', { reference: true });
+        const fetchExport = await defaultExport.get('fetch', {
+          reference: true,
+        });
         if (fetchExport instanceof ivm.Reference) {
           references.push(fetchExport);
           if (fetchExport.typeof === 'function') {
@@ -168,11 +178,13 @@ export async function runWorkerModuleInIVM(
       return {
         logger: logs,
         result,
-        error: describeDisposedIsolateError(
-          error,
-          requestLog,
-          options.requestPayloadBytes
-        ),
+        error:
+          test?.signal.reason ??
+          describeDisposedIsolateError(
+            error,
+            requestLog,
+            options.requestPayloadBytes
+          ),
         usage: Date.now() - start,
       };
     }
@@ -186,6 +198,7 @@ export async function runWorkerModuleInIVM(
       memoryUsage: await isolate.getHeapStatistics(),
     };
   } finally {
+    test?.close();
     for (const reference of references.reverse()) {
       try {
         reference.release();
