@@ -67,16 +67,9 @@ type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-interface WorkerRequestContext {
-  method: string;
-  url: string;
-  headers: Record<string, string | string[] | undefined>;
-}
-
 interface WorkerContext {
-  type: 'http' | 'cron' | 'manual' | 'test';
+  type: 'cron' | 'manual' | 'test';
   env: Record<string, string>;
-  request?: WorkerRequestContext;
 }
 
 interface TianjiWorker {
@@ -117,26 +110,14 @@ The types above document runtime globals. Do not include the `declare` statement
 ## Input contract
 
 - `payload` is always an object.
-- For HTTP execution, Tianji merges query parameters and the request body. Body fields overwrite query fields with the same name.
+- Dashboard preview fields supply string values.
 - A cron execution without input receives `{}`.
 - Treat every payload field as untrusted. Check its type, required status, format, length, and allowed range before using it.
-- Do not assume query parameters have already been converted to numbers or booleans.
 - Reject or return a clear error for invalid input rather than silently constructing unsafe requests.
-
-`context.request` exists only when `context.type === 'http'`. Guard access to it:
-
-```js
-if (context.type !== 'http') {
-  return { error: 'HTTP trigger required' };
-}
-
-const method = context.request.method;
-```
 
 ## Output contract
 
 - Return JSON-compatible objects and arrays, a string, or a number.
-- For an HTTP trigger, Tianji serializes object results as JSON.
 - Do not return secrets or internal error objects.
 - Normalize upstream API responses into a stable result owned by the worker.
 - Use `console.log`, `console.warn`, and `console.error` for execution logs.
@@ -223,20 +204,13 @@ KV is cache storage, not durable storage. Always handle `undefined` from `get`. 
 
 Generate code that supports only the requested triggers and handles unexpected triggers explicitly.
 
-- HTTP: `context.type === 'http'`; `context.request` is present.
 - Cron: `context.type === 'cron'`; payload is normally `{}`.
 - Manual: `context.type === 'manual'`.
-- Editor test: `context.type === 'test'`; test KV is isolated.
+- Editor tests use `context.type === 'test'` and isolated KV. They omit saved Secrets and only allow public HTTP(S) requests. Sign in as a workspace owner or admin to test drafts. API keys cannot start tests.
 
 Cron expressions have a minimum interval of one minute. Execution uses the workspace timezone or UTC if none is configured.
 
-The public HTTP route is:
-
-```text
-/api/worker/<workspace-id>/<worker-id>
-```
-
-Only active, public workers can execute through this route. It does not require a Tianji API key. Treat the endpoint as public and the payload as attacker-controlled. Private workers are rejected by the public route and can be tested through authenticated Tianji operations.
+Use the signed-in dashboard to save, test, run, schedule, activate, deactivate, or roll back code and to validate or publish shared modules. The CLI can build code locally and pull saved Workers. There is no public HTTP trigger or API deployment.
 
 ## Generation checklist
 
@@ -253,7 +227,7 @@ Before returning generated Worker code, verify all of the following:
 9. The result is JSON-compatible and does not expose secrets or unnecessary upstream response data.
 10. The code does not use Node.js, browser, Cloudflare, or undocumented runtime APIs.
 11. At least one valid and one invalid test payload are described separately from the source code.
-12. The agent does not deploy, overwrite remote code, change visibility, or add Secret values without explicit user authorization.
+12. The agent does not deploy, overwrite remote code, or add Secret values without explicit user authorization.
 
 ## Prompt template
 
@@ -262,7 +236,7 @@ Read the Tianji Worker Agent Reference completely. Generate Worker source code
 using only its documented runtime contract.
 
 Target: <dashboard JavaScript or CLI TypeScript>
-Triggers: <http, cron, manual, or test>
+Triggers: <cron, manual, or test>
 Input: <fields, types, required fields, and validation rules>
 Environment: <context.env variable names; never include real values>
 External APIs: <method, endpoint behavior, authentication, and timeout>

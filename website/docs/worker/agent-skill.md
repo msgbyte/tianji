@@ -30,19 +30,17 @@ For Claude Code, use `~/.claude/skills`; for Cursor, use `~/.cursor/skills`. If 
 | Operation         | Guidance included                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------- |
 | Create and update | Runtime contract, payload validation, local project setup, deployment, preserving existing settings |
-| Test and invoke   | Draft tests, saved-code manual runs, public HTTP requests, and their different effects              |
+| Test and invoke   | Dashboard draft tests, saved-code manual runs, and their different effects                          |
 | Debug             | Execution history, logs, errors, and common configuration problems                                  |
 | Configure         | Text/Secret variables, shared-module bindings, cron expressions, and workspace timezone             |
 | Maintain          | Revision comparison and rollback, pause/resume, and deletion                                        |
 
-Before operating on an instance, the skill instructs the agent to read that instance's `/open/_document` and confirm exported operations, paths, and request schemas. The live document takes precedence over bundled API examples. If discovery fails, the agent reports the problem instead of guessing management API requests.
-
-The skill focuses on operational rules that a schema alone cannot supply: preserving active/cron settings, retaining Secrets during replacement updates, and understanding rollback scope. For example, CLI deployment activates a Worker and can disable its existing schedule; a draft test isolates KV but can still call real external services. When an operation is absent from OpenAPI, the agent uses supported dashboard actions or separately verified tRPC calls.
+Use the signed-in dashboard for code changes, execution, and schedule management. The CLI supports local projects and downloads. Before using the management API for inspection or deletion, the skill checks `/open/_document` for the target instance's supported operations. The skill also covers preserving configuration and the scope of revision rollbacks. Draft tests isolate KV and omit saved Secrets but can still call public services.
 
 ## Example requests
 
 ```text
-Use tianji-worker to create a Worker that validates an incoming webhook and
+Use tianji-worker to create a Worker that validates a dashboard payload and
 forwards its message using a Secret named API_TOKEN. Give me valid and invalid
 test payloads. Save the code locally for review.
 ```
@@ -66,7 +64,7 @@ Provide the target server and workspace through your existing configuration. Kee
 
 ## Source and maintenance
 
-The source lives in [`skills/tianji-worker`](https://github.com/msgbyte/tianji/tree/master/skills/tianji-worker). The website build refreshes the bundled runtime reference from the Worker documentation and rebuilds the download. Operations not exported to OpenAPI, including their tRPC inputs, require separate maintenance against the matching server and dashboard code; `/open/_document` does not synchronize them. CLI and runtime behavior also remain part of the maintained reference. To rebuild the download locally:
+The source lives in [`skills/tianji-worker`](https://github.com/msgbyte/tianji/tree/master/skills/tianji-worker). The website build refreshes the bundled runtime reference from the Worker documentation and rebuilds the download. Run the following command to rebuild it locally.
 
 ```bash
 pnpm --dir website build:worker-skill

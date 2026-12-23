@@ -32,7 +32,7 @@ If `JWT_SECRET` is empty or set to `replace-me-with-a-random-string`, Tianji gen
 | Variable | Description | Default | Example |
 | --- | --- | --- | --- |
 | `CACHE_MEMORY_ONLY` | Use memory-only caching | `false` | `true` |
-| `REDIS_URL` | Redis connection URL for caching and shared authentication rate limits | - | `redis://localhost:6379` |
+| `REDIS_URL` | Redis connection URL for caching, authentication limits, and Worker test limits | - | `redis://localhost:6379` |
 
 ### Authentication rate limits
 
@@ -50,7 +50,11 @@ Exceeding a limit returns `429 Too Many Requests` with the remaining wait in the
 
 Without `REDIS_URL`, these limits are disabled. `CACHE_MEMORY_ONLY` does not disable rate limiting when `REDIS_URL` is set. If configured Redis is unavailable, protected operations return `503 Service Unavailable` instead of bypassing the limits.
 
-By default, rate limits use the socket's remote IP and ignore forwarded headers. Behind a reverse proxy, set `CLIENT_IP_HEADER` to a header containing one client IP, such as `x-real-ip` or `cf-connecting-ip`. The proxy **must overwrite this header**, and direct access to Tianji must be restricted to trusted proxies. Missing or invalid header values fall back to the socket IP. Without this configuration, users behind the same proxy share its quota. IP addresses are hashed in Redis keys; no passwords, tokens, or email addresses are stored by the limiter.
+By default, authentication rate limits use the socket's remote IP and ignore forwarded headers. Behind a reverse proxy, set `CLIENT_IP_HEADER` to a header containing one client IP, such as `x-real-ip` or `cf-connecting-ip`. The proxy **must overwrite this header**, and direct access to Tianji must be restricted to trusted proxies. Missing or invalid header values fall back to the socket IP. Without this configuration, users behind the same proxy share its quota. IP addresses are hashed in Redis keys. The limiter stores no passwords, tokens, or email addresses.
+
+### Worker test limits
+
+[Worker test limits](../worker/getting-started.md#test-before-saving) apply per user and workspace independently of `DISABLE_AUTH_RATE`. Without `REDIS_URL`, each server process enforces its own limits. Set the same `REDIS_URL` on all replicas to share the limits. If configured Redis is unavailable, new Worker tests fail with `503 Service Unavailable`.
 
 ## Authentication
 

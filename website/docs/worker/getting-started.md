@@ -6,7 +6,7 @@ description: Create, test, configure, schedule, and deploy your first Tianji Wor
 
 # Worker Getting Started
 
-Tianji Worker lets you run small functions without maintaining a separate service. A worker can receive HTTP requests, run on a schedule, call external APIs, read environment variables, and store short-lived data.
+Tianji Worker lets you run small functions from the signed-in dashboard or on a schedule. A worker can call external APIs, read environment variables, and store short-lived data.
 
 This guide walks you through creating and publishing your first worker in the Tianji dashboard. If you want an AI coding agent to generate the source code, see the [Worker Agent Reference](./agent-reference.md).
 
@@ -47,7 +47,7 @@ Output: <the expected result>
 Return the Worker source code and example test payloads. Do not deploy it.
 ```
 
-For example, you can replace `Purpose` with “receive a GitHub webhook and forward a short message to my team webhook,” then list the required payload fields and environment-variable names.
+For example, replace `Purpose` with “check our public status endpoint every hour and send failures to the team webhook,” then list the required environment-variable names.
 
 ### If your Agent cannot open web pages
 
@@ -90,13 +90,19 @@ export default {
 Every worker exports a `fetch` method. Tianji calls it with:
 
 - `payload`: input values sent to the worker.
-- `context`: information about the trigger, request, and configured environment variables.
+- `context` describes the trigger and configured environment variables.
 
 The value returned by `fetch` becomes the worker result.
 
 ## Test before saving
 
-Use the editor's **Test** action with this payload:
+Sign in to the dashboard to test code. API keys cannot start tests. Only workspace owners and admins can test new code or change code, module bindings, or environment variables for a test. A member with write access or the Worker's owner can test an unchanged Worker if it has no Secret variables.
+
+Tests use isolated KV and never load saved Secrets. They use saved Text values unless you supply a replacement set of variables for the test. Supply temporary test credentials if needed. Public HTTP(S) requests can still have real effects. Tests block private networks, cluster service addresses, cloud metadata, redirects, and proxy overrides even when `ALLOW_PRIVATE_NETWORK_REQUESTS=true`.
+
+Each test has a 30-second deadline and allows up to 10 requests with a 1 MiB limit per request body and response body. The sandbox CPU timeout still applies. A user can start 10 tests per rolling minute and run one at a time across workspaces. Each workspace allows 30 starts per rolling minute and three concurrent tests. Tests appear in the workspace audit log and stay out of the saved Worker's execution history.
+
+To test with a payload, open the advanced editor, enter `name` and `Tianji` in the preview fields, and choose **Test with Current Code**. This sends the following payload.
 
 ```json
 {
@@ -116,32 +122,11 @@ The result should look similar to:
 
 Use `console.log`, `console.warn`, or `console.error` while debugging. Tianji displays these messages in the execution details.
 
-## Call a worker over HTTP
+## Run saved code
 
-Save the worker, keep it **Active**, and make sure it is **Public**. Its endpoint is:
+Open an active Worker and choose **Execute**, or fill in **Payload** and choose **Execute Preview**. Preview values are strings. Both actions use the saved code and environment, can call real services, and add an entry to **Executions**. Replay also runs the current saved code.
 
-```text
-https://<your-tianji-host>/api/worker/<workspace-id>/<worker-id>
-```
-
-You can pass values as query parameters:
-
-```bash
-curl 'https://<your-tianji-host>/api/worker/<workspace-id>/<worker-id>?name=Tianji'
-```
-
-Or send a JSON request body:
-
-```bash
-curl --request POST \
-  --header 'Content-Type: application/json' \
-  --data '{"name":"Tianji"}' \
-  'https://<your-tianji-host>/api/worker/<workspace-id>/<worker-id>'
-```
-
-The endpoint accepts any HTTP method. Query parameters and request-body fields are merged into `payload`; body fields take precedence when the same key appears in both places.
-
-A public worker can be called by anyone who has its URL and does not require a Tianji API key. Validate all input and never return credentials. Private workers cannot be called through the public endpoint, but you can test them from the authenticated dashboard.
+The public `/api/worker` route has been removed for all Workers. Use a signed-in dashboard session to test, run, save, activate, deactivate, or roll back code. API keys, Bearer tokens, CLI deployment and direct OpenAPI calls cannot perform these operations. Existing schedules continue to run.
 
 ## Handle different triggers
 
@@ -149,27 +134,9 @@ A public worker can be called by anyone who has its URL and does not require a T
 
 | Type | When it is used |
 | --- | --- |
-| `http` | The public HTTP endpoint called the worker |
 | `cron` | A configured schedule triggered the worker |
 | `manual` | A user ran the saved worker from Tianji |
 | `test` | A user tested code in the editor |
-
-For HTTP calls, `context.request` contains the request method, URL, and headers:
-
-```js
-export default {
-  async fetch(payload, context) {
-    if (context.type !== 'http') {
-      return { error: 'This worker accepts HTTP requests only' };
-    }
-
-    return {
-      method: context.request.method,
-      payload,
-    };
-  },
-};
-```
 
 ## Add environment variables and secrets
 
@@ -302,7 +269,7 @@ cd packages/cli
 pnpm link --global
 ```
 
-Then create and deploy a project from your projects directory:
+Create and build a project locally.
 
 ```bash
 tianji login
@@ -310,10 +277,9 @@ tianji worker init my-worker
 cd my-worker
 npm install
 npm run build
-tianji worker deploy
 ```
 
-`tianji login` asks for your Tianji server URL, workspace ID, and API key. The deploy command builds `src/index.ts`, uploads `dist/index.js`, and records the remote worker ID in `.tianjirc`.
+`tianji login` asks for your Tianji server URL, workspace ID, and API key. To publish, review `dist/index.js`, paste it into the dashboard editor, test it, and save your changes.
 
 To download an existing worker into an empty directory:
 
@@ -322,7 +288,7 @@ tianji worker pull <worker-id>
 npm install
 ```
 
-Pulling into an existing project does not replace `src/index.ts` unless you explicitly pass `--overwrite`. Configure environment variables, secrets, visibility, and cron in the dashboard. Do not put credentials in source code or `.tianjirc`.
+Pulling into an existing project does not replace `src/index.ts` unless you explicitly pass `--overwrite`. Configure environment variables, secrets, and cron in the dashboard. Do not put credentials in source code or `.tianjirc`.
 
 ## Troubleshooting
 
@@ -334,9 +300,9 @@ Set `ENABLE_FUNCTION_WORKER=true` on the Tianji server and restart it.
 
 Make sure the worker has a default export containing a `fetch` method, as shown in the first example.
 
-### `Worker is private`
+### The dashboard returns 403
 
-Private workers cannot run through the public HTTP endpoint. Test the worker from the authenticated dashboard, or make it public only when unauthenticated link access is intended.
+Check workspace permissions and sign in again if your session expired. Use HTTPS or localhost. Reverse proxies must preserve the original host, scheme, `Origin`, `Referer` and `Sec-Fetch-Site`. Browser policies that suppress the same-origin referring page or fetch metadata prevent code operations.
 
 ### TypeScript causes a syntax error in the dashboard
 
