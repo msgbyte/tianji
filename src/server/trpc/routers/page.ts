@@ -1,3 +1,4 @@
+import { TRPCError } from '@trpc/server';
 import {
   OpenApiMetaInfo,
   publicProcedure,
@@ -15,6 +16,7 @@ import {
   PageModelSchema,
 } from '../../prisma/zod/index.js';
 import { customDomainManager } from '../../model/page/manager.js';
+import { validateAndNormalizeCustomDomain } from '../../model/page/domain.js';
 import { invalidateStaticPageCache } from '../../router/staticPage.js';
 
 // Union type for page info
@@ -148,7 +150,7 @@ export const pageRouter = router({
         )
     )
     .output(PageInfoSchema)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const { workspaceId, slug, title, type } = input;
 
       // Check slug uniqueness across both tables
@@ -161,9 +163,15 @@ export const pageRouter = router({
         throw new Error('This slug has been existed');
       }
 
-      const domain = (input as any).domain;
+      const domain = validateAndNormalizeCustomDomain((input as any).domain, {
+        req: ctx.req,
+        origin: ctx.origin,
+      });
       if (domain && !(await customDomainManager.checkDomain(domain))) {
-        throw new Error('This domain has been used');
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'This domain has been used',
+        });
       }
 
       if (type === 'status') {
@@ -241,8 +249,15 @@ export const pageRouter = router({
       })
     )
     .output(PageInfoSchema)
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const { id, workspaceId, slug, domain } = input;
+      const hasDomainInput = domain !== undefined;
+      const normalizedDomain = hasDomainInput
+        ? validateAndNormalizeCustomDomain(domain, {
+            req: ctx.req,
+            origin: ctx.origin,
+          })
+        : undefined;
 
       // Try to find in MonitorStatusPage first
       const statusPage = await prisma.monitorStatusPage.findUnique({
@@ -264,8 +279,14 @@ export const pageRouter = router({
           }
         }
 
-        if (domain && !(await customDomainManager.checkDomain(domain, id))) {
-          throw new Error('This domain has been used by others');
+        if (
+          normalizedDomain &&
+          !(await customDomainManager.checkDomain(normalizedDomain, id))
+        ) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: 'This domain has been used by others',
+          });
         }
 
         const { title, description, body, monitorList } = input;
@@ -277,7 +298,7 @@ export const pageRouter = router({
             description,
             body,
             monitorList,
-            domain: domain || null,
+            ...(hasDomainInput ? { domain: normalizedDomain } : {}),
           },
         });
 
@@ -288,6 +309,8 @@ export const pageRouter = router({
             slug: updated.slug,
             type: 'status',
           });
+        } else if (hasDomainInput) {
+          customDomainManager.removePageDomain(updated.id);
         }
 
         return { ...updated, type: 'status' as const };
@@ -313,8 +336,14 @@ export const pageRouter = router({
           }
         }
 
-        if (domain && !(await customDomainManager.checkDomain(domain, id))) {
-          throw new Error('This domain has been used by others');
+        if (
+          normalizedDomain &&
+          !(await customDomainManager.checkDomain(normalizedDomain, id))
+        ) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: 'This domain has been used by others',
+          });
         }
 
         const { title, description, payload } = input;
@@ -324,7 +353,7 @@ export const pageRouter = router({
             slug,
             title,
             description,
-            domain: domain || null,
+            ...(hasDomainInput ? { domain: normalizedDomain } : {}),
             payload,
           },
         });
@@ -336,6 +365,8 @@ export const pageRouter = router({
             slug: updated.slug,
             type: 'static',
           });
+        } else if (hasDomainInput) {
+          customDomainManager.removePageDomain(updated.id);
         }
 
         await invalidateStaticPageCache(updated.slug);
@@ -375,6 +406,7 @@ export const pageRouter = router({
         const deleted = await prisma.monitorStatusPage.delete({
           where: { id, workspaceId },
         });
+        customDomainManager.removePageDomain(deleted.id);
         return { ...deleted, type: 'status' as const };
       }
 
@@ -387,6 +419,7 @@ export const pageRouter = router({
         const deleted = await prisma.page.delete({
           where: { id, workspaceId },
         });
+        customDomainManager.removePageDomain(deleted.id);
         await invalidateStaticPageCache(staticPage.slug);
         return { ...deleted, type: 'static' as const };
       }

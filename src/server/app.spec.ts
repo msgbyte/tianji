@@ -6,11 +6,15 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { app, shouldKeepRawBody } from './app.js';
 import { prisma } from './model/_client.js';
+import { customDomainManager } from './model/page/manager.js';
+import { STATIC_PAGE_CSP, invalidateStaticPageCache } from './router/staticPage.js';
+import { env } from './utils/env.js';
 import { logger } from './utils/logger.js';
 
 vi.mock('./model/_client.js', () => ({
   prisma: {
     aIGateway: { findUnique: vi.fn() },
+    page: { findUnique: vi.fn() },
     userApiKey: { findUnique: vi.fn(), update: vi.fn(async () => ({})) },
     workspacesOnUsers: { findFirst: vi.fn() },
   },
@@ -344,4 +348,131 @@ test('retains rawBody only for billing and ai routes', () => {
       url: '/api/ai-router/workspace/router/openai/v1/chat/completions',
     })
   ).toBe(false);
+});
+
+test('customDomain middleware skips primary PUBLIC_URL host and invalid hosts', async () => {
+  const originalPublicUrl = env.publicUrl;
+  env.publicUrl = 'https://app.tianji.example.com';
+
+  const sendFile = vi
+    .spyOn(express.response, 'sendFile')
+    .mockImplementation(function (this: express.Response) {
+      this.type('html').send('<html>SPA</html>');
+      return this;
+    });
+
+  vi.mocked(customDomainManager.findPageDomain).mockReturnValue({
+    workspaceId: 'ws-1',
+    pageId: 'page-hijack',
+    slug: 'evil-static',
+    type: 'static',
+  });
+
+  try {
+    for (const host of [
+      'app.tianji.example.com',
+      'APP.TIANJI.EXAMPLE.COM.',
+      'localhost:12345',
+      '127.0.0.1:12345',
+    ]) {
+      vi.mocked(customDomainManager.findPageDomain).mockClear();
+      const result = await request(app)
+        .get('/dashboard')
+        .set('Host', host)
+        .set('Accept', 'text/html');
+
+      expect(result.status).toBe(200);
+      expect(result.text).toBe('<html>SPA</html>');
+      expect(result.headers['content-security-policy']).toBeUndefined();
+      expect(customDomainManager.findPageDomain).not.toHaveBeenCalled();
+    }
+    expect(sendFile).toHaveBeenCalled();
+  } finally {
+    env.publicUrl = originalPublicUrl;
+    vi.mocked(customDomainManager.findPageDomain).mockReset();
+  }
+});
+
+test('customDomain middleware isolates static pages with CSP sandbox and preserves status pages', async () => {
+  const originalPublicUrl = env.publicUrl;
+  env.publicUrl = 'https://app.tianji.example.com';
+
+  try {
+    await invalidateStaticPageCache('custom-landing');
+    vi.mocked(prisma.page.findUnique).mockResolvedValue({
+      id: 'page-static',
+      slug: 'custom-landing',
+      type: 'static',
+      payload: { html: '<html><body><script>alert(1)</script>Hola</body></html>' },
+    } as any);
+    vi.mocked(customDomainManager.findPageDomain).mockReturnValue({
+      workspaceId: 'ws-1',
+      pageId: 'page-static',
+      slug: 'custom-landing',
+      type: 'static',
+    });
+
+    const staticRes = await request(app)
+      .get('/')
+      .set('Host', 'docs.customer.example.com')
+      .set('Accept', 'text/html');
+
+    expect(staticRes.status).toBe(200);
+    expect(staticRes.text).toContain('Hola');
+    expect(staticRes.headers['content-security-policy']).toBe(STATIC_PAGE_CSP);
+    expect(staticRes.headers['content-security-policy']).toContain('sandbox');
+    expect(staticRes.headers['content-security-policy']).not.toContain(
+      'allow-same-origin'
+    );
+    expect(staticRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(staticRes.headers['referrer-policy']).toBe('no-referrer');
+
+    vi.mocked(customDomainManager.findPageDomain).mockReturnValue({
+      workspaceId: 'ws-1',
+      pageId: 'page-status',
+      slug: 'service-status',
+      type: 'status',
+    });
+
+    const statusRes = await request(app)
+      .get('/')
+      .set('Host', 'status.customer.example.com')
+      .set('Accept', 'text/html');
+
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.text).toContain('/status/service-status');
+    expect(statusRes.headers['content-security-policy']).toBeUndefined();
+  } finally {
+    env.publicUrl = originalPublicUrl;
+    vi.mocked(customDomainManager.findPageDomain).mockReset();
+    await invalidateStaticPageCache('custom-landing');
+  }
+});
+
+test('GET /p/:slug applies static page CSP sandbox headers', async () => {
+  await invalidateStaticPageCache('direct-static');
+  vi.mocked(prisma.page.findUnique).mockResolvedValue({
+    id: 'page-direct',
+    slug: 'direct-static',
+    type: 'static',
+    payload: { html: '<h1>Static Page</h1>' },
+  } as any);
+
+  try {
+    const res = await request(app)
+      .get('/p/direct-static')
+      .set('Accept', 'text/html');
+
+    expect(res.status).toBe(200);
+    expect(res.text).toBe('<h1>Static Page</h1>');
+    expect(res.headers['content-security-policy']).toBe(STATIC_PAGE_CSP);
+    expect(res.headers['content-security-policy']).toContain('sandbox');
+    expect(res.headers['content-security-policy']).not.toContain(
+      'allow-same-origin'
+    );
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['referrer-policy']).toBe('no-referrer');
+  } finally {
+    await invalidateStaticPageCache('direct-static');
+  }
 });

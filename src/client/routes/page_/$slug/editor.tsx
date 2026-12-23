@@ -40,6 +40,96 @@ export const Route = createFileRoute('/page/$slug/editor')({
 
 type LayoutMode = 'split' | 'tabs';
 
+const ELEMENT_SELECTOR_BRIDGE_SCRIPT = `<script data-tianji-element-selector="true">(function(){
+  var enabled = false;
+  var hovered = null;
+  var styleId = 'element-selector-style';
+  function ensureStyle() {
+    if (document.getElementById(styleId)) return;
+    var style = document.createElement('style');
+    style.id = styleId;
+    style.textContent = '.tianji-element-hover{outline:2px solid #3b82f6 !important;outline-offset:2px !important;cursor:pointer !important;background-color:rgba(59,130,246,0.1) !important;}';
+    (document.head || document.documentElement).appendChild(style);
+  }
+  function clearHover() {
+    if (hovered) {
+      hovered.classList.remove('tianji-element-hover');
+      hovered = null;
+    }
+  }
+  function onMouseOver(e) {
+    if (!enabled) return;
+    var target = e.target;
+    if (!target || target.nodeType !== 1) return;
+    e.stopPropagation();
+    if (hovered && hovered !== target) {
+      hovered.classList.remove('tianji-element-hover');
+    }
+    target.classList.add('tianji-element-hover');
+    hovered = target;
+    window.parent.postMessage({
+      type: 'tianji:element-hover',
+      lineStart: target.getAttribute('data-line-start') || '',
+      lineEnd: target.getAttribute('data-line-end') || ''
+    }, '*');
+  }
+  function onMouseOut(e) {
+    if (!enabled) return;
+    var target = e.target;
+    if (target && target.nodeType === 1) {
+      target.classList.remove('tianji-element-hover');
+    }
+    window.parent.postMessage({ type: 'tianji:element-out' }, '*');
+  }
+  function onClick(e) {
+    if (!enabled) return;
+    var target = e.target;
+    if (!target || target.nodeType !== 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    target.classList.remove('tianji-element-hover');
+    var className = typeof target.className === 'string'
+      ? target.className.replace('tianji-element-hover', '').trim()
+      : '';
+    window.parent.postMessage({
+      type: 'tianji:element-select',
+      element: {
+        tagName: String(target.tagName || ''),
+        className: className,
+        id: String(target.id || ''),
+        lineStart: target.getAttribute('data-line-start') || '',
+        lineEnd: target.getAttribute('data-line-end') || '',
+        textContent: String(target.textContent || '').substring(0, 100),
+        outerHTML: String(target.outerHTML || '').substring(0, 300)
+      }
+    }, '*');
+    enabled = false;
+    hovered = null;
+  }
+  window.addEventListener('message', function(e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== 'tianji:set-select-mode') return;
+    enabled = Boolean(e.data.enabled);
+    if (enabled) {
+      ensureStyle();
+    } else {
+      clearHover();
+    }
+  });
+  document.addEventListener('mouseover', onMouseOver, true);
+  document.addEventListener('mouseout', onMouseOut, true);
+  document.addEventListener('click', onClick, true);
+})();</script>`;
+
+function injectElementSelectorBridge(html: string): string {
+  if (/<\/body>/i.test(html)) {
+    return html.replace(
+      /<\/body>/i,
+      (match) => `${ELEMENT_SELECTOR_BRIDGE_SCRIPT}${match}`
+    );
+  }
+  return `${html}${ELEMENT_SELECTOR_BRIDGE_SCRIPT}`;
+}
+
 function PageComponent() {
   const workspaceId = useCurrentWorkspaceId();
   const { slug } = Route.useParams();
@@ -141,10 +231,10 @@ function PageComponent() {
     return result.join('\n');
   }, []);
 
-  // Use debounced value and inject line numbers for preview
+  // Use debounced value and inject line numbers and postMessage selector bridge for preview
   const debouncedHtmlCode = useDebounce(htmlCode, { wait: 500 });
   const processedHtmlCode = React.useMemo(() => {
-    return injectLineNumbers(debouncedHtmlCode);
+    return injectElementSelectorBridge(injectLineNumbers(debouncedHtmlCode));
   }, [debouncedHtmlCode, injectLineNumbers]);
 
   // Clear highlight when code changes
@@ -180,111 +270,75 @@ function PageComponent() {
     }
   });
 
-  // Handle element selection in iframe
+  const syncSelectMode = useEvent(() => {
+    iframeRef.current?.contentWindow?.postMessage(
+      {
+        type: 'tianji:set-select-mode',
+        enabled: isSelectMode,
+      },
+      '*'
+    );
+  });
+
   useEffect(() => {
-    const iframe = iframeRef.current;
-    if (!iframe || !isSelectMode) {
+    syncSelectMode();
+  }, [isSelectMode, processedHtmlCode, syncSelectMode]);
+
+  // Handle element selection from sandboxed opaque-origin iframe via postMessage
+  useEffect(() => {
+    if (!isSelectMode) {
       return;
     }
 
-    const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (!iframeDoc) {
-      return;
-    }
+    const handleMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) {
+        return;
+      }
 
-    // Inject styles for highlighting
-    const styleId = 'element-selector-style';
-    let styleEl = iframeDoc.getElementById(styleId) as HTMLStyleElement;
-    if (!styleEl) {
-      styleEl = iframeDoc.createElement('style');
-      styleEl.id = styleId;
-      styleEl.textContent = `
-        .tianji-element-hover {
-          outline: 2px solid #3b82f6 !important;
-          outline-offset: 2px !important;
-          cursor: pointer !important;
-          background-color: rgba(59, 130, 246, 0.1) !important;
+      const data = event.data;
+      if (!data || typeof data !== 'object') {
+        return;
+      }
+
+      if (data.type === 'tianji:element-hover') {
+        const startLine = Number.parseInt(String(data.lineStart ?? ''), 10);
+        const endLine = Number.parseInt(String(data.lineEnd ?? ''), 10);
+
+        if (
+          Number.isInteger(startLine) &&
+          Number.isInteger(endLine) &&
+          startLine > 0 &&
+          endLine >= startLine &&
+          editorRef.current
+        ) {
+          editorRef.current.highlightLines(startLine, endLine);
         }
-      `;
-      iframeDoc.head.appendChild(styleEl);
-    }
+      } else if (data.type === 'tianji:element-out') {
+        editorRef.current?.clearHighlight();
+      } else if (
+        data.type === 'tianji:element-select' &&
+        data.element &&
+        typeof data.element === 'object'
+      ) {
+        const element = data.element as Record<string, unknown>;
+        const elementInfo = {
+          tagName: String(element.tagName ?? '').slice(0, 64),
+          className: String(element.className ?? '').slice(0, 256),
+          id: String(element.id ?? '').slice(0, 128),
+          lineStart: String(element.lineStart ?? '').slice(0, 16),
+          lineEnd: String(element.lineEnd ?? '').slice(0, 16),
+          textContent: String(element.textContent ?? '').slice(0, 100),
+          outerHTML: String(element.outerHTML ?? '').slice(0, 300),
+        };
 
-    let hoveredElement: HTMLElement | null = null;
-
-    const handleMouseOver = (e: MouseEvent) => {
-      e.stopPropagation();
-      const target = e.target as HTMLElement;
-
-      // Remove previous highlight
-      if (hoveredElement && hoveredElement !== target) {
-        hoveredElement.classList.remove('tianji-element-hover');
-      }
-
-      // Add highlight to current element
-      target.classList.add('tianji-element-hover');
-      hoveredElement = target;
-
-      // Highlight corresponding code in editor using injected line numbers
-      const startLine = target.getAttribute('data-line-start');
-      const endLine = target.getAttribute('data-line-end');
-
-      if (startLine && endLine && editorRef.current) {
-        editorRef.current.highlightLines(
-          parseInt(startLine, 10),
-          parseInt(endLine, 10)
-        );
+        setSelectedElement(elementInfo);
+        setIsSelectMode(false);
       }
     };
 
-    const handleMouseOut = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      target.classList.remove('tianji-element-hover');
-
-      // Clear editor highlight
-      if (editorRef.current) {
-        editorRef.current.clearHighlight();
-      }
-    };
-
-    const handleClick = (e: MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const target = e.target as HTMLElement;
-
-      const elementInfo = {
-        tagName: target.tagName,
-        className: target.className.replace('tianji-element-hover', '').trim(),
-        id: target.id,
-        lineStart: target.getAttribute('data-line-start') || '',
-        lineEnd: target.getAttribute('data-line-end') || '',
-        textContent: target.textContent?.substring(0, 100) || '',
-        outerHTML: target.outerHTML.substring(0, 300),
-      };
-
-      // Save selected element info
-      setSelectedElement(elementInfo);
-
-      // Log element information
-      console.log('Selected Element:', elementInfo);
-
-      // Clean up and exit select mode
-      target.classList.remove('tianji-element-hover');
-      setIsSelectMode(false);
-    };
-
-    // Add event listeners to all elements
-    iframeDoc.body.addEventListener('mouseover', handleMouseOver, true);
-    iframeDoc.body.addEventListener('mouseout', handleMouseOut, true);
-    iframeDoc.body.addEventListener('click', handleClick, true);
-
-    // Cleanup
+    window.addEventListener('message', handleMessage);
     return () => {
-      if (hoveredElement) {
-        hoveredElement.classList.remove('tianji-element-hover');
-      }
-      iframeDoc.body.removeEventListener('mouseover', handleMouseOver, true);
-      iframeDoc.body.removeEventListener('mouseout', handleMouseOut, true);
-      iframeDoc.body.removeEventListener('click', handleClick, true);
+      window.removeEventListener('message', handleMessage);
     };
   }, [isSelectMode]);
 
@@ -317,6 +371,7 @@ function PageComponent() {
         ref={iframeRef}
         className="h-full w-full border-0 bg-white"
         srcDoc={processedHtmlCode}
+        onLoad={syncSelectMode}
       />
     </WebPreview>
   );

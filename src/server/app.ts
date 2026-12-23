@@ -21,6 +21,11 @@ import { monitorRouter } from './router/monitor.js';
 import { healthRouter } from './router/health.js';
 import path from 'path';
 import { customDomainManager } from './model/page/manager.js';
+import {
+  isAppPrimaryHostname,
+  isValidCustomDomain,
+  normalizeCustomDomain,
+} from './model/page/domain.js';
 import { ExpressAuth } from '@auth/express';
 import { authConfig } from './model/auth.js';
 import { prometheusApiVersion } from './middleware/prometheus/index.js';
@@ -157,22 +162,29 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'API endpoint not found.' });
 });
 
-// Custom domain: only for root path so /p/:slug and /status/:slug are not intercepted
+// Custom domain: skip primary instance host and invalid hostnames
 app.use('/*', async (req, res, next) => {
   if (req.method === 'GET' && req.accepts('html')) {
-    const customDomain = customDomainManager.findPageDomain(req.hostname);
-    if (customDomain) {
-      if (customDomain.type === 'static') {
-        const sent = await serveStaticPageBySlug(customDomain.slug, res);
-        if (sent) return;
-      } else {
-        const path = `/status/${customDomain.slug}`;
-        res
-          .status(200)
-          .send(
-            `<body style="padding: 0; margin: 0;"><iframe style="border:none; width: 100%; height: 100%;" title="" src="${path}" /></body>`
-          );
-        return;
+    const requestHostname = normalizeCustomDomain(req.hostname);
+    if (
+      requestHostname &&
+      isValidCustomDomain(requestHostname) &&
+      !isAppPrimaryHostname(requestHostname)
+    ) {
+      const customDomain = customDomainManager.findPageDomain(requestHostname);
+      if (customDomain) {
+        if (customDomain.type === 'static') {
+          const sent = await serveStaticPageBySlug(customDomain.slug, res);
+          if (sent) return;
+        } else {
+          const path = `/status/${encodeURIComponent(customDomain.slug)}`;
+          res
+            .status(200)
+            .send(
+              `<body style="padding: 0; margin: 0;"><iframe style="border:none; width: 100%; height: 100%;" title="" src="${path}" /></body>`
+            );
+          return;
+        }
       }
     }
   }

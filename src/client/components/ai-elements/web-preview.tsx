@@ -172,20 +172,41 @@ export const WebPreviewUrl = ({
   );
 };
 
+export const DEFAULT_WEB_PREVIEW_SANDBOX =
+  'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
+
 export type WebPreviewBodyProps = ComponentProps<'iframe'> & {
   loading?: ReactNode;
 };
 
 export const WebPreviewBody = forwardRef<HTMLIFrameElement, WebPreviewBodyProps>(
-  ({ className, loading, src, ...props }, ref) => {
+  (
+    {
+      className,
+      loading,
+      src,
+      sandbox,
+      referrerPolicy = 'no-referrer',
+      ...props
+    },
+    ref
+  ) => {
     const { url } = useWebPreview();
+    const resolvedSandbox =
+      sandbox === undefined
+        ? DEFAULT_WEB_PREVIEW_SANDBOX
+        : sandbox
+            .split(/\s+/)
+            .filter((token) => token && token !== 'allow-same-origin')
+            .join(' ');
 
     return (
       <div className="flex-1">
         <iframe
           ref={ref}
           className={cn('size-full', className)}
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
+          sandbox={resolvedSandbox}
+          referrerPolicy={referrerPolicy}
           src={(src ?? url) || undefined}
           title={t('Preview')}
           {...props}

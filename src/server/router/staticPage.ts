@@ -1,11 +1,29 @@
-import { Response } from 'express';
-import { Router } from 'express';
+import { Response, Router } from 'express';
 import { getCacheManager } from '../cache/index.js';
 import { prisma } from '../model/_client.js';
 
 const CACHE_KEY_PREFIX = 'static-page:';
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 min
 const CACHE_CONTROL = 'public, max-age=300'; // 5 min for client/CDN
+
+export const STATIC_PAGE_CSP =
+  "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; base-uri 'none'";
+
+/**
+ * Apply security headers that force static page HTML into an opaque origin
+ * (sandbox without allow-same-origin), isolating it from app cookies/storage.
+ */
+export function applyStaticPageSecurityHeaders(res: Response): void {
+  res.setHeader('Content-Security-Policy', STATIC_PAGE_CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+}
+
+export function sendStaticPageHtml(res: Response, html: string): void {
+  res.set('Cache-Control', CACHE_CONTROL);
+  applyStaticPageSecurityHeaders(res);
+  res.type('text/html').send(html);
+}
 
 /** Call when a static page is updated or deleted to invalidate cache. */
 export async function invalidateStaticPageCache(slug: string): Promise<void> {
@@ -21,8 +39,7 @@ export async function serveStaticPageBySlug(
   const cache = await getCacheManager();
   const cached = await cache.get(CACHE_KEY_PREFIX + slug);
   if (cached != null) {
-    res.set('Cache-Control', CACHE_CONTROL);
-    res.type('text/html').send(String(cached));
+    sendStaticPageHtml(res, String(cached));
     return true;
   }
   const page = await prisma.page.findUnique({ where: { slug } });
@@ -31,8 +48,7 @@ export async function serveStaticPageBySlug(
   }
   const html = (page.payload as { html?: string })?.html ?? '';
   await cache.set(CACHE_KEY_PREFIX + slug, html, CACHE_TTL_MS);
-  res.set('Cache-Control', CACHE_CONTROL);
-  res.type('text/html').send(html);
+  sendStaticPageHtml(res, html);
   return true;
 }
 
