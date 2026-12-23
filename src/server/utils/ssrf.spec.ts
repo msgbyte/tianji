@@ -1,7 +1,11 @@
+import axios from 'axios';
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   assertSafeIpAddress,
+  getSafeAxiosOptions,
   parseOutboundUrl,
   sanitizeAxiosRequestConfig,
   SsrfBlockedError,
@@ -121,12 +125,19 @@ describe('ssrf guard', () => {
 
     for (const dangerous of [
       { socketPath: '/var/run/docker.sock' },
+      { allowedSocketPaths: ['/var/run/docker.sock'] },
       { proxy: { host: '127.0.0.1', port: 8080 } },
       { httpAgent: {} },
       { httpsAgent: {} },
       { transport: {} },
       { adapter: async () => ({}) },
       { lookup: () => {} },
+      { allowAbsoluteUrls: false },
+      { allowAbsoluteUrls: true },
+      { beforeRedirect: () => {} },
+      { fetchOptions: {} },
+      { env: {} },
+      { httpVersion: 2 },
     ]) {
       await expect(
         sanitizeAxiosRequestConfig({
@@ -134,6 +145,145 @@ describe('ssrf guard', () => {
           ...(dangerous as any),
         })
       ).rejects.toThrow(SsrfBlockedError);
+    }
+
+    // Prototype-inherited forbidden options must also be rejected
+    const protoConfig = Object.assign(
+      Object.create({ allowAbsoluteUrls: false }),
+      {
+        baseURL: 'http://169.254.169.254/latest/meta-data/#',
+        url: 'http://1.1.1.1/',
+      }
+    );
+    await expect(sanitizeAxiosRequestConfig(protoConfig)).rejects.toThrow(
+      SsrfBlockedError
+    );
+  });
+
+  test('blocks allowAbsoluteUrls: false + baseURL SSRF bypasses and pins validated URL', async () => {
+    // Loopback baseURL + public absolute url + allowAbsoluteUrls: false
+    await expect(
+      sanitizeAxiosRequestConfig({
+        baseURL: 'http://127.0.0.1:12345/latest/meta-data/#',
+        url: 'http://1.1.1.1/',
+        allowAbsoluteUrls: false,
+      })
+    ).rejects.toThrow(SsrfBlockedError);
+
+    // Dot-segment traversal toward cloud metadata, both default and allowPrivate: true
+    for (const allowPrivate of [false, true]) {
+      await expect(
+        sanitizeAxiosRequestConfig(
+          {
+            baseURL: 'http://169.254.169.254',
+            url: 'http://1.1.1.1/../../../latest/meta-data/',
+            allowAbsoluteUrls: false,
+          },
+          { allowPrivate }
+        )
+      ).rejects.toThrow(SsrfBlockedError);
+    }
+
+    // IPv4-mapped IPv6 literals
+    await expect(
+      sanitizeAxiosRequestConfig({
+        url: 'http://[::ffff:127.0.0.1]/_prom/metrics',
+      })
+    ).rejects.toThrow(SsrfBlockedError);
+
+    await expect(
+      sanitizeAxiosRequestConfig(
+        {
+          url: 'http://[::ffff:169.254.169.254]/latest/meta-data/',
+        },
+        { allowPrivate: true }
+      )
+    ).rejects.toThrow(SsrfBlockedError);
+
+    await expect(
+      sanitizeAxiosRequestConfig({
+        baseURL: 'http://[::ffff:169.254.169.254]',
+        url: 'http://1.1.1.1/',
+        allowAbsoluteUrls: false,
+      })
+    ).rejects.toThrow(SsrfBlockedError);
+
+    // Valid relative URL with baseURL: pinned to resolved href, baseURL removed, allowAbsoluteUrls: true
+    const safeRelative = await sanitizeAxiosRequestConfig({
+      baseURL: 'http://1.1.1.1/api',
+      url: '/v1/status',
+    });
+
+    expect('baseURL' in safeRelative).toBe(false);
+    expect(safeRelative.baseURL).toBeUndefined();
+    expect(safeRelative.url).toBe('http://1.1.1.1/api/v1/status');
+    expect(safeRelative.allowAbsoluteUrls).toBe(true);
+    expect(safeRelative.maxRedirects).toBe(0);
+    expect(safeRelative.proxy).toBe(false);
+  });
+
+  test('safe agents block direct IP literal connections to loopback and cloud metadata at socket layer', async () => {
+    let hitCount = 0;
+    const server = http.createServer((_req, res) => {
+      hitCount += 1;
+      res.end('internal-secret');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      // Loopback IP literal blocked by default safe agent without opening a socket
+      await expect(
+        axios.request({
+          url: `http://127.0.0.1:${port}/_prom/metrics`,
+          ...getSafeAxiosOptions({ allowPrivate: false }),
+        })
+      ).rejects.toThrow(SsrfBlockedError);
+      expect(hitCount).toBe(0);
+
+      // IPv4-mapped IPv6 loopback literal blocked by default safe agent
+      await expect(
+        axios.request({
+          url: `http://[::ffff:127.0.0.1]:${port}/_prom/metrics`,
+          ...getSafeAxiosOptions({ allowPrivate: false }),
+        })
+      ).rejects.toThrow(SsrfBlockedError);
+      expect(hitCount).toBe(0);
+
+      // Cloud metadata IP literals (IPv4 and IPv4-mapped IPv6) remain blocked even when allowPrivate: true
+      await expect(
+        axios.request({
+          url: 'http://169.254.169.254/latest/meta-data/',
+          ...getSafeAxiosOptions({ allowPrivate: true }),
+        })
+      ).rejects.toThrow(SsrfBlockedError);
+
+      await expect(
+        axios.request({
+          url: 'http://[::ffff:169.254.169.254]/latest/meta-data/',
+          ...getSafeAxiosOptions({ allowPrivate: true }),
+        })
+      ).rejects.toThrow(SsrfBlockedError);
+
+      // HTTPS agent also enforces IP literal check before connecting
+      await expect(
+        axios.request({
+          url: `https://127.0.0.1:${port}/_prom/metrics`,
+          ...getSafeAxiosOptions({ allowPrivate: false }),
+        })
+      ).rejects.toThrow(SsrfBlockedError);
+      expect(hitCount).toBe(0);
+
+      // Loopback is still reachable when allowPrivate: true is explicitly opted in
+      const allowed = await axios.request({
+        url: `http://127.0.0.1:${port}/ok`,
+        ...getSafeAxiosOptions({ allowPrivate: true }),
+      });
+      expect(allowed.status).toBe(200);
+      expect(allowed.data).toBe('internal-secret');
+      expect(hitCount).toBe(1);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 

@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
+import type { Duplex } from 'node:stream';
 import axios, { type AxiosRequestConfig } from 'axios';
 import ipaddr from 'ipaddr.js';
 
@@ -31,12 +32,18 @@ const awsInternalIPv6 = ipaddr.IPv6.parseCIDR('fd00:ec2::/32');
 
 export const FORBIDDEN_AXIOS_CONFIG_KEYS = [
   'socketPath',
+  'allowedSocketPaths',
   'proxy',
   'httpAgent',
   'httpsAgent',
   'transport',
   'adapter',
   'lookup',
+  'allowAbsoluteUrls',
+  'beforeRedirect',
+  'fetchOptions',
+  'env',
+  'httpVersion',
 ] as const;
 
 export function isPrivateNetworkAllowed(): boolean {
@@ -224,11 +231,100 @@ export function createSafeLookup(policy?: OutboundUrlOptions): LookupFunction {
   };
 }
 
+function assertSafeConnectionTarget(
+  options: Record<string, unknown>,
+  policy: OutboundUrlOptions
+): void {
+  if (
+    options.socketPath ||
+    (typeof options.path === 'string' && options.path.length > 0)
+  ) {
+    throw new SsrfBlockedError('Request option "socketPath" is not allowed.');
+  }
+
+  const rawHost =
+    typeof options.host === 'string' && options.host.trim()
+      ? options.host
+      : typeof options.hostname === 'string' && options.hostname.trim()
+        ? options.hostname
+        : '';
+
+  if (!rawHost) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED);
+  }
+
+  const cleanHost = rawHost.trim().replace(/^\[|\]$/g, '');
+  const allowPrivate = resolveAllowPrivate(policy);
+
+  if (policy.blockCluster) {
+    assertOutsideCluster(cleanHost);
+  }
+
+  if (isIP(cleanHost)) {
+    assertSafeIpAddress(cleanHost, allowPrivate);
+  } else if (!allowPrivate && /(^|\.)localhost\.?$/i.test(cleanHost)) {
+    throw new SsrfBlockedError(PUBLIC_ADDRESS_REQUIRED);
+  }
+}
+
+type AgentCreateConnection = (
+  options: Record<string, unknown>,
+  callback?: (err: Error | null, stream: Duplex) => void
+) => Duplex;
+
+const baseHttpCreateConnection = (
+  http.Agent.prototype as unknown as { createConnection: AgentCreateConnection }
+).createConnection;
+const baseHttpsCreateConnection = (
+  https.Agent.prototype as unknown as {
+    createConnection: AgentCreateConnection;
+  }
+).createConnection;
+
 function createSafeAgents(policy: OutboundUrlOptions) {
-  const options = { keepAlive: true, lookup: createSafeLookup(policy) };
+  const safeLookup = createSafeLookup(policy);
+
+  // Node.js skips Agent lookup callbacks for IP literals (e.g. 127.0.0.1,
+  // 169.254.169.254, ::ffff:127.0.0.1), so validate the target host again
+  // right before opening a socket.
+  class SafeHttpAgent extends http.Agent {
+    createConnection(
+      options: http.ClientRequestArgs,
+      callback?: (err: Error | null, stream: Duplex) => void
+    ): Duplex {
+      assertSafeConnectionTarget(
+        options as unknown as Record<string, unknown>,
+        policy
+      );
+      return baseHttpCreateConnection.call(
+        this,
+        { ...(options as unknown as Record<string, unknown>), lookup: safeLookup },
+        callback
+      );
+    }
+  }
+
+  class SafeHttpsAgent extends https.Agent {
+    createConnection(
+      options: https.RequestOptions,
+      callback?: (err: Error | null, stream: Duplex) => void
+    ): Duplex {
+      assertSafeConnectionTarget(
+        options as unknown as Record<string, unknown>,
+        policy
+      );
+      return baseHttpsCreateConnection.call(
+        this,
+        { ...(options as unknown as Record<string, unknown>), lookup: safeLookup },
+        callback
+      );
+    }
+  }
+
+  const options = { keepAlive: true, lookup: safeLookup };
   return {
-    httpAgent: new http.Agent(options),
-    httpsAgent: new https.Agent(options),
+    httpAgent: new SafeHttpAgent(options),
+    httpsAgent: new SafeHttpsAgent(options),
   };
 }
 
@@ -299,21 +395,28 @@ export async function sanitizeAxiosRequestConfig(
     }
   }
 
-  const targetUrl = resolveAxiosTargetUrl(config);
+  // Copy own enumerable properties into a plain object once to prevent
+  // getter/prototype TOCTOU divergence between validation and execution.
+  const sanitized: AxiosRequestConfig = { ...config };
+  const sanitizedRecord = sanitized as Record<string, unknown>;
+  for (const key of FORBIDDEN_AXIOS_CONFIG_KEYS) {
+    if (sanitizedRecord[key] !== undefined) {
+      throw new SsrfBlockedError(`Request option "${key}" is not allowed.`);
+    }
+    delete sanitizedRecord[key];
+  }
+
+  const targetUrl = resolveAxiosTargetUrl(sanitized);
   const parsed = await validateOutboundUrl(targetUrl, options);
 
-  const sanitized: AxiosRequestConfig = { ...config };
-  if (options?.blockCluster) {
-    // Send the exact URL we validated, including when the input used baseURL.
-    sanitized.url = parsed.href;
-    delete sanitized.baseURL;
-  }
-  for (const key of FORBIDDEN_AXIOS_CONFIG_KEYS) {
-    delete (sanitized as Record<string, unknown>)[key];
-  }
+  // Always send the exact validated URL and strip baseURL so axios cannot
+  // re-combine baseURL + url differently (e.g. via allowAbsoluteUrls: false).
+  sanitized.url = parsed.href;
+  delete sanitized.baseURL;
 
   return {
     ...sanitized,
+    allowAbsoluteUrls: true,
     ...getSafeAxiosOptions(options),
   };
 }

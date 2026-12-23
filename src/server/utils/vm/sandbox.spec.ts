@@ -1,5 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import EventEmitter from 'node:events';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import ivm from 'isolated-vm';
 import { runCodeInIVM } from './index.js';
 import { canDirectExternalCopy } from './sandbox.js';
@@ -56,6 +58,59 @@ describe('isolated-vm', () => {
       `(async () => request({ url: 'https://example.com', proxy: { host: '127.0.0.1', port: 8080 } }))()`
     );
     expect(String(proxyResult.error)).toContain('proxy');
+  });
+
+  test('blocks allowAbsoluteUrls: false + baseURL SSRF bypass in sandbox request() without contacting internal services', async () => {
+    let internalHits = 0;
+    const server = http.createServer((_req, res) => {
+      internalHits += 1;
+      res.end('internal-metrics-secret');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const loopbackBypass = await runCodeInIVM(
+        `(async () => request({
+          baseURL: 'http://127.0.0.1:${port}',
+          url: 'http://1.1.1.1/../../../_prom/metrics',
+          allowAbsoluteUrls: false,
+        }))()`
+      );
+      expect(String(loopbackBypass.error)).toContain('allowAbsoluteUrls');
+      expect(internalHits).toBe(0);
+
+      const loopbackFragmentBypass = await runCodeInIVM(
+        `(async () => request({
+          baseURL: 'http://127.0.0.1:${port}/_prom/metrics#',
+          url: 'http://1.1.1.1/',
+          allowAbsoluteUrls: false,
+        }))()`
+      );
+      expect(String(loopbackFragmentBypass.error)).toContain(
+        'allowAbsoluteUrls'
+      );
+      expect(internalHits).toBe(0);
+
+      const metadataBypass = await runCodeInIVM(
+        `(async () => request({
+          baseURL: 'http://169.254.169.254',
+          url: 'http://1.1.1.1/../../../latest/meta-data/',
+          allowAbsoluteUrls: false,
+        }))()`
+      );
+      expect(String(metadataBypass.error)).toContain('allowAbsoluteUrls');
+
+      const ipv4MappedBypass = await runCodeInIVM(
+        `(async () => request({
+          url: 'http://[::ffff:127.0.0.1]:${port}/_prom/metrics',
+        }))()`
+      );
+      expect(String(ipv4MappedBypass.error)).toContain('public IP address');
+      expect(internalHits).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   test('identifies plain JSON values for direct ExternalCopy fast path', () => {
