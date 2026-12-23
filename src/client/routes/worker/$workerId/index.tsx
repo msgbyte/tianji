@@ -51,7 +51,7 @@ import {
 } from '@/components/ui/sheet';
 import { WorkerExecutionsTable } from '@/components/worker/WorkerExecutionsTable';
 import { WorkerExecutionDetail } from '@/components/worker/WorkerExecutionDetail';
-import { WorkerApiPreview } from '@/components/worker/WorkerApiPreview';
+import { WorkerExecutionPreview } from '@/components/worker/WorkerExecutionPreview';
 import { WorkerRevisionsSection } from '@/components/worker/WorkerRevisionsSection';
 
 const LazyWorkerStatsSection = React.lazy(
@@ -254,7 +254,7 @@ function PageComponent() {
                     Icon={LuPlay}
                     onClick={handleExecute}
                     loading={executeMutation.isPending}
-                    disabled={!worker.active}
+                    disabled={!worker.active || !hasWritePermission}
                   >
                     {t('Execute')}
                   </Button>
@@ -353,12 +353,13 @@ function PageComponent() {
               </Card>
 
               {!isPreviewCollapsed && (
-                <WorkerApiPreview
+                <WorkerExecutionPreview
+                  key={workerId}
                   workspaceId={workspaceId}
                   workerId={workerId}
                   isActive={worker.active}
-                  variant="card"
-                  className="flex flex-col"
+                  disabled={!hasWritePermission}
+                  onExecuted={refetchExecutions}
                 />
               )}
             </div>
@@ -460,7 +461,9 @@ function PageComponent() {
             <WorkerExecutionDetail
               vertical={true}
               execution={selectedExecution}
-              onReplay={handleReplay}
+              onReplay={
+                worker.active && hasWritePermission ? handleReplay : undefined
+              }
             />
           )}
         </SheetContent>

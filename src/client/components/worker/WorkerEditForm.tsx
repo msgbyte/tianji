@@ -31,10 +31,7 @@ import {
 } from 'react-icons/lu';
 import { trpc } from '@/api/trpc';
 import { defaultErrorHandler } from '@/api/trpc';
-import {
-  useCurrentWorkspaceId,
-  useHasAdminPermission,
-} from '@/store/user';
+import { useCurrentWorkspaceId, useHasAdminPermission } from '@/store/user';
 import { WorkerExecutionDetail } from '@/components/worker/WorkerExecutionDetail';
 import {
   Dialog,
@@ -57,9 +54,7 @@ import {
   migrateLegacyWorkerCode,
 } from './workerCodeMigration';
 import { UserSelect } from '@/components/UserSelect';
-import {
-  useWorkerSharedModuleTypes,
-} from './WorkerModuleResources';
+import { useWorkerSharedModuleTypes } from './WorkerModuleResources';
 
 const environmentVariableKeySchema = z
   .string()
@@ -68,21 +63,22 @@ const environmentVariableKeySchema = z
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Invalid environment variable key');
 
 const environmentVariableSchema: z.ZodType<WorkerEnvironmentVariableFormValue> =
-  z.discriminatedUnion('type', [
-    z.object({
-      id: z.string().optional(),
-      key: environmentVariableKeySchema,
-      type: z.literal('Text'),
-      value: z.string(),
-    }),
-    z.object({
-      id: z.string().optional(),
-      key: environmentVariableKeySchema,
-      type: z.literal('Secret'),
-      value: z.string().optional(),
-      hasValue: z.boolean().optional(),
-    }),
-  ])
+  z
+    .discriminatedUnion('type', [
+      z.object({
+        id: z.string().optional(),
+        key: environmentVariableKeySchema,
+        type: z.literal('Text'),
+        value: z.string(),
+      }),
+      z.object({
+        id: z.string().optional(),
+        key: environmentVariableKeySchema,
+        type: z.literal('Secret'),
+        value: z.string().optional(),
+        hasValue: z.boolean().optional(),
+      }),
+    ])
     .superRefine((value, ctx) => {
       if (
         value.type === 'Secret' &&
@@ -105,10 +101,10 @@ const formSchema = z
     active: z.boolean().default(true),
     enableCron: z.boolean().default(false),
     cronExpression: z.string().optional(),
-    visibility: z.enum(['Public', 'Private']).default('Public'),
     ownerId: z.cuid2().optional(),
-    environmentVariables: z.array(environmentVariableSchema).superRefine(
-      (items, ctx) => {
+    environmentVariables: z
+      .array(environmentVariableSchema)
+      .superRefine((items, ctx) => {
         const keys = new Set<string>();
         items.forEach((item, index) => {
           if (keys.has(item.key)) {
@@ -120,8 +116,7 @@ const formSchema = z
           }
           keys.add(item.key);
         });
-      }
-    ),
+      }),
   })
   .refine(
     (data) => {
@@ -171,7 +166,6 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
         active: true,
         enableCron: false,
         cronExpression: '',
-        visibility: 'Public' as const,
         environmentVariables: [],
         ...props.defaultValues,
       }),
@@ -324,6 +318,7 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
                             Icon={LuPlay}
                             onClick={handleTestCode}
                             loading={isTestLoading}
+                            disabled={!hasAdminPermission}
                           />
                           <Button
                             type="button"
@@ -410,33 +405,6 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
                   )}
                 />
               )}
-
-              <FormField
-                control={form.control}
-                name="visibility"
-                render={({ field }) => (
-                  <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-                    <div className="space-y-0.5">
-                      <FormLabel className="text-base">
-                        {t('Private Worker')}
-                      </FormLabel>
-                      <FormDescription>
-                        {t(
-                          'When enabled, this worker can only be accessed by workspace members. Public workers can be accessed by anyone with the link.'
-                        )}
-                      </FormDescription>
-                    </div>
-                    <FormControl>
-                      <Switch
-                        checked={field.value === 'Private'}
-                        onCheckedChange={(checked) =>
-                          field.onChange(checked ? 'Private' : 'Public')
-                        }
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
 
               <div className="flex flex-col space-y-4 rounded-lg border p-4">
                 <FormField
@@ -579,7 +547,6 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
                 )}
               </div>
             </CardContent>
-
           </Card>
 
           <WorkerEnvironmentVariablesField />

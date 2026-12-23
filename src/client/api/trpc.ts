@@ -28,6 +28,13 @@ const sensitiveOperationPaths = new Set([
   'aiGateway.testConnection',
   'worker.testCode',
   'worker.upsert',
+  'worker.execute',
+  'worker.rollbackToRevision',
+  'sharedModule.validate',
+  'sharedModule.publish',
+  'monitor.testCustomScript',
+  'monitor.upsert',
+  'insights.warehouse.query.execute',
 ]);
 
 function headers() {

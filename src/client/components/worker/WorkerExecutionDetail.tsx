@@ -21,7 +21,7 @@ interface WorkerExecutionDetailProps {
     duration?: number | null;
     memoryUsed?: number | null;
     cpuTime?: number | null;
-    createdAt: string;
+    createdAt?: string;
     requestPayload?: unknown;
     error?: string | null;
     responsePayload?: unknown;
@@ -80,9 +80,11 @@ export const WorkerExecutionDetail: React.FC<WorkerExecutionDetailProps> =
                 : '-'}
             </SheetDataSection>
 
-            <SheetDataSection label={t('Created At')}>
-              {dayjs(execution.createdAt).format('YYYY-MM-DD HH:mm:ss')}
-            </SheetDataSection>
+            {execution.createdAt && (
+              <SheetDataSection label={t('Created At')}>
+                {dayjs(execution.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+              </SheetDataSection>
+            )}
           </div>
 
           {execution.requestPayload !== null &&

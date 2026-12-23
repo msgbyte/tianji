@@ -102,7 +102,6 @@ function PageComponent() {
             active: worker.active,
             enableCron: worker.enableCron || false,
             cronExpression: worker.cronExpression || '',
-            visibility: worker.visibility || 'Public',
             ownerId: worker.ownerId ?? undefined,
             environmentVariables,
           }}

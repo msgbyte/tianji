@@ -4,6 +4,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import {
   useCurrentWorkspaceId,
+  useHasAdminPermission,
   useHasWritePermission,
   useUserInfo,
 } from '@/store/user';
@@ -14,7 +15,7 @@ import { PaginationControls } from '@/components/PaginationControls';
 import { CodeEditor } from '@/components/CodeEditor';
 import { WorkerExecutionsTable } from '@/components/worker/WorkerExecutionsTable';
 import { WorkerExecutionDetail } from '@/components/worker/WorkerExecutionDetail';
-import { WorkerApiPreview } from '@/components/worker/WorkerApiPreview';
+import { WorkerExecutionPreview } from '@/components/worker/WorkerExecutionPreview';
 import { NavigationBlocker } from '@/components/NavigationBlocker';
 import { AppRouterOutput, defaultErrorHandler, trpc } from '@/api/trpc';
 import { useEvent } from '@/hooks/useEvent';
@@ -68,6 +69,7 @@ function PageComponent() {
   const navigate = useNavigate();
   const trpcUtils = trpc.useUtils();
   const hasWritePermission = useHasWritePermission();
+  const hasAdminPermission = useHasAdminPermission();
   const userId = useUserInfo()?.id;
 
   const [currentPage, setCurrentPage] = useState(1);
@@ -108,9 +110,7 @@ function PageComponent() {
     onError: defaultErrorHandler,
   });
 
-  const testCodeMutation = trpc.worker.testCode.useMutation({
-    onError: defaultErrorHandler,
-  });
+  const testCodeMutation = trpc.worker.testCode.useMutation();
 
   useEffect(() => {
     if (!executionsData?.executions?.length) {
@@ -214,7 +214,7 @@ function PageComponent() {
   });
 
   const handleTestExecution = useEvent(
-    async (payload?: Record<string, any>) => {
+    async (payload: Record<string, string>) => {
       const result = await testCodeMutation.mutateAsync(
         buildWorkerTestCodeInput(
           { workerId },
@@ -374,13 +374,18 @@ function PageComponent() {
               </Allotment.Pane>
 
               <Allotment.Pane>
-                <WorkerApiPreview
+                <WorkerExecutionPreview
+                  key={workerId}
                   workspaceId={workspaceId}
                   workerId={workerId}
                   isActive={worker.active}
-                  disabled={isCodeDirty}
-                  onPreviewLoaded={handleLogRefresh}
-                  onTest={canEdit ? handleTestExecution : undefined}
+                  disabled={!hasWritePermission || isCodeDirty}
+                  onExecuted={handleLogRefresh}
+                  onTest={
+                    canEdit && (hasAdminPermission || !isCodeDirty)
+                      ? handleTestExecution
+                      : undefined
+                  }
                   variant="split"
                 />
               </Allotment.Pane>
@@ -408,7 +413,9 @@ function PageComponent() {
               <WorkerExecutionDetail
                 vertical={true}
                 execution={selectedExecution}
-                onReplay={handleReplay}
+                onReplay={
+                  worker.active && hasWritePermission ? handleReplay : undefined
+                }
               />
             ) : (
               <div className="text-muted-foreground flex flex-1 items-center justify-center text-center text-sm">

@@ -1,24 +1,23 @@
-import React, { useCallback } from 'react';
+import React from 'react';
 import { useTranslation } from '@i18next-toolkit/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LuX } from 'react-icons/lu';
-import qs from 'qs';
 import { useEvent } from '@/hooks/useEvent';
 
-export interface UrlParam {
+interface PayloadParam {
   key: string;
   value: string;
 }
 
-interface UrlParamsInputProps {
-  params: UrlParam[];
-  onChange: (params: UrlParam[]) => void;
+interface WorkerPayloadInputProps {
+  params: PayloadParam[];
+  onChange: (params: PayloadParam[]) => void;
   className?: string;
 }
 
-export const UrlParamsInput: React.FC<UrlParamsInputProps> = ({
+export const WorkerPayloadInput: React.FC<WorkerPayloadInputProps> = ({
   params,
   onChange,
   className = '',
@@ -37,36 +36,17 @@ export const UrlParamsInput: React.FC<UrlParamsInputProps> = ({
         i === index ? { ...param, [field]: value } : param
       );
 
-      // Check if we need to auto-add a new row
-      let shouldAddNewRow = false;
-
-      // Only auto-add if this is the last row and both key and value are filled
-      if (index === params.length - 1) {
-        const currentParam = newParams[index];
-        const isKeyField = field === 'key';
-        const otherField = isKeyField ? 'value' : 'key';
-
-        // Check if both fields are now filled
-        if (isKeyField && value.trim() !== '') {
-          // Only add new row if we're adding content (not deleting)
-          shouldAddNewRow = true;
-        }
+      if (index === params.length - 1 && field === 'key' && value.trim()) {
+        newParams.push({ key: '', value: '' });
       }
-
-      // Update params first
       onChange(newParams);
-
-      // Then add new row if needed
-      if (shouldAddNewRow) {
-        onChange([...newParams, { key: '', value: '' }]);
-      }
     }
   );
 
   return (
     <div className={`space-y-3 ${className}`}>
       <div className="flex items-center">
-        <Label className="text-sm font-medium">{t('URL Parameters')}</Label>
+        <Label className="text-sm font-medium">{t('Payload')}</Label>
       </div>
       <div className="max-h-[200px] space-y-2 overflow-y-auto p-0.5">
         {params.map((param, index) => (
@@ -96,31 +76,12 @@ export const UrlParamsInput: React.FC<UrlParamsInputProps> = ({
           </div>
         ))}
       </div>
-      <p className="text-muted-foreground text-xs">
-        {t('Add key-value pairs to append as query parameters')}
-      </p>
     </div>
   );
 };
 
-export function getQueryString(params: UrlParam[]): string {
-  const validParams = params.filter((p) => p.key.trim() && p.value.trim());
-  if (validParams.length === 0) return '';
-
-  // Convert array of {key, value} objects to a plain object
-  const queryObject = validParams.reduce(
-    (acc, param) => {
-      acc[param.key.trim()] = param.value.trim();
-      return acc;
-    },
-    {} as Record<string, string>
-  );
-
-  return qs.stringify(queryObject);
-}
-
-export function getPayloadFromParams(params: UrlParam[]): Record<string, any> {
-  const payload: Record<string, any> = {};
+export function getPayloadFromParams(params: PayloadParam[]) {
+  const payload: Record<string, string> = {};
 
   params.forEach((param) => {
     if (param.key && param.key.trim() !== '') {

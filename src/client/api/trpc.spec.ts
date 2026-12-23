@@ -33,6 +33,16 @@ describe('tRPC client logger', () => {
         }),
     },
     {
+      path: 'worker.execute',
+      secret: 'private-input',
+      execute: () =>
+        trpcClient.worker.execute.mutate({
+          workspaceId: 'workspace-a',
+          workerId: 'worker-a',
+          payload: { value: 'private-input' },
+        }),
+    },
+    {
       path: 'worker.testCode',
       secret: 'test-code-secret-value',
       execute: () =>

@@ -48,7 +48,6 @@ const mocks = vi.hoisted(() => ({
     active: true,
     enableCron: false,
     cronExpression: null,
-    visibility: 'Private' as const,
     createdAt: new Date('2026-08-15T00:00:00.000Z'),
     updatedAt: new Date('2026-08-15T00:00:00.000Z'),
   },
@@ -231,7 +230,6 @@ function createDefaultValues(
     active: true,
     enableCron: false,
     cronExpression: '',
-    visibility: 'Private',
     environmentVariables: [
       {
         id: 'env-text',
