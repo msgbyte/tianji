@@ -62,6 +62,13 @@ function createApp() {
   return app;
 }
 
+const browserHeaders = {
+  host: 'localhost',
+  origin: 'http://localhost',
+  referer: 'http://localhost/insights/warehouse/',
+  'sec-fetch-site': 'same-origin',
+};
+
 describe('POST /:workspaceId/chat (insights)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -91,12 +98,28 @@ describe('POST /:workspaceId/chat (insights)', () => {
     }
   );
 
+  test('blocks programmatic chart requests before any SQL tool is available', async () => {
+    mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.owner });
+    for (const headers of [
+      {},
+      { ...browserHeaders, authorization: 'Bearer sk_owner' },
+    ]) {
+      await request(createApp())
+        .post('/ws_a/chat')
+        .set(headers)
+        .send({ messages: [{ role: 'user', parts: [] }] })
+        .expect(403);
+    }
+    expect(mocks.createWarehouseAITools).not.toHaveBeenCalled();
+  });
+
   test('scopes warehouseDatabase lookup to workspaceId and rejects foreign database', async () => {
     mocks.getWorkspaceUser.mockResolvedValue({ role: ROLES.write });
     mocks.warehouseDatabaseFindFirst.mockResolvedValue(null);
 
     const response = await request(createApp())
       .post('/ws_a/chat')
+      .set(browserHeaders)
       .send({
         messages: [
           {
@@ -128,6 +151,7 @@ describe('POST /:workspaceId/chat (insights)', () => {
 
     const response = await request(createApp())
       .post('/ws_a/chat')
+      .set(browserHeaders)
       .send({
         messages: [
           {

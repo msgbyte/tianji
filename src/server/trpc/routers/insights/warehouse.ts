@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  requireDashboardSession,
   router,
   workspaceAdminProcedure,
   workspaceProcedure,
@@ -260,7 +261,8 @@ export const warehouseRouter = router({
           executionTime: z.number(),
         })
       )
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        requireDashboardSession(ctx, 'insights');
         const { databaseId, sql, workspaceId } = input;
         const startTime = Date.now();
 

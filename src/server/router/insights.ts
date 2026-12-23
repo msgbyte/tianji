@@ -8,6 +8,7 @@ import {
   createWarehouseAIStream,
 } from '../model/insights/warehouse/ai.js';
 import { auth } from '../middleware/authjs.js';
+import { isDashboardRequest } from '../middleware/dashboard.js';
 import { INIT_ADMIN_USER_ID } from '../utils/const.js';
 import { get, last } from 'lodash-es';
 import { getWarehouseScopes } from '../model/insights/warehouse/utils.js';
@@ -76,6 +77,13 @@ insightsRouter.post('/:workspaceId/chat', auth(), async (req, res) => {
     ![ROLES.owner, ROLES.admin, ROLES.write].includes(effectiveRole as ROLES)
   ) {
     res.status(403).end('Forbidden');
+    return;
+  }
+
+  // Only the chart tool can execute generated SQL. auth() uses the session
+  // when no Authorization header is present.
+  if (toolType === 'chart' && !isDashboardRequest(req, 'insights')) {
+    res.status(403).end('Use the signed-in Tianji dashboard to run queries.');
     return;
   }
 

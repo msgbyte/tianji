@@ -41,6 +41,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock('@auth/express', () => ({
+  getSession: async () => ({ user: { id: 'user-id', name: 'User' } }),
+}));
+
 vi.mock('../../../middleware/auth.js', () => ({
   jwtVerify: mocks.jwtVerify,
 }));
@@ -117,14 +121,24 @@ function matchesTenant(where: any, item: { id: string; workspaceId: string }) {
   );
 }
 
-async function createCaller() {
+async function createCaller(token = '') {
   const { warehouseRouter } = await import('./warehouse.js');
 
   return warehouseRouter.createCaller({
-    token: 'jwt-token',
+    token,
     timezone: 'utc',
     language: 'en',
-    req: {} as any,
+    req: {
+      method: 'POST',
+      baseUrl: '/trpc',
+      protocol: 'https',
+      headers: {
+        host: 'dashboard.example',
+        origin: 'https://dashboard.example',
+        referer: 'https://dashboard.example/insights/warehouse/db/query',
+        'sec-fetch-site': 'same-origin',
+      },
+    } as any,
     origin: '',
   });
 }
@@ -403,6 +417,19 @@ describe('warehouse table authorization', () => {
 });
 
 describe('warehouse query authorization', () => {
+  test('rejects a Bearer token before resolving a database', async () => {
+    const caller = await createCaller('login-jwt');
+    await expect(
+      caller.query.execute({
+        workspaceId: createId(),
+        databaseId: 'database-id',
+        sql: 'SELECT 1',
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(mocks.prisma.warehouseDatabase.findFirst).not.toHaveBeenCalled();
+    expect(mocks.getWarehouseConnection).not.toHaveBeenCalled();
+  });
+
   test('rejects a database that belongs to another workspace', async () => {
     const attackerWorkspaceId = createId();
     const victimWorkspaceId = createId();
