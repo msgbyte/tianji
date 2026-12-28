@@ -167,7 +167,7 @@ describe('warehouse database router lifecycle', () => {
     );
     const caller = await createCaller();
 
-    await caller.database.upsert({
+    const res = await caller.database.upsert({
       workspaceId,
       id: 'database-id',
       name: 'Warehouse',
@@ -175,12 +175,36 @@ describe('warehouse database router lifecycle', () => {
       dbDriver: 'mysql',
     });
 
+    expect(res).not.toHaveProperty('connectionUri');
     expect(mocks.pingWarehouse).toHaveBeenCalledWith(newUri, 'mysql');
     expect(mocks.disposeWarehouseConnection).toHaveBeenCalledWith(oldUri);
     expect(mocks.clearWarehouseTablesCache).toHaveBeenCalledWith(newUri);
     expect(mocks.upsertWarehouseTable).toHaveBeenCalledWith(
       'database-id',
       newUri
+    );
+  });
+
+  test('does not expose connectionUri when creating a database', async () => {
+    const workspaceId = createId();
+    const uri = 'mysql://secret-user:secret-pass@db.example.com:3306/analytics';
+    mocks.prisma.warehouseDatabase.create.mockResolvedValue(
+      database({ workspaceId, connectionUri: uri })
+    );
+    const caller = await createCaller();
+
+    const res = await caller.database.upsert({
+      workspaceId,
+      name: 'Warehouse',
+      connectionUri: uri,
+      dbDriver: 'mysql',
+    });
+
+    expect(res).not.toHaveProperty('connectionUri');
+    expect(mocks.prisma.warehouseDatabase.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.not.objectContaining({ connectionUri: true }),
+      })
     );
   });
 
@@ -195,19 +219,20 @@ describe('warehouse database router lifecycle', () => {
     );
     const caller = await createCaller();
 
-    await caller.database.upsert({
+    const res = await caller.database.upsert({
       workspaceId,
       id: 'database-id',
       name: 'Renamed',
       description: '',
     });
 
+    expect(res).not.toHaveProperty('connectionUri');
     expect(mocks.disposeWarehouseConnection).not.toHaveBeenCalled();
     expect(mocks.clearWarehouseTablesCache).not.toHaveBeenCalled();
     expect(mocks.upsertWarehouseTable).not.toHaveBeenCalled();
   });
 
-  test('disposes the deleted database connection URI', async () => {
+  test('disposes the deleted database connection URI without leaking connectionUri', async () => {
     const workspaceId = createId();
     const oldUri = 'mysql://old';
     mocks.prisma.warehouseDatabase.delete.mockResolvedValue(

@@ -7,7 +7,6 @@ import {
   workspaceWriteProcedure,
 } from '../../trpc.js';
 import { prisma } from '../../../model/_client.js';
-import { WarehouseDatebaseModelSchema } from '../../../prisma/zod/warehousedatebase.js';
 import { WarehouseDatabaseTableModelSchema } from '../../../prisma/zod/warehousedatabasetable.js';
 import {
   pingWarehouse,
@@ -23,35 +22,35 @@ import { prepareReadOnlySelectSql } from '../../../utils/sql.js';
 
 const warehouseDriverSchema = z.enum(['mysql', 'postgresql']);
 
+const warehouseDatabasePublicSelect = {
+  id: true,
+  workspaceId: true,
+  name: true,
+  description: true,
+  dbDriver: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+const warehouseDatabasePublicSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  name: z.string(),
+  description: z.string(),
+  dbDriver: z.string(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
 export const warehouseRouter = router({
   database: router({
     list: workspaceProcedure
-      .output(
-        z.array(
-          z.object({
-            id: z.string(),
-            workspaceId: z.string(),
-            name: z.string(),
-            description: z.string(),
-            dbDriver: z.string(),
-            createdAt: z.date(),
-            updatedAt: z.date(),
-          })
-        )
-      )
+      .output(z.array(warehouseDatabasePublicSchema))
       .query(async ({ input }) => {
         const items = await prisma.warehouseDatabase.findMany({
           where: { workspaceId: input.workspaceId },
           orderBy: { createdAt: 'desc' },
-          select: {
-            id: true,
-            workspaceId: true,
-            name: true,
-            description: true,
-            dbDriver: true,
-            createdAt: true,
-            updatedAt: true,
-          },
+          select: warehouseDatabasePublicSelect,
         });
         return items;
       }),
@@ -85,7 +84,7 @@ export const warehouseRouter = router({
           dbDriver: warehouseDriverSchema.optional().default('mysql'),
         })
       )
-      .output(WarehouseDatebaseModelSchema)
+      .output(warehouseDatabasePublicSchema)
       .mutation(async ({ input }) => {
         let previousConnectionUri: string | undefined;
         if (input.id) {
@@ -124,6 +123,7 @@ export const warehouseRouter = router({
           const res = await prisma.warehouseDatabase.update({
             where: { id: input.id, workspaceId: input.workspaceId },
             data,
+            select: warehouseDatabasePublicSelect,
           });
 
           if (typeof input.connectionUri === 'string') {
@@ -151,6 +151,7 @@ export const warehouseRouter = router({
               connectionUri: input.connectionUri,
               dbDriver: input.dbDriver ?? 'mysql',
             },
+            select: warehouseDatabasePublicSelect,
           });
 
           clearWarehouseTablesCache(input.connectionUri);
@@ -160,13 +161,18 @@ export const warehouseRouter = router({
       }),
     delete: workspaceAdminProcedure
       .input(z.object({ id: z.string() }))
-      .output(WarehouseDatebaseModelSchema)
+      .output(warehouseDatabasePublicSchema)
       .mutation(async ({ input }) => {
         const res = await prisma.warehouseDatabase.delete({
           where: { id: input.id, workspaceId: input.workspaceId },
+          select: {
+            ...warehouseDatabasePublicSelect,
+            connectionUri: true,
+          },
         });
         await disposeWarehouseConnection(res.connectionUri);
-        return res;
+        const { connectionUri: _connectionUri, ...publicDatabase } = res;
+        return publicDatabase;
       }),
   }),
   table: router({
