@@ -4,6 +4,7 @@ import compression from 'compression';
 import swaggerUI from 'swagger-ui-express';
 import morgan from 'morgan';
 import { websiteRouter } from './router/website.js';
+import { workerRouter } from './router/worker.js';
 import { applicationRouter } from './router/application.js';
 import { telemetryRouter } from './router/telemetry.js';
 import {
@@ -71,6 +72,8 @@ app.disable('x-powered-by');
 app.use(['/api/ai', '/api/ai-router'], admitAIGatewayRequest);
 // Stream image uploads before JSON parsing consumes the request body.
 app.use('/api/ai', aiGatewayImageRouter);
+// Apply the public Worker's smaller body limit before the global JSON parser.
+app.use('/api/worker', workerRouter);
 export function shouldKeepRawBody(req: Pick<express.Request, 'originalUrl' | 'url'>): boolean {
   const requestPath = (req.originalUrl || req.url).split('?', 1)[0].toLowerCase();
   return (

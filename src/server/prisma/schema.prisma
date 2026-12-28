@@ -1313,7 +1313,8 @@ model FunctionWorker {
   active         Boolean                  @default(true)
   enableCron     Boolean                  @default(false) // Enable cron scheduling
   cronExpression String? // Cron expression for scheduled execution
-  visibility     FunctionWorkerVisibility @default(Public)
+  visibility     FunctionWorkerVisibility @default(Private)
+  httpPublishedAt DateTime?                @db.Timestamptz(6)
   createdAt      DateTime                 @default(now()) @db.Timestamptz(6)
   updatedAt      DateTime                 @updatedAt @db.Timestamptz(6)
 

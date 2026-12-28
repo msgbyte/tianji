@@ -16,6 +16,7 @@ export const FunctionWorkerModelSchema = z.object({
   enableCron: z.boolean(),
   cronExpression: z.string().nullish(),
   visibility: z.nativeEnum(FunctionWorkerVisibility),
+  httpPublishedAt: z.date().nullish(),
   createdAt: z.date(),
   updatedAt: z.date(),
 })

@@ -3,7 +3,8 @@ import {
   buildSandbox,
   describeDisposedIsolateError,
   environmentScript,
-  startWorkerTestTimer,
+  startWorkerTimer,
+  type WorkerLimits,
 } from './sandbox.js';
 import { env } from '../env.js';
 import { runCodeInVM2 } from './sandbox-vm2.js';
@@ -63,7 +64,7 @@ export async function runCodeInVM(_code: string): Promise<VMExecutionResult> {
 export async function runCodeInIVM(
   _code: string,
   globals: Record<string, any> = {},
-  options: { requestPayloadBytes?: number; testDeadline?: number } = {}
+  options: { requestPayloadBytes?: number; limits?: WorkerLimits } = {}
 ): Promise<VMExecutionResult> {
   const start = Date.now();
   // const transformedCode = await transformTypescriptCode(_code);
@@ -79,7 +80,7 @@ export async function runCodeInIVM(
 ${sourceCode}`;
 
   const isolate = new ivm.Isolate({ memoryLimit: env.sandbox.memoryLimit });
-  const test = startWorkerTestTimer(isolate, options.testDeadline);
+  const timer = startWorkerTimer(isolate, options.limits);
   const logger: any[][] = [];
   const requestLog: string[] = [];
 
@@ -94,8 +95,8 @@ ${sourceCode}`;
 
     buildSandbox(context, {
       globals,
-      testSignal: test?.signal,
-      requestLog: test ? undefined : requestLog,
+      restrictedSignal: timer?.signal,
+      requestLog: timer ? undefined : requestLog,
       console: {
         log: (...args: any[]) => {
           logger.push(['log', Date.now(), ...args]);
@@ -116,7 +117,7 @@ ${sourceCode}`;
         timeout: env.sandbox.timeout,
       });
     } catch (e) {
-      if (!test) console.trace(e);
+      if (!timer) console.trace(e);
       err = e;
     }
 
@@ -126,7 +127,7 @@ ${sourceCode}`;
         logger,
         result: res,
         error:
-          test?.signal.reason ??
+          timer?.signal.reason ??
           describeDisposedIsolateError(
             err,
             requestLog,
@@ -148,7 +149,7 @@ ${sourceCode}`;
       memoryUsage,
     };
   } finally {
-    test?.close();
+    timer?.close();
     try {
       context?.release();
     } catch {}

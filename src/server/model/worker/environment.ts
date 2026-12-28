@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../_client.js';
 
@@ -129,9 +130,10 @@ export async function loadWorkerEnvironment(
 }
 
 export async function loadWorkerEnvironmentForExecution(
-  workerId: string
+  workerId: string,
+  db: Prisma.TransactionClient = prisma
 ): Promise<ResolvedWorkerEnvironment> {
-  const rows = await prisma.functionWorkerEnvironmentVariable.findMany({
+  const rows = await db.functionWorkerEnvironmentVariable.findMany({
     where: { workerId },
     select: { key: true, type: true, value: true },
   });

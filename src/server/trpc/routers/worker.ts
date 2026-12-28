@@ -9,12 +9,13 @@ import {
 import { prisma } from '../../model/_client.js';
 import { z } from 'zod';
 import {
-  FunctionWorkerModelSchema,
+  FunctionWorkerModelSchema as StoredWorkerSchema,
   FunctionWorkerRevisionModelSchema,
   FunctionWorkerExecutionModelSchema,
 } from '../../prisma/zod/index.js';
 import { createAuditLog } from '../../model/auditLog.js';
 import { execStoredWorker, execWorker } from '../../model/worker/index.js';
+import { withEffectiveVisibility } from '../../model/worker/visibility.js';
 import { WorkspaceAuditLogType } from '@prisma/client';
 import { env } from '../../utils/env.js';
 import { workerCronManager } from '../../model/worker/manager.js';
@@ -23,7 +24,7 @@ import { OpenApiMeta } from 'trpc-to-openapi';
 import { TRPCError } from '@trpc/server';
 import { isEqual } from 'lodash-es';
 import { getRateLimitIp } from '../../middleware/authRateLimit.js';
-import { acquireWorkerTest } from '../../middleware/workerTestLimit.js';
+import { acquireWorkerTest } from '../../middleware/workerLimit.js';
 import {
   toSafeWorkerEnvironmentVariable,
   resolveWorkerTestEnvironment,
@@ -45,6 +46,10 @@ const workerUserSchema = z.object({
   username: z.string(),
   nickname: z.string().nullable(),
   avatar: z.string().nullable(),
+});
+
+const FunctionWorkerModelSchema = StoredWorkerSchema.omit({
+  httpPublishedAt: true,
 });
 
 const FunctionWorkerWithMaintainersSchema = FunctionWorkerModelSchema.extend({
@@ -113,7 +118,7 @@ export const workerRouter = router({
         },
       });
 
-      return workers;
+      return workers.map(withEffectiveVisibility);
     }),
 
   // Get specific worker by id
@@ -145,7 +150,7 @@ export const workerRouter = router({
         },
       });
 
-      return worker;
+      return worker && withEffectiveVisibility(worker);
     }),
 
   getEnvironmentVariables: workspaceProcedure
@@ -183,7 +188,7 @@ export const workerRouter = router({
         name: z.string().min(1, 'Name is required'),
         description: z.string().optional(),
         code: z.string().min(1, 'Code is required'),
-        active: z.boolean().default(true),
+        visibility: StoredWorkerSchema.shape.visibility.optional(),
         enableCron: z.boolean().default(false),
         cronExpression: z.string().optional(),
         environmentVariables: workerEnvironmentVariablesInputSchema.optional(),
@@ -198,7 +203,6 @@ export const workerRouter = router({
         name,
         description,
         code,
-        active,
         enableCron,
         cronExpression,
         environmentVariables,
@@ -208,6 +212,13 @@ export const workerRouter = router({
       } = input;
 
       const hasAdminPermission = isWorkspaceAdmin(ctx.workspaceRole);
+      if (
+        input.visibility !== undefined &&
+        !hasAdminPermission &&
+        ctx.workspaceRole !== ROLES.write
+      ) {
+        throw new TRPCError({ code: 'FORBIDDEN' });
+      }
       let currentOwnerId: string | null = null;
       let currentModuleBindings: Array<{
         moduleId: string;
@@ -326,7 +337,7 @@ export const workerRouter = router({
         name,
         description,
         code,
-        active,
+        visibility: input.visibility,
         enableCron,
         cronExpression: cronExpression || null,
         environmentVariables,
@@ -339,10 +350,10 @@ export const workerRouter = router({
         relatedType: WorkspaceAuditLogType.FunctionWorker,
         content: `${
           id ? `Updated worker: ${name}` : `Created worker: ${name}`
-        }${formatModuleBindingAudit(currentModuleBindings, nextModuleBindings)} by ${ctx.user?.username}(${ctx.user?.id})`,
+        }${formatModuleBindingAudit(currentModuleBindings, nextModuleBindings)}${input.visibility ? ` (visibility: ${input.visibility})` : ''} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
-      return worker;
+      return withEffectiveVisibility(worker);
     }),
 
   // Delete worker
@@ -385,7 +396,7 @@ export const workerRouter = router({
         content: `Deleted worker: ${worker.name} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
-      return deletedWorker;
+      return withEffectiveVisibility(deletedWorker);
     }),
 
   // Toggle worker active status
@@ -401,10 +412,8 @@ export const workerRouter = router({
       const { workerId, active, workspaceId } = input;
 
       const worker = await prisma.functionWorker.findUnique({
-        where: {
-          id: workerId,
-          workspaceId,
-        },
+        where: { id: workerId, workspaceId },
+        select: { ownerId: true },
       });
 
       if (!worker) {
@@ -413,26 +422,20 @@ export const workerRouter = router({
 
       assertCanEditWorker(ctx.workspaceRole, ctx.user.id, worker.ownerId);
 
-      // Use workerCronManager.upsert to update both database and cron manager state
-      const updatedWorker = await workerCronManager.upsert({
-        id: workerId,
-        operatorId: ctx.user.id,
+      const updatedWorker = await workerCronManager.setActive(
         workspaceId,
-        name: worker.name,
-        description: worker.description ?? undefined,
-        code: worker.code,
-        active,
-        enableCron: worker.enableCron,
-        cronExpression: worker.cronExpression,
-      });
+        workerId,
+        active
+      );
 
       await createAuditLog({
         workspaceId,
         relatedId: workerId,
-        content: `${active ? 'Activated' : 'Deactivated'} worker: ${worker.name} by ${ctx.user?.username}(${ctx.user?.id})`,
+        relatedType: WorkspaceAuditLogType.FunctionWorker,
+        content: `${active ? 'Activated' : 'Deactivated'} worker: ${updatedWorker.name} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
-      return updatedWorker;
+      return withEffectiveVisibility(updatedWorker);
     }),
 
   // Execute worker
@@ -882,7 +885,6 @@ export const workerRouter = router({
         name: worker.name,
         description: worker.description ?? undefined,
         code: revision.code,
-        active: worker.active,
         enableCron: worker.enableCron,
         cronExpression: worker.cronExpression,
         moduleBindings,
@@ -895,7 +897,7 @@ export const workerRouter = router({
         content: `Rolled back worker: ${worker.name} to revision #${revision.revision} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
-      return updatedWorker;
+      return withEffectiveVisibility(updatedWorker);
     }),
 
   getRevisions: workspaceProcedure

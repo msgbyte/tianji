@@ -162,7 +162,6 @@ function PageComponent() {
       name: worker.name,
       description: worker.description ?? undefined,
       code,
-      active: worker.active,
       enableCron: worker.enableCron,
       cronExpression: worker.cronExpression ?? undefined,
     });

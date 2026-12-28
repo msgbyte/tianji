@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as rateLimit from './authRateLimit.js';
-import { acquireWorkerTest } from './workerTestLimit.js';
+import { acquireWorkerHttp, acquireWorkerTest } from './workerLimit.js';
 
 const cache = vi.hoisted(() => ({ redisUrl: undefined as string | undefined }));
 vi.mock('../utils/env.js', () => ({ env: { cache } }));
@@ -15,6 +15,48 @@ afterEach(() => {
   vi.advanceTimersByTime(60_000);
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe('Worker HTTP admission', () => {
+  test('isolates IP budgets by workspace and keeps dashboard tests independent', async () => {
+    const ip = '192.0.2.1';
+    for (let i = 0; i < 60; i++) {
+      const release = await acquireWorkerHttp(ip, 'one', String(i));
+      await release();
+    }
+    await expect(acquireWorkerHttp(ip, 'one', 'denied')).rejects.toMatchObject({
+      code: 'TOO_MANY_REQUESTS',
+    });
+    const other = await acquireWorkerHttp(ip, 'two', 'other');
+    const dashboard = await acquireWorkerTest('user', 'one', 'dashboard');
+    await other();
+    await dashboard();
+    vi.advanceTimersByTime(60_000);
+    const next = await acquireWorkerHttp(ip, 'one', 'next');
+    await next();
+  });
+
+  test('limits concurrent HTTP runs across IPs and frees completed slots', async () => {
+    const releases = await Promise.all(
+      Array.from({ length: 15 }, (_, i) =>
+        acquireWorkerHttp(`192.0.2.${i % 3}`, 'shared', String(i))
+      )
+    );
+    await expect(
+      acquireWorkerHttp('192.0.2.4', 'shared', 'full')
+    ).rejects.toMatchObject({
+      code: 'TOO_MANY_REQUESTS',
+    });
+    await releases.shift()!();
+    await expect(
+      acquireWorkerHttp('192.0.2.1', 'shared', 'busy')
+    ).rejects.toMatchObject({
+      code: 'TOO_MANY_REQUESTS',
+    });
+    const next = await acquireWorkerHttp('192.0.2.4', 'shared', 'next');
+    await next();
+    await Promise.all(releases.map((release) => release()));
+  });
 });
 
 describe('Worker test admission', () => {

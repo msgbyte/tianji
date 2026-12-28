@@ -122,7 +122,6 @@ const upsertInput = {
   name: 'Worker A',
   description: undefined,
   code: updatedWorker.code,
-  active: true,
   enableCron: true,
   cronExpression: updatedWorker.cronExpression,
 };
@@ -372,6 +371,8 @@ describe('WorkerCronManager lifecycle synchronization', () => {
     expect(mocks.prisma.functionWorker.create).toHaveBeenCalledWith({
       data: {
         ...upsertInput,
+        visibility: 'Private',
+        httpPublishedAt: null,
         revision: 1,
         creatorId: 'user-a',
         ownerId: 'user-b',
@@ -393,6 +394,54 @@ describe('WorkerCronManager lifecycle synchronization', () => {
     expect(manager.getRunner('worker-a')?.worker.cronExpression).toBe(
       '*/30 * * * *'
     );
+  });
+
+  test('deactivation stops the runner without overwriting a concurrent code edit', async () => {
+    const manager = new WorkerCronManager();
+    const runner = seedRunner(manager);
+    mocks.prisma.functionWorker.update.mockImplementation(async ({ data }) => ({
+      ...updatedWorker,
+      ...data,
+    }));
+    const result = await manager.setActive(workspace.id, oldWorker.id, false);
+    expect(result).toMatchObject({ active: false, code: updatedWorker.code });
+    expect(runner.stopCron).toHaveBeenCalledOnce();
+    expect(manager.getRunner(oldWorker.id)).toBeUndefined();
+    expect(mocks.workerCronBroadcast.publish).toHaveBeenCalledWith(
+      'update',
+      workspace.id,
+      oldWorker.id
+    );
+  });
+
+  test('requires explicit publication even for old rows and preserves deactivation on edits', async () => {
+    const manager = new WorkerCronManager();
+    let row = {
+      ...updatedWorker,
+      httpPublishedAt: null as Date | null,
+      active: false,
+    };
+    mocks.prisma.functionWorker.findUnique.mockImplementation(async () => row);
+    mocks.prisma.functionWorker.update.mockImplementation(
+      async ({ data }: { data: Partial<typeof row> }) => {
+        row = { ...row, ...data, updatedAt: new Date('2026-12-28T10:00:00Z') };
+        return row;
+      }
+    );
+    const input = { ...upsertInput, id: row.id, enableCron: false };
+    const unchanged = await manager.upsert(input);
+    expect(unchanged.httpPublishedAt).toBeNull();
+    expect(unchanged.active).toBe(false);
+    const published = await manager.upsert({ ...input, visibility: 'Public' });
+    expect(published.httpPublishedAt).toBeInstanceOf(Date);
+    expect(published.active).toBe(false);
+    const edited = await manager.upsert({ ...input, code: 'return 42;' });
+    expect(edited.httpPublishedAt).toEqual(published.httpPublishedAt);
+    const hidden = await manager.upsert({ ...input, visibility: 'Private' });
+    expect(hidden).toMatchObject({
+      visibility: 'Private',
+      httpPublishedAt: null,
+    });
   });
 
   test('creates a worker revision and immutable binding snapshot when bindings change', async () => {

@@ -4,15 +4,16 @@ import { logger } from '../utils/logger.js';
 import { getRateLimitRedisClient } from './authRateLimit.js';
 
 const WINDOW_MS = 60_000;
-const USER = { starts: 10, active: 1 };
-const WORKSPACE = { starts: 30, active: 3 };
-
-function limited() {
-  return new TRPCError({
-    code: 'TOO_MANY_REQUESTS',
-    message: 'Worker test rate or concurrency limit reached. Try again later.',
-  });
-}
+const policies = {
+  test: {
+    caller: { starts: 10, active: 1 },
+    workspace: { starts: 30, active: 3 },
+  },
+  http: {
+    caller: { starts: 60, active: 5 },
+    workspace: { starts: 300, active: 15 },
+  },
+};
 
 // Without Redis, admission and release are synchronous within this process.
 type Bucket = { starts: number[]; active: number };
@@ -44,6 +45,22 @@ function reserveLocal(key: string, bucket: Bucket, now: number) {
   bucket.active++;
 }
 
+export function acquireWorkerTest(
+  userId: string,
+  workspaceId: string,
+  executionId: string
+) {
+  return acquire('test', `user:${userId}`, workspaceId, executionId);
+}
+
+export function acquireWorkerHttp(
+  ip: string,
+  workspaceId: string,
+  executionId: string
+) {
+  return acquire('http', `ip:${workspaceId}:${ip}`, workspaceId, executionId);
+}
+
 // Check both budgets before charging either. Active IDs expire after a crashed
 // runner and a late release can only remove its own execution.
 const reserveScript = `
@@ -60,24 +77,30 @@ end
 return 1
 `;
 
-type ReleaseWorkerTest = () => void | Promise<void>;
-
-export async function acquireWorkerTest(
-  userId: string,
+async function acquire(
+  kind: keyof typeof policies,
+  callerKey: string,
   workspaceId: string,
   executionId: string
-): Promise<ReleaseWorkerTest> {
-  const userKey = `tianji:{worker-test}:user:${userId}`;
-  const workspaceKey = `tianji:{worker-test}:workspace:${workspaceId}`;
+): Promise<() => void | Promise<void>> {
+  const policy = policies[kind];
+  const prefix = `tianji:{worker-${kind}}`;
+  const userKey = `${prefix}:${callerKey}`;
+  const workspaceKey = `${prefix}:workspace:${workspaceId}`;
+  const limited = () =>
+    new TRPCError({
+      code: 'TOO_MANY_REQUESTS',
+      message: `Worker ${kind} rate or concurrency limit reached. Try again later.`,
+    });
   if (!env.cache.redisUrl) {
     const now = Date.now();
     const user = localBucket(userKey, now);
     const workspace = localBucket(workspaceKey, now);
     if (
-      user.active >= USER.active ||
-      user.starts.length >= USER.starts ||
-      workspace.active >= WORKSPACE.active ||
-      workspace.starts.length >= WORKSPACE.starts
+      user.active >= policy.caller.active ||
+      user.starts.length >= policy.caller.starts ||
+      workspace.active >= policy.workspace.active ||
+      workspace.starts.length >= policy.workspace.starts
     ) {
       throw limited();
     }
@@ -102,10 +125,10 @@ export async function acquireWorkerTest(
       workspaceActive,
       WINDOW_MS,
       executionId,
-      USER.starts,
-      WORKSPACE.starts,
-      USER.active,
-      WORKSPACE.active
+      policy.caller.starts,
+      policy.workspace.starts,
+      policy.caller.active,
+      policy.workspace.active
     );
     if (accepted !== 1) throw limited();
     return async () => {
@@ -115,14 +138,16 @@ export async function acquireWorkerTest(
           client.zrem(workspaceActive, executionId),
         ]);
       } catch {
-        logger.warn('Worker test slot release failed. The lease will expire.');
+        logger.warn(
+          `Worker ${kind} slot release failed. The lease will expire.`
+        );
       }
     };
   } catch (error) {
     if (error instanceof TRPCError) throw error;
     throw new TRPCError({
       code: 'SERVICE_UNAVAILABLE',
-      message: 'Worker test limits are temporarily unavailable.',
+      message: `Worker ${kind} limits are temporarily unavailable.`,
     });
   }
 }

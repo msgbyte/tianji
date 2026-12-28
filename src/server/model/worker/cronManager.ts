@@ -3,6 +3,7 @@ import { prisma } from '../_client.js';
 import { WorkerCronRunner } from './cronRunner.js';
 import { logger } from '../../utils/logger.js';
 import { delWorkerCache } from './index.js';
+import { workerPublication } from './visibility.js';
 import {
   syncWorkerEnvironmentVariables,
   type WorkerEnvironmentVariableInput,
@@ -21,7 +22,7 @@ export type WorkerCronUpsertData = Pick<
   creatorId?: string;
   ownerId?: string;
   operatorId?: string;
-  active?: boolean;
+  visibility?: FunctionWorker['visibility'];
   description?: string;
   environmentVariables?: WorkerEnvironmentVariableInput[];
   moduleBindings?: WorkerModuleBindingInput[];
@@ -60,6 +61,7 @@ export class WorkerCronManager {
       workspaceId,
       creatorId,
       operatorId,
+      visibility,
       environmentVariables,
       moduleBindings,
       ...others
@@ -99,6 +101,7 @@ export class WorkerCronManager {
             },
             data: {
               ...others,
+              ...(visibility && workerPublication(visibility)),
               revision: nextRevision,
             },
           });
@@ -148,11 +151,7 @@ export class WorkerCronManager {
           return updatedWorker;
         });
 
-        await delWorkerCache(id);
-        void workerCronBroadcast.publish('update', workspaceId, worker.id);
-        await this.applyWorkerStateUnlocked(worker);
-
-        return worker;
+        return this.applyUpdate(worker);
       });
     }
 
@@ -160,6 +159,7 @@ export class WorkerCronManager {
       const createdWorker = await tx.functionWorker.create({
         data: {
           ...others,
+          ...workerPublication(visibility ?? 'Private'),
           revision: 1,
           workspaceId,
           creatorId,
@@ -208,6 +208,23 @@ export class WorkerCronManager {
 
       return worker;
     });
+  }
+
+  async setActive(workspaceId: string, workerId: string, active: boolean) {
+    return this.runLifecycle(workerId, async () => {
+      const worker = await prisma.functionWorker.update({
+        where: { id: workerId, workspaceId },
+        data: { active },
+      });
+      return this.applyUpdate(worker);
+    });
+  }
+
+  private async applyUpdate(worker: FunctionWorker) {
+    await delWorkerCache(worker.id);
+    void workerCronBroadcast.publish('update', worker.workspaceId, worker.id);
+    await this.applyWorkerStateUnlocked(worker);
+    return worker;
   }
 
   async delete(workspaceId: string, workerId: string) {

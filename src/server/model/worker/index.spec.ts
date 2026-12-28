@@ -375,6 +375,33 @@ describe('execWorker', () => {
     await execution;
   });
 
+  test('redacts saved secrets from HTTP results and batches the actual request payload', async () => {
+    vi.mocked(runCodeInIVM).mockResolvedValueOnce({
+      result: { value: 'saved-token' },
+      logger: [['log', 1, 'saved-token']],
+      usage: 1,
+    });
+    const execution = await execWorker('export default () => true', {
+      scope: { kind: 'worker', workspaceId: 'a', workerId: 'http-worker' },
+      environment: { TOKEN: 'saved-token' },
+      secretValues: ['saved-token'],
+      requestPayload: { event: 'ping' },
+      requestPayloadBytes: 32,
+      context: {
+        type: 'http',
+        request: { method: 'POST', url: '/a/http-worker', headers: {} },
+      },
+    });
+    expect(execution.responsePayload).toEqual({ value: '[secret]' });
+    expect(enqueueMock.mock.calls[0][0]).toMatchObject({
+      workerId: 'http-worker',
+      requestPayload: { event: 'ping' },
+      logs: [['log', 1, '[secret]']],
+    });
+    expect(promWorkerRequestPayloadSizeObserveMock).toHaveBeenCalledWith(32);
+    expect(flushMock).not.toHaveBeenCalled();
+  });
+
   test('batches cron execution records without blocking on flush', async () => {
     await execStoredWorker(
       {

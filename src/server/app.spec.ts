@@ -3,17 +3,24 @@ import express from 'express';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { app, shouldKeepRawBody } from './app.js';
 import { prisma } from './model/_client.js';
 import { customDomainManager } from './model/page/manager.js';
 import { STATIC_PAGE_CSP, invalidateStaticPageCache } from './router/staticPage.js';
 import { env } from './utils/env.js';
 import { logger } from './utils/logger.js';
+import * as rateLimit from './middleware/authRateLimit.js';
+import { acquireWorkerHttp } from './middleware/workerLimit.js';
 
 vi.mock('./model/_client.js', () => ({
   prisma: {
+    $transaction: vi.fn((read) => read(prisma)),
     aIGateway: { findUnique: vi.fn() },
+    functionWorker: { findUnique: vi.fn() },
+    functionWorkerEnvironmentVariable: { findMany: vi.fn(async () => []) },
+    functionWorkerModuleBinding: { findMany: vi.fn(async () => []) },
+    functionWorkerExecution: { createMany: vi.fn(async () => ({ count: 1 })) },
     page: { findUnique: vi.fn() },
     userApiKey: { findUnique: vi.fn(), update: vi.fn(async () => ({})) },
     workspacesOnUsers: { findFirst: vi.fn() },
@@ -153,16 +160,260 @@ test('returns 403 when a workspace-scoped API key targets a different workspace 
   expect(result.text).not.toContain('upstream-secret');
 });
 
-test.each(['get', 'post', 'put', 'patch', 'delete'] as const)(
-  'the retired Worker HTTP endpoint returns 404 for %s',
-  async (method) => {
-    const result = await request(app)[method]('/api/worker/workspace/worker')
-      .set('Accept', 'text/html')
-      .set('Authorization', 'Bearer caller-secret');
-    expect(result.status).toBe(404);
-    expect(result.body).toEqual({ message: 'API endpoint not found.' });
-  }
-);
+describe('public Worker HTTP execution', () => {
+  const url = '/api/worker/workspace/worker';
+  const saved = {
+    id: 'worker',
+    workspaceId: 'workspace',
+    creatorId: null,
+    ownerId: null,
+    name: 'Webhook',
+    description: null,
+    revision: 1,
+    enableCron: false,
+    cronExpression: null,
+    createdAt: new Date('2026-12-01'),
+    visibility: 'Public' as const,
+    httpPublishedAt: new Date('2026-12-28T08:00:00Z'),
+    updatedAt: new Date('2026-12-28T08:00:00Z'),
+    active: true,
+    code: `export default { fetch(payload, context) {
+      return { payload, type: context.type, request: context.request };
+    } };`,
+  };
+  const findWorker = vi.mocked(prisma.functionWorker.findUnique);
+  const enabled = env.enableFunctionWorker;
+  const redis = env.cache.redisUrl;
+
+  beforeEach(() => {
+    env.enableFunctionWorker = true;
+    env.cache.redisUrl = undefined;
+    findWorker.mockReset().mockResolvedValue(saved);
+    vi.mocked(prisma.functionWorkerEnvironmentVariable.findMany).mockClear();
+  });
+
+  afterEach(() => {
+    env.enableFunctionWorker = enabled;
+    env.cache.redisUrl = redis;
+  });
+
+  test.each(['get', 'post', 'put', 'patch', 'delete'] as const)(
+    'executes saved code on anonymous %s with HTTP context',
+    async (method) => {
+      const result = await request(app)
+        [method](`${url}?name=query`)
+        .set('x-event-type', 'ping')
+        .expect(200);
+      expect(result.body).toMatchObject({
+        payload: { name: 'query' },
+        type: 'http',
+        request: {
+          method: method.toUpperCase(),
+          url: '/workspace/worker?name=query',
+          headers: { 'x-event-type': 'ping' },
+        },
+      });
+    }
+  );
+
+  test('merges body over query without accepting code, identities or credentials as execution options', async () => {
+    const payload = {
+      name: 'body',
+      type: 'test',
+      workspaceId: 'other',
+      workerId: 'other',
+      code: 'function fetch() { return 42; }',
+    };
+    const result = await request(app)
+      .post(`${url}?name=query&action=ping`)
+      .set('Cookie', 'session=caller-secret')
+      .set('Authorization', 'Bearer caller-secret')
+      .set('Proxy-Authorization', 'Basic caller-secret')
+      .set('X-Api-Key', 'caller-secret')
+      .set('X-Hub-Signature-256', 'event-signature')
+      .send(payload)
+      .expect(200);
+    expect(result.body.payload).toEqual({ ...payload, action: 'ping' });
+    expect(result.body.type).toBe('http');
+    expect(result.body.request.headers).toMatchObject({
+      'x-hub-signature-256': 'event-signature',
+    });
+    expect(result.text).not.toContain('caller-secret');
+    expect(findWorker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { workspaceId: 'workspace', id: 'worker' },
+      })
+    );
+    expect(
+      prisma.functionWorkerEnvironmentVariable.findMany
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { workerId: 'worker' } })
+    );
+  });
+
+  test('returns only the saved result and serves untrusted strings as plain text', async () => {
+    findWorker.mockResolvedValue({
+      ...saved,
+      code: 'async function fetch(input) { return input.value; }',
+    });
+    for (const value of ['<b>plain</b>', 42]) {
+      const res = await request(app).post(url).send({ value }).expect(200);
+      expect(res.text).toBe(String(value));
+      expect(res.type).toBe('text/plain');
+    }
+  });
+
+  test('denies private, inactive, missing and unpublished Workers before loading secrets', async () => {
+    findWorker
+      .mockResolvedValueOnce({ ...saved, visibility: 'Private' })
+      .mockResolvedValueOnce({ ...saved, active: false })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...saved, httpPublishedAt: null });
+    await request(app).post(url).set('Authorization', 'Bearer key').expect(403);
+    await request(app).post(url).expect(400);
+    await request(app).post('/api/worker/other/worker').expect(404);
+    await request(app).post(url).expect(403);
+    expect(
+      prisma.functionWorkerEnvironmentVariable.findMany
+    ).not.toHaveBeenCalled();
+  });
+
+  test('keeps an old default private until published and checks each call after revocation', async () => {
+    findWorker.mockResolvedValueOnce({
+      ...saved,
+      httpPublishedAt: null,
+      updatedAt: new Date('2025-12-01'),
+    });
+    await request(app).get(url).expect(403);
+    await request(app).get(url).expect(200);
+    findWorker.mockResolvedValue({ ...saved, visibility: 'Private' });
+    await request(app).get(url).expect(403);
+  });
+
+  test('denies a revocation during admission before reading any new secrets', async () => {
+    findWorker.mockResolvedValueOnce(saved).mockResolvedValue({
+      ...saved,
+      visibility: 'Private',
+      httpPublishedAt: null,
+    });
+    await request(app).get(url).expect(403);
+    expect(
+      prisma.functionWorkerEnvironmentVariable.findMany
+    ).not.toHaveBeenCalled();
+  });
+
+  test('rejects oversized JSON and disabled Workers without fetching code', async () => {
+    await request(app)
+      .post(url)
+      .send({ data: 'x'.repeat(1024 * 1024) })
+      .expect(413);
+    env.enableFunctionWorker = false;
+    await request(app).get(url).expect(404);
+    expect(findWorker).not.toHaveBeenCalled();
+  });
+
+  test('runs code, secrets and pinned modules from the same published snapshot', async () => {
+    const bindings = [
+      {
+        id: 'binding',
+        workerId: 'worker',
+        moduleId: 'module',
+        moduleRevisionId: 'revision',
+        createdAt: saved.createdAt,
+        updatedAt: saved.updatedAt,
+        importAlias: '@shared/handler',
+        moduleRevision: {
+          compiledCode: `export function handle(input, ctx) {
+            return [input.event, ctx.type, ctx.request.method, ctx.env.NAME];
+          }`,
+        },
+      },
+    ];
+    const snapshot = {
+      functionWorker: {
+        findUnique: async () => ({
+          ...saved,
+          code: `import { handle } from '@shared/handler'; export default { fetch: handle };`,
+        }),
+      },
+      functionWorkerModuleBinding: { findMany: async () => bindings },
+      functionWorkerEnvironmentVariable: {
+        findMany: async () => [
+          { key: 'NAME', type: 'Secret', value: 'saved-name' },
+        ],
+      },
+    };
+    vi.mocked(prisma.$transaction).mockImplementationOnce(
+      async (read, options) => {
+        expect(options?.isolationLevel).toBe('RepeatableRead');
+        return read(snapshot as unknown as typeof prisma);
+      }
+    );
+    const result = await request(app)
+      .post(url)
+      .send({ event: 'order' })
+      .expect(200);
+    expect(result.body).toEqual(['order', 'http', 'POST', '[secret]']);
+  });
+
+  test('blocks private network requests in published code even when trusted jobs can use them', async () => {
+    vi.stubEnv('ALLOW_PRIVATE_NETWORK_REQUESTS', 'true');
+    try {
+      findWorker.mockResolvedValue({
+        ...saved,
+        code: `async function fetch() {
+          try { await request({ url: 'http://127.0.0.1/' }); }
+          catch (error) { return error.message.includes('public IP address'); }
+          return false;
+        }`,
+      });
+      const result = await request(app).get(url).expect(200);
+      expect(result.body).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test('refuses HTTP execution when slots are full or admission is unavailable', async () => {
+    const ip = '192.0.2.37';
+    vi.spyOn(rateLimit, 'getRateLimitIp').mockReturnValue(ip);
+    const leases = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        acquireWorkerHttp(ip, 'workspace', String(i))
+      )
+    );
+    try {
+      await request(app).get(url).expect(429);
+    } finally {
+      await Promise.all(leases.map((release) => release()));
+    }
+    env.cache.redisUrl = 'redis://localhost';
+    vi.spyOn(rateLimit, 'getRateLimitRedisClient').mockRejectedValue(
+      new Error('unavailable')
+    );
+    await request(app).get(url).expect(503);
+    expect(
+      prisma.functionWorkerEnvironmentVariable.findMany
+    ).not.toHaveBeenCalled();
+  });
+
+  test('does not expose script or storage failures in public responses', async () => {
+    vi.spyOn(logger, 'error').mockReturnValue(logger);
+    findWorker
+      .mockRejectedValueOnce(new Error('internal-host'))
+      .mockResolvedValue({
+        ...saved,
+        code: 'function fetch() { throw new Error("internal-host"); }',
+      });
+    for (let i = 0; i < 2; i++) {
+      const res = await request(app).get(url).expect(500);
+      expect(res.body).toEqual({
+        success: false,
+        error: 'Internal server error during worker execution',
+      });
+    }
+  });
+});
 
 test.each(['GET', 'POST', 'PUT', 'OPTIONS'])(
   'unknown API %s returns JSON 404, not the SPA',

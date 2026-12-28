@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { TRPCError } from '@trpc/server';
 import ts from 'typescript';
 import { prisma } from '../_client.js';
@@ -184,8 +185,11 @@ function bindingKey(binding: WorkerModuleBindingInput) {
   return `${binding.moduleId}:${binding.moduleRevisionId}:${binding.importAlias}`;
 }
 
-export async function loadWorkerModuleArtifacts(workerId: string) {
-  const bindings = await prisma.functionWorkerModuleBinding.findMany({
+export async function loadWorkerModuleArtifacts(
+  workerId: string,
+  db: Prisma.TransactionClient = prisma
+) {
+  const bindings = await db.functionWorkerModuleBinding.findMany({
     where: { workerId },
     orderBy: { importAlias: 'asc' },
     select: {

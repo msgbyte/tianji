@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => {
     findWorkers: vi.fn(),
     findEnvironmentVariables: vi.fn(),
     findWorkerRevisions: vi.fn(),
+    findRevision: vi.fn(),
+    setActive: vi.fn(),
     upsertWorker: vi.fn(),
     createAuditLog: vi.fn(),
     createWorkspaceMutationAuditLog: vi.fn(),
@@ -75,6 +77,7 @@ vi.mock('../../model/_client.js', () => ({
     },
     functionWorkerRevision: {
       findMany: mocks.findWorkerRevisions,
+      findUnique: mocks.findRevision,
     },
   },
 }));
@@ -101,6 +104,7 @@ vi.mock('../../model/sharedModule/bindings.js', () => ({
 vi.mock('../../model/worker/manager.js', () => ({
   workerCronManager: {
     upsert: mocks.upsertWorker,
+    setActive: mocks.setActive,
     delete: vi.fn(),
   },
 }));
@@ -147,7 +151,7 @@ function worker(workspaceId: string, id = createId()) {
     active: true,
     enableCron: false,
     cronExpression: null,
-    visibility: 'Public' as const,
+    visibility: 'Private' as const,
     createdAt: new Date('2026-08-15T00:00:00.000Z'),
     updatedAt: new Date('2026-08-15T00:00:00.000Z'),
   };
@@ -246,7 +250,6 @@ describe('workerRouter environment variables', () => {
       name: savedWorker.name,
       description: undefined,
       code: savedWorker.code,
-      active: true,
       enableCron: false,
       cronExpression: null,
       environmentVariables: [
@@ -379,6 +382,81 @@ describe('workerRouter environment variables', () => {
     });
   });
 
+  test('only an explicit toggle changes activation, even with a stale editor payload or rollback', async () => {
+    const workspaceId = createId();
+    const row = worker(workspaceId);
+    const inactive = { ...row, active: false };
+    mocks.findWorker.mockResolvedValue(row);
+    mocks.setActive.mockResolvedValue(inactive);
+    mocks.upsertWorker.mockResolvedValue(inactive);
+    mocks.findRevision.mockResolvedValue({
+      revision: 1,
+      code: 'return 1;',
+      moduleBindings: [],
+    });
+    const caller = await createCaller();
+    const target = { workspaceId, workerId: row.id };
+    const disabled = await caller.toggleActive({ ...target, active: false });
+    expect(disabled.active).toBe(false);
+    expect(mocks.setActive).toHaveBeenCalledWith(workspaceId, row.id, false);
+    const staleInput = {
+      id: row.id,
+      workspaceId,
+      name: 'Edited',
+      code: row.code,
+      active: true,
+    };
+    await caller.upsert(staleInput);
+    await caller.rollbackToRevision({ ...target, revisionId: createId() });
+    expect(mocks.upsertWorker).toHaveBeenCalledTimes(2);
+    for (const [update] of mocks.upsertWorker.mock.calls) {
+      expect(update).not.toHaveProperty('active');
+      expect(update.visibility).toBeUndefined();
+    }
+  });
+
+  test('reports unconfirmed public defaults as private in listings and detail', async () => {
+    const workspaceId = createId();
+    const row = {
+      ...worker(workspaceId),
+      visibility: 'Public',
+      httpPublishedAt: null,
+      creator: null,
+      owner: null,
+    };
+    mocks.findWorker.mockResolvedValue(row);
+    mocks.findWorkers.mockResolvedValue([row]);
+    const caller = await createCaller();
+    const detail = await caller.get({ workspaceId, workerId: row.id });
+    expect(detail?.visibility).toBe('Private');
+    expect(detail).not.toHaveProperty('httpPublishedAt');
+    expect(await caller.all({ workspaceId })).toEqual([detail]);
+  });
+
+  test('publishes through the authenticated edit flow and records the visibility without code', async () => {
+    const workspaceId = createId();
+    const row = worker(workspaceId);
+    mocks.upsertWorker.mockResolvedValue({
+      ...row,
+      visibility: 'Public',
+      httpPublishedAt: new Date(),
+    });
+    const caller = await createCaller();
+    const result = await caller.upsert({
+      workspaceId,
+      name: row.name,
+      code: row.code,
+      visibility: 'Public',
+    });
+    expect(result.visibility).toBe('Public');
+    expect(mocks.upsertWorker).toHaveBeenCalledWith(
+      expect.objectContaining({ visibility: 'Public' })
+    );
+    const audit = mocks.createAuditLog.mock.calls[0][0].content;
+    expect(audit).toContain('visibility: Public');
+    expect(audit).not.toContain(row.code);
+  });
+
   test('allows a readonly worker owner to update the worker', async () => {
     const workspaceId = createId();
     const savedWorker = {
@@ -400,6 +478,24 @@ describe('workerRouter environment variables', () => {
     expect(mocks.upsertWorker).toHaveBeenCalledWith(
       expect.objectContaining({ id: savedWorker.id, ownerId: undefined })
     );
+  });
+
+  test('does not grant HTTP publication to a read-only Worker owner', async () => {
+    const workspaceId = createId();
+    const saved = worker(workspaceId);
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'readOnly' });
+    mocks.findWorker.mockResolvedValue({ ownerId: 'user-id' });
+    const caller = await createCaller();
+    await expect(
+      caller.upsert({
+        id: saved.id,
+        workspaceId,
+        name: saved.name,
+        code: saved.code,
+        visibility: 'Public',
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(mocks.upsertWorker).not.toHaveBeenCalled();
   });
 
   test('denies a readonly non-owner from updating the worker', async () => {

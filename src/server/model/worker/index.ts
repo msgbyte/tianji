@@ -23,6 +23,7 @@ import {
 } from './kv.js';
 import { createSandboxProxy } from '../../utils/vm/sandbox.js';
 import { loadWorkerEnvironmentForExecution } from './environment.js';
+import { isPublicWorker } from './visibility.js';
 import { transformWorkerModuleCode } from '../../utils/vm/utils.js';
 import {
   runWorkerModuleInIVM,
@@ -108,6 +109,7 @@ export async function delWorkerCache(workerId: string) {
 export interface ExecWorkerOptions {
   scope: WorkerKVExecutionScope;
   testStartedAt?: number;
+  requestPayloadBytes?: number;
   requestPayload?: Record<string, any>;
   context?: Record<string, any>;
   environment?: Record<string, string>;
@@ -147,14 +149,22 @@ export async function execWorker(
 ) {
   const workerId =
     options.scope.kind === 'worker' ? options.scope.workerId : undefined;
-  // Only the server-selected scope controls test privileges, never the payload.
-  const testDeadline =
+  // Only the server chooses the trigger. HTTP runs have production KV and
+  // environment access, with the same network and time limits as tests.
+  const limits =
     options.scope.kind === 'test'
-      ? (options.testStartedAt ?? Date.now()) + 30_000
-      : undefined;
+      ? {
+          trigger: 'test' as const,
+          deadline: (options.testStartedAt ?? Date.now()) + 30_000,
+        }
+      : options.context?.type === 'http'
+        ? { trigger: 'http' as const, deadline: Date.now() + 30_000 }
+        : undefined;
   const requestPayload = options.requestPayload;
   const context = options.context;
-  const workerRequestPayload: Record<string, any> = isPlainObject(requestPayload)
+  const workerRequestPayload: Record<string, any> = isPlainObject(
+    requestPayload
+  )
     ? (requestPayload as Record<string, any>)
     : {};
   const workerContext = {
@@ -162,7 +172,9 @@ export async function execWorker(
     env: isPlainObject(options.environment) ? options.environment : {},
   };
   const shouldStoreRequestPayload = shouldStoreWorkerRequestPayload(workerId);
-  const requestPayloadSizeBytes = getWorkerRequestPayloadSizeBytes(workerRequestPayload);
+  const requestPayloadSizeBytes =
+    options.requestPayloadBytes ??
+    getWorkerRequestPayloadSizeBytes(workerRequestPayload);
   const secretsToRedact = [
     ...new Set((options.secretValues ?? []).filter(Boolean)),
   ].sort(
@@ -209,7 +221,7 @@ export async function execWorker(
     } = hasSharedModules
       ? await runWorkerModuleInIVM(code, {
           modules: options.modules!,
-          testDeadline,
+          limits,
           globals: {
             __workerKV: workerKVProxy,
             __workspaceKV: workspaceKVProxy,
@@ -500,7 +512,7 @@ export async function execWorker(
             : 'fetch is not defined';
         })();
       })()
-        `, vmGlobals, { requestPayloadBytes: requestPayloadSizeBytes, testDeadline });
+        `, vmGlobals, { requestPayloadBytes: requestPayloadSizeBytes, limits });
 
     const used_heap_size = memoryUsage?.used_heap_size;
 
@@ -594,6 +606,31 @@ export async function execWorker(
 
     return payload;
   }
+}
+
+// Admission can race a save. Check publication again in the same snapshot as
+// the code and its dependencies. The VM runs after the transaction closes.
+export function loadPublishedWorker(workspaceId: string, workerId: string) {
+  return prisma.$transaction(
+    async (tx) => {
+      const worker = await tx.functionWorker.findUnique({
+        where: { id: workerId, workspaceId },
+        select: {
+          active: true,
+          visibility: true,
+          httpPublishedAt: true,
+          code: true,
+        },
+      });
+      if (!worker?.active || !isPublicWorker(worker)) return null;
+
+      const { environment, secretValues } =
+        await loadWorkerEnvironmentForExecution(workerId, tx);
+      const modules = await loadWorkerModuleArtifacts(workerId, tx);
+      return { code: worker.code, environment, secretValues, modules };
+    },
+    { isolationLevel: 'RepeatableRead' }
+  );
 }
 
 export async function execStoredWorker(

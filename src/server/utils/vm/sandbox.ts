@@ -275,7 +275,7 @@ function makeTransferable(data: any) {
 }
 
 interface SandboxGlobals {
-  testSignal?: AbortSignal;
+  restrictedSignal?: AbortSignal;
   console?: {
     log: (...args: any[]) => void;
     warn: (...args: any[]) => void;
@@ -335,15 +335,20 @@ const defaultSandboxGlobals = {
   },
 };
 
+export interface WorkerLimits {
+  trigger: 'test' | 'http';
+  deadline: number;
+}
+
 // isolated-vm's CPU timeout does not bound time spent awaiting host promises.
-export function startWorkerTestTimer(isolate: ivm.Isolate, deadline?: number) {
-  if (deadline === undefined) return;
+export function startWorkerTimer(isolate: ivm.Isolate, limits?: WorkerLimits) {
+  if (!limits) return;
   const controller = new AbortController();
   const expire = () => {
-    controller.abort(new Error('Worker test timed out'));
+    controller.abort(new Error(`Worker ${limits.trigger} timed out`));
     if (!isolate.isDisposed) isolate.dispose();
   };
-  const remaining = deadline - Date.now();
+  const remaining = limits.deadline - Date.now();
   if (remaining <= 0) {
     expire();
     throw controller.signal.reason;
@@ -353,13 +358,13 @@ export function startWorkerTestTimer(isolate: ivm.Isolate, deadline?: number) {
     signal: controller.signal,
     close() {
       clearTimeout(timer);
-      // Cancel fire-and-forget requests before releasing the test slot.
+      // Cancel fire-and-forget requests before releasing the execution slot.
       controller.abort();
     },
   };
 }
 
-const testRequestOptions: Record<string, true> = {
+const restrictedRequestOptions: Record<string, true> = {
   url: true,
   baseURL: true,
   method: true,
@@ -371,22 +376,22 @@ const testRequestOptions: Record<string, true> = {
   responseType: true,
 };
 
-async function sanitizeTestRequest(
+async function sanitizeRestrictedRequest(
   config: AxiosRequestConfig,
   signal: AbortSignal,
   requestNumber: number
 ) {
   signal.throwIfAborted();
   if (requestNumber > 10) {
-    throw new Error('Worker test request limit reached');
+    throw new Error('Worker request limit reached');
   }
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
     throw new SsrfBlockedError('Request config must be an object.');
   }
   for (const key of Object.keys(config)) {
-    if (!Object.hasOwn(testRequestOptions, key)) {
+    if (!Object.hasOwn(restrictedRequestOptions, key)) {
       throw new SsrfBlockedError(
-        `Request option "${key}" is not allowed in a Worker test.`
+        `Request option "${key}" is not allowed in a test or HTTP Worker.`
       );
     }
   }
@@ -403,13 +408,13 @@ async function sanitizeTestRequest(
           )
       ))
   ) {
-    throw new SsrfBlockedError('Invalid Worker test request headers.');
+    throw new SsrfBlockedError('Invalid Worker request headers.');
   }
   if (
     config.responseType !== undefined &&
     !['json', 'text', 'arraybuffer'].includes(config.responseType)
   ) {
-    throw new SsrfBlockedError('Unsupported Worker test response type.');
+    throw new SsrfBlockedError('Unsupported Worker response type.');
   }
   const safe = await sanitizeAxiosRequestConfig(config, {
     allowPrivate: false,
@@ -424,7 +429,7 @@ async function sanitizeTestRequest(
 
 export function buildSandbox(context: Context, globals: SandboxGlobals = {}) {
   const jail = context.global;
-  let testRequestCount = 0;
+  let requestCount = 0;
   jail.setSync('global', jail.derefInto());
   jail.setSync('_ivm', ivm);
   for (const [key, value] of Object.entries(globals.globals ?? {})) {
@@ -438,8 +443,12 @@ export function buildSandbox(context: Context, globals: SandboxGlobals = {}) {
     '_request',
     new ivm.Reference(async (config: AxiosRequestConfig) => {
       // Await all validation failures before crossing the isolated-vm bridge.
-      const safeConfig = globals.testSignal
-        ? await sanitizeTestRequest(config, globals.testSignal, ++testRequestCount)
+      const safeConfig = globals.restrictedSignal
+        ? await sanitizeRestrictedRequest(
+            config,
+            globals.restrictedSignal,
+            ++requestCount
+          )
         : await sanitizeAxiosRequestConfig(config);
       let responseBytes: number | undefined;
       const result = await axios.request({

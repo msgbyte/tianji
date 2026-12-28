@@ -51,7 +51,12 @@ interface RequestReturn {
 }
 
 interface FetchContext {
-  type: 'cron' | 'manual' | 'test';
+  type: 'http' | 'cron' | 'manual' | 'test';
+  request?: {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+  };
   env: Record<string, string>;
 }
 

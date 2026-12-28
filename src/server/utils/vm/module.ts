@@ -4,7 +4,8 @@ import {
   buildSandbox,
   describeDisposedIsolateError,
   environmentScript,
-  startWorkerTestTimer,
+  startWorkerTimer,
+  type WorkerLimits,
 } from './sandbox.js';
 import { transformTypescriptCode } from './utils.js';
 import type { VMExecutionResult } from './index.js';
@@ -16,7 +17,7 @@ export interface WorkerModuleArtifact {
 
 export interface RunWorkerModuleOptions {
   modules: WorkerModuleArtifact[];
-  testDeadline?: number;
+  limits?: WorkerLimits;
   globals?: Record<string, any>;
   requestPayload: Record<string, any>;
   requestPayloadBytes?: number;
@@ -50,7 +51,7 @@ export async function runWorkerModuleInIVM(
 
   const start = Date.now();
   const isolate = new ivm.Isolate({ memoryLimit: env.sandbox.memoryLimit });
-  const test = startWorkerTestTimer(isolate, options.testDeadline);
+  const timer = startWorkerTimer(isolate, options.limits);
   const logs: any[][] = [];
   const requestLog: string[] = [];
   const modules: ivm.Module[] = [];
@@ -64,8 +65,8 @@ export async function runWorkerModuleInIVM(
     context = await isolate.createContext();
     buildSandbox(context, {
       globals: options.globals,
-      testSignal: test?.signal,
-      requestLog: test ? undefined : requestLog,
+      restrictedSignal: timer?.signal,
+      requestLog: timer ? undefined : requestLog,
       console: {
         log: (...args: any[]) => logs.push(['log', Date.now(), ...args]),
         warn: (...args: any[]) => logs.push(['warn', Date.now(), ...args]),
@@ -179,7 +180,7 @@ export async function runWorkerModuleInIVM(
         logger: logs,
         result,
         error:
-          test?.signal.reason ??
+          timer?.signal.reason ??
           describeDisposedIsolateError(
             error,
             requestLog,
@@ -198,7 +199,7 @@ export async function runWorkerModuleInIVM(
       memoryUsage: await isolate.getHeapStatistics(),
     };
   } finally {
-    test?.close();
+    timer?.close();
     for (const reference of references.reverse()) {
       try {
         reference.release();

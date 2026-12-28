@@ -21,7 +21,6 @@ describe('tRPC client logger', () => {
           workspaceId: 'workspace-a',
           name: 'Worker',
           code: 'async function fetch() {}',
-          active: true,
           enableCron: false,
           environmentVariables: [
             {
