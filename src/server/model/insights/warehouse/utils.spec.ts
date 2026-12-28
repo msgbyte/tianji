@@ -1,3 +1,5 @@
+import { createPool as createDriverPool } from 'mysql2';
+import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
@@ -22,6 +24,7 @@ const mocks = vi.hoisted(() => {
       config,
       query: vi.fn(async () => [[{ 1: 1 }], []]),
       end: vi.fn(async () => {}),
+      destroy: vi.fn(),
     };
     mysqlConnections.push(conn);
     return conn;
@@ -30,6 +33,7 @@ const mocks = vi.hoisted(() => {
   class PgPool {
     end = vi.fn(async () => {});
     query = vi.fn();
+    connect = vi.fn();
 
     constructor(public config: any) {
       pgPools.push(this);
@@ -234,12 +238,122 @@ describe('warehouse connection lifecycle', () => {
         password: 'pg#pass',
         database: 'warehouse',
         ssl: { rejectUnauthorized: true },
-        options: '-c search_path=metrics,public',
         connectionTimeoutMillis: 10000,
         stream: expect.any(Function),
       })
     );
     expect(mocks.pgPools[0].config).not.toHaveProperty('connectionString');
+  });
+
+  test.each([
+    ['require', '', true],
+    ['no-verify', '', { rejectUnauthorized: false }],
+    ['require', '&sslmode=disable', false],
+    ['require', '&ssl=false', false],
+    ['disable', '&sslmode=verify-full', { rejectUnauthorized: true }],
+  ] as const)('resolves pg TLS with PGSSLMODE=%s and URI %s', async (mode, query, ssl) => {
+    vi.stubEnv('PGSSLMODE', mode);
+    vi.stubEnv('PGUSER', 'default_role');
+    const utils = await importUtils();
+    const { default: driver } = await vi.importActual<{ default: typeof pg }>(
+      'pg'
+    );
+    const url = `postgres://pg.example.com/db?user=reader&password=a%2Bb%23c${query}`;
+    const { pool } = utils.getWarehouseConnection(url);
+    await expect(utils.pingWarehouse(url)).resolves.toBe(true);
+
+    for (const config of [pool.config, mocks.pgClients[0].config]) {
+      // Let the installed driver resolve environment defaults without connecting.
+      expect(new driver.Client(config)).toMatchObject({
+        user: 'reader',
+        password: 'a+b#c',
+        ssl,
+      });
+    }
+  });
+
+  test.each([
+    ['', 'public'],
+    ['?schema=public', 'public'],
+    ['?schema=Metrics', 'Metrics'],
+    ['?schema=x%22%3BSELECT%201', 'public'],
+  ])('resolves unqualified PostgreSQL queries in the schema used for sync: %s', async (query, schema) => {
+    const utils = await importUtils();
+    const url = `postgres://pg.example.com/db${query}`;
+    const connection = utils.getWarehouseConnection(url);
+    const { pool } = connection;
+    expect(pool.config).not.toHaveProperty('options');
+    pool.query.mockResolvedValueOnce({ rows: [] });
+    await utils.getWarehouseTables(url);
+    expect(pool.query).toHaveBeenCalledWith(expect.any(String), [schema]);
+
+    const client = {
+      query: vi.fn().mockResolvedValue({ rows: [] }),
+      release: vi.fn(),
+    };
+    pool.connect.mockResolvedValueOnce(client);
+    await utils.executeWarehouseReadOnlyQuery(connection, 'SELECT * FROM events');
+    expect(client.query.mock.calls).toEqual([
+      ['BEGIN TRANSACTION READ ONLY'],
+      ['SET LOCAL statement_timeout = 30000'],
+      [`SET LOCAL search_path = "${schema}"`],
+      [{ text: 'SELECT * FROM events', queryMode: 'extended' }],
+      ['ROLLBACK'],
+    ]);
+  });
+
+  test('keeps exact MySQL integer and date decoding and queues work on a single connection', async () => {
+    const utils = await importUtils();
+    const url =
+      'mysql://db.example.com/?user=reader&password=a%2Bb%23c&database=analytics' +
+      '&supportBigNumbers=true&bigNumberStrings=true&dateStrings=%5B%22DATE%22%2C%22TIMESTAMP%22%5D' +
+      '&decimalNumbers=false&jsonStrings=true&connectionLimit=1&waitForConnections=false&rowsAsArray=true';
+    const { pool } = utils.getWarehouseConnection(url);
+    const driverPool = createDriverPool(pool.config);
+    try {
+      expect(driverPool.config).toMatchObject({
+        connectionLimit: 1,
+        waitForConnections: true,
+        connectionConfig: {
+          user: 'reader',
+          password: 'a+b#c',
+          database: 'analytics',
+          supportBigNumbers: true,
+          bigNumberStrings: true,
+          dateStrings: ['DATE', 'TIMESTAMP'],
+          decimalNumbers: false,
+          jsonStrings: true,
+          rowsAsArray: false,
+          multipleStatements: false,
+        },
+      });
+    } finally {
+      driverPool.end();
+    }
+    await expect(utils.pingWarehouse(url)).resolves.toBe(true);
+    expect(mocks.mysqlConnections[0].config).toMatchObject({
+      user: 'reader',
+      password: 'a+b#c',
+      database: 'analytics',
+    });
+  });
+
+  test.each([
+    'ssl-mode=VERIFY_IDENTITY',
+    'sslmode=verify-full',
+    `ssl=${encodeURIComponent('{"verifyIdentity":true}')}`,
+  ])('enforces MySQL hostname and certificate checks for %s', async (query) => {
+    const utils = await importUtils();
+    const url = `mysql://reader@db.example.com/db?user=reader&dateStrings=true&${query}`;
+    const { pool } = utils.getWarehouseConnection(url);
+    await expect(utils.pingWarehouse(url)).resolves.toBe(true);
+    for (const config of [pool.config, mocks.mysqlConnections[0].config]) {
+      expect(config.ssl).toEqual({
+        rejectUnauthorized: true,
+        verifyIdentity: true,
+      });
+      expect(config.dateStrings).toBe(true);
+    }
   });
 
   test('validates warehouse identifiers and rejects dangerous characters', async () => {
@@ -348,6 +462,63 @@ describe('warehouse SSRF and URI hardening', () => {
     expect(mocks.mysqlConnections).toHaveLength(0);
   });
 
+  test.each([
+    'postgres://reader@db.example.com/db?user=admin',
+    'postgres://db.example.com/db?user=reader&USER=admin',
+    'postgres://db.example.com/db?user=',
+    'postgres://db.example.com/db?password=%00',
+    'mysql://db.example.com/db?database=other',
+    'mysql://db.example.com/?database=a%00b',
+    'mysql://db.example.com/?user=reader&host=localhost',
+    'mysql://db.example.com/?supportBigNumbers=yes',
+    'mysql://db.example.com/?bigNumberStrings=%7B%7D',
+    'mysql://db.example.com/?dateStrings=%5B%22TIME%22%5D',
+    'mysql://db.example.com/?connectionLimit=0',
+    'mysql://db.example.com/?connectionLimit=-1',
+    'mysql://db.example.com/?connectionLimit=1.5',
+    'mysql://db.example.com/?connectionLimit=101',
+    'mysql://db.example.com/?connectionLimit=1&connectionLimit=2',
+    'mysql://db.example.com/?ssl=false&ssl-mode=VERIFY_IDENTITY',
+    'mysql://db.example.com/?sslmode=VERIFY_IDENTITY&ssl-mode=disabled',
+    ...[
+      '{"verifyIdentity":"true"}',
+      '{"verifyIdentity":true,"rejectUnauthorized":false}',
+      '{"rejectUnauthorized":1}',
+      '{"verifyIdentity":true,"key":"/tmp/key"}',
+      '{"__proto__":{"rejectUnauthorized":false}}',
+    ].map((ssl) => `mysql://db.example.com/?ssl=${encodeURIComponent(ssl)}`),
+  ])('rejects unsafe or ambiguous warehouse options before DNS: %s', async (url) => {
+    const utils = await importUtils();
+    expect(() => utils.getWarehouseConnection(url)).toThrow();
+    await expect(utils.pingWarehouse(url)).rejects.toThrow();
+    expect(mocks.dnsLookup).not.toHaveBeenCalled();
+  });
+
+  test('rejects conflicting passwords without echoing them', async () => {
+    const utils = await importUtils();
+    expect(() =>
+      utils.getWarehouseConnection(
+        'mysql://reader:{{PASSWORD_q9i3wrpq}}@db.example.com/db?password=second'
+      )
+    ).toThrow(/^Conflicting warehouse password values$/);
+  });
+
+  test('destroys a timed-out MySQL ping without queueing a graceful shutdown', async () => {
+    const utils = await importUtils();
+    const conn = {
+      config: {},
+      query: vi.fn().mockRejectedValue({ code: 'PROTOCOL_SEQUENCE_TIMEOUT' }),
+      end: vi.fn(),
+      destroy: vi.fn(),
+    };
+    mocks.createMysqlConnection.mockResolvedValueOnce(conn);
+    await expect(utils.pingWarehouse('mysql://db.example.com/db')).resolves.toBe(
+      false
+    );
+    expect(conn.destroy).toHaveBeenCalledOnce();
+    expect(conn.end).not.toHaveBeenCalled();
+  });
+
   test('blocks pingWarehouse when a public hostname resolves to a private IP via DNS', async () => {
     mocks.dnsLookup.mockResolvedValueOnce([
       { address: '172.18.0.3', family: 4 },
@@ -379,11 +550,11 @@ describe('warehouse SSRF and URI hardening', () => {
         port: 5432,
         database: 'db',
         ssl: { rejectUnauthorized: true },
-        options: '-c search_path=analytics,public',
         stream: expect.any(Function),
       })
     );
     expect(mocks.pgClients[0].config).not.toHaveProperty('connectionString');
+    expect(mocks.pgClients[0].config).not.toHaveProperty('options');
 
     await expect(
       utils.pingWarehouse(
@@ -552,6 +723,7 @@ describe('warehouse SSRF and URI hardening', () => {
     await utils.executeWarehouseReadOnlyQuery(
       {
         driver: 'postgresql',
+        schema: 'public',
         pool: {
           connect: vi.fn(async () => ({
             query: pgRollbackFailQuery,

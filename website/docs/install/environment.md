@@ -129,6 +129,25 @@ Public Workers use the same `CLIENT_IP_HEADER` setting as [authentication rate l
 | `CLICKHOUSE_MAX_CONSECUTIVE_FAILURES` | Maximum consecutive failures | `3` | `5` |
 | `CLICKHOUSE_RETRY_INTERVAL` | Retry interval (ms) | `5000` | `10000` |
 
+## Insights warehouse connections
+
+| Variable | Description | Default | Example |
+| --- | --- | --- | --- |
+| `INSIGHTS_WAREHOUSE_URL` | Default warehouse connection URI | - | `postgresql://reader@db.example.com/analytics?sslmode=verify-full` |
+| `INSIGHTS_WAREHOUSE_APPLICATIONS_JSON` | JSON array of warehouse applications for the initial workspace | - | `[]` |
+| `ALLOW_PRIVATE_NETWORK_REQUESTS` | Instance-wide opt-in for outbound requests to private and loopback addresses | `false` | `true` |
+
+### Upgrading existing warehouses
+
+Before upgrading, check saved connections, workspace application settings and environment variables. By default, warehouse hosts must resolve to public IP addresses. This blocks `localhost`, private addresses and internal service names, including Docker service names. Use a read-only database account and a hostname covered by its TLS certificate. To change a saved URI in the dashboard, add a new connection and verify its tables before retiring the old one.
+
+For self-hosted installations that require private databases, review which users can configure outbound requests before enabling `ALLOW_PRIVATE_NETWORK_REQUESTS`. This setting also affects other outbound requests. Cloud metadata addresses remain blocked.
+
+Use the URI authority for the host and port. Socket paths, local certificate files, startup options, driver hooks and multiple statements are blocked. Query parameters can supply `user` and `password` for both drivers and `database` for MySQL. Percent-encode special characters and remove conflicting values.
+
+- PostgreSQL inherits `PGSSLMODE` when the URI omits TLS settings. Explicit settings such as `sslmode=verify-full` take precedence. Table sync and unqualified queries use `schema`, which defaults to `public`.
+- MySQL accepts `ssl-mode=VERIFY_IDENTITY` to verify both the certificate chain and hostname. Set `supportBigNumbers=true&bigNumberStrings=true` to return `BIGINT` values as exact strings. `dateStrings` accepts a boolean or a JSON array of `DATE`, `DATETIME` and `TIMESTAMP` types. `decimalNumbers` and `jsonStrings` accept booleans. Set `connectionLimit` to an integer from 1 to 100 to bound the pool size. The default is 10.
+
 ## Billing System (LemonSqueezy)
 
 | Variable | Description | Default | Example |

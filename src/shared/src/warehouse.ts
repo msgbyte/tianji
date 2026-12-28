@@ -281,12 +281,14 @@ export const defaultWarehouseConfig = {
 // Example warehouse config for documentation
 export const exampleWarehouseConfig = {
   enabled: true,
-  defaultDatabaseUrl: 'mysql://root:password@localhost:3306/default_db',
+  defaultDatabaseUrl:
+    'mysql://reader:password@db.example.com:3306/default_db?ssl-mode=VERIFY_IDENTITY',
   applications: [
     {
       name: 'Analytics App',
       type: 'longTable',
-      databaseUrl: 'mysql://root:password@localhost:3306/example',
+      databaseUrl:
+        'mysql://reader:password@db.example.com:3306/example?ssl-mode=VERIFY_IDENTITY',
       eventTable: {
         name: 'events',
         eventNameField: 'event_name',
@@ -309,7 +311,8 @@ export const exampleWarehouseConfig = {
     {
       name: 'User Metrics',
       type: 'wideTable',
-      databaseUrl: 'mysql://root:password@localhost:3306/example',
+      databaseUrl:
+        'mysql://reader:password@db.example.com:3306/example?ssl-mode=VERIFY_IDENTITY',
       tableName: 'user_metrics',
       fields: [
         { name: 'user_id', type: 'string' },

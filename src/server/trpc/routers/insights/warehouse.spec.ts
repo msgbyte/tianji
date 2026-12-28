@@ -537,7 +537,7 @@ describe('warehouse query authorization', () => {
     const workspaceId = createId();
     const pgDatabase = database({
       workspaceId,
-      connectionUri: 'postgresql://user:pass@localhost:5432/analytics',
+      connectionUri: 'postgresql://user:pass@db.example.com:5432/analytics',
       dbDriver: 'postgresql',
     });
     mocks.prisma.warehouseDatabase.findFirst.mockImplementation(
@@ -556,6 +556,7 @@ describe('warehouse query authorization', () => {
     const clientRelease = vi.fn();
     mocks.getWarehouseConnection.mockReturnValue({
       driver: 'postgresql',
+      schema: 'public',
       pool: {
         connect: vi.fn(async () => ({
           query: clientQuery,
@@ -575,6 +576,7 @@ describe('warehouse query authorization', () => {
     expect(clientQuery.mock.calls).toEqual([
       ['BEGIN TRANSACTION READ ONLY'],
       ['SET LOCAL statement_timeout = 30000'],
+      ['SET LOCAL search_path = "public"'],
       [
         {
           text: 'WITH active AS (SELECT id FROM users) SELECT COUNT(*) AS total FROM active -- limit 1\nLIMIT 1000',
@@ -590,7 +592,7 @@ describe('warehouse query authorization', () => {
     const workspaceId = createId();
     const pgDatabase = database({
       workspaceId,
-      connectionUri: 'postgresql://user:pass@localhost:5432/analytics',
+      connectionUri: 'postgresql://user:pass@db.example.com:5432/analytics',
       dbDriver: 'postgresql',
     });
     mocks.prisma.warehouseDatabase.findFirst.mockResolvedValueOnce(pgDatabase);
@@ -604,6 +606,7 @@ describe('warehouse query authorization', () => {
     const pgRelease = vi.fn();
     mocks.getWarehouseConnection.mockReturnValueOnce({
       driver: 'postgresql',
+      schema: 'public',
       pool: {
         connect: vi.fn(async () => ({
           query: pgQuery,
@@ -670,7 +673,7 @@ describe('warehouse query authorization', () => {
       const workspaceId = createId();
       const pgDatabase = database({
         workspaceId,
-        connectionUri: 'postgresql://user:pass@localhost:5432/analytics',
+        connectionUri: 'postgresql://user:pass@db.example.com:5432/analytics',
         dbDriver: 'postgresql',
       });
       mocks.prisma.warehouseDatabase.findFirst.mockResolvedValue(pgDatabase);

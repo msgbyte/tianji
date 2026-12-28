@@ -52,9 +52,9 @@ const PG_SCHEMA_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * Extract schema from PostgreSQL connection URL
  * Defaults to 'public' if not specified or invalid
  */
-export function extractSchemaFromUrl(url: string): string {
+export function extractSchemaFromUrl(url: string | URL): string {
   try {
-    const parsed = new URL(url);
+    const parsed = typeof url === 'string' ? new URL(url) : url;
     const schema = parsed.searchParams.get('schema');
     if (schema && PG_SCHEMA_REGEX.test(schema)) {
       return schema;
@@ -154,15 +154,8 @@ const FORBIDDEN_WAREHOUSE_URI_PARAMS = new Set([
   'insecureauth',
 ]);
 
-const FORBIDDEN_MYSQL_SSL_KEYS = new Set([
-  'ca',
-  'cert',
-  'key',
-  'pfx',
-  'crl',
-  'dhparam',
-  'passphrase',
-]);
+const mysqlDateTypes = z.array(z.enum(['DATE', 'DATETIME', 'TIMESTAMP']));
+const MAX_MYSQL_CONNECTION_LIMIT = 100;
 
 const SAFE_MYSQL_CHARSET_REGEX = /^[A-Za-z0-9_]+$/;
 const SAFE_MYSQL_TIMEZONE_REGEX = /^(?:Z|local|[+-]\d{2}:\d{2})$/;
@@ -170,7 +163,7 @@ const DEFAULT_WAREHOUSE_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_WAREHOUSE_ROLLBACK_TIMEOUT_MS = 5_000;
 
 export type WarehouseSslOption =
-  | { rejectUnauthorized: boolean }
+  | { rejectUnauthorized: boolean; verifyIdentity?: boolean }
   | 'Amazon RDS';
 
 export interface ParsedWarehouseConnectionConfig {
@@ -181,9 +174,15 @@ export interface ParsedWarehouseConnectionConfig {
   password?: string;
   database?: string;
   schema: string;
-  ssl?: WarehouseSslOption;
+  ssl?: WarehouseSslOption | false;
   charset?: string;
   timezone?: string;
+  supportBigNumbers?: boolean;
+  bigNumberStrings?: boolean;
+  decimalNumbers?: boolean;
+  jsonStrings?: boolean;
+  dateStrings?: MysqlConnectionOptions['dateStrings'];
+  connectionLimit?: number;
 }
 
 function assertSafeWarehouseHostname(
@@ -224,26 +223,16 @@ function assertSafeWarehouseHostname(
 }
 
 function parsePostgresSslOption(
-  searchParams: URLSearchParams
-): { rejectUnauthorized: boolean } | undefined {
-  let sslMode: string | undefined;
-  let sslParam: string | undefined;
-  let useLibpqCompat = false;
-
-  for (const [key, value] of searchParams.entries()) {
-    const lowerKey = key.toLowerCase();
-    if (lowerKey === 'sslmode') {
-      sslMode = value.trim().toLowerCase();
-    } else if (lowerKey === 'ssl') {
-      sslParam = value.trim().toLowerCase();
-    } else if (lowerKey === 'uselibpqcompat') {
-      useLibpqCompat = value.trim().toLowerCase() === 'true';
-    }
-  }
+  params: ReadonlyMap<string, string>
+): { rejectUnauthorized: boolean } | false | undefined {
+  const sslMode = params.get('sslmode')?.trim().toLowerCase();
+  const sslParam = params.get('ssl')?.trim().toLowerCase();
+  const useLibpqCompat =
+    params.get('uselibpqcompat')?.trim().toLowerCase() === 'true';
 
   if (sslMode) {
     if (sslMode === 'disable') {
-      return undefined;
+      return false;
     }
     if (sslMode === 'no-verify') {
       return { rejectUnauthorized: false };
@@ -263,7 +252,7 @@ function parsePostgresSslOption(
 
   if (sslParam) {
     if (sslParam === 'false' || sslParam === '0' || sslParam === 'disable') {
-      return undefined;
+      return false;
     }
     if (sslParam === 'true' || sslParam === '1') {
       return { rejectUnauthorized: true };
@@ -278,20 +267,13 @@ function parsePostgresSslOption(
 }
 
 function parseMysqlSslOption(
-  searchParams: URLSearchParams
+  params: ReadonlyMap<string, string>
 ): WarehouseSslOption | undefined {
-  let sslParam: string | undefined;
-  let sslMode: string | undefined;
-
-  for (const [key, value] of searchParams.entries()) {
-    const lowerKey = key.toLowerCase();
-    if (lowerKey === 'ssl') {
-      sslParam = value.trim();
-    } else if (lowerKey === 'sslmode' || lowerKey === 'ssl-mode') {
-      sslMode = value.trim().toLowerCase();
-    }
+  const sslParam = params.get('ssl')?.trim();
+  const sslMode = params.get('sslmode')?.trim();
+  if (sslParam !== undefined && sslMode !== undefined) {
+    throw new Error('Specify only one MySQL ssl or sslmode option');
   }
-
   const rawValue = sslParam ?? sslMode;
   if (!rawValue) {
     return undefined;
@@ -312,6 +294,15 @@ function parseMysqlSslOption(
   }
 
   if (
+    lower === 'verify_identity' ||
+    lower === 'verify-identity' ||
+    lower === 'verify_full' ||
+    lower === 'verify-full'
+  ) {
+    return { rejectUnauthorized: true, verifyIdentity: true };
+  }
+
+  if (
     lower === 'true' ||
     lower === '1' ||
     lower === 'required' ||
@@ -319,9 +310,7 @@ function parseMysqlSslOption(
     lower === 'preferred' ||
     lower === 'prefer' ||
     lower === 'verify_ca' ||
-    lower === 'verify_identity' ||
-    lower === 'verify-ca' ||
-    lower === 'verify-full'
+    lower === 'verify-ca'
   ) {
     return { rejectUnauthorized: true };
   }
@@ -346,7 +335,7 @@ function parseMysqlSslOption(
     }
     const obj = parsedJson as Record<string, unknown>;
     for (const key of Object.keys(obj)) {
-      if (FORBIDDEN_MYSQL_SSL_KEYS.has(key.toLowerCase())) {
+      if (key !== 'rejectUnauthorized' && key !== 'verifyIdentity') {
         throw new Error(`Forbidden MySQL ssl option: ${key}`);
       }
     }
@@ -356,12 +345,51 @@ function parseMysqlSslOption(
     ) {
       throw new Error('Invalid MySQL ssl.rejectUnauthorized option');
     }
+    if (
+      obj.verifyIdentity !== undefined &&
+      typeof obj.verifyIdentity !== 'boolean'
+    ) {
+      throw new Error('Invalid MySQL ssl.verifyIdentity option');
+    }
+    if (obj.verifyIdentity && obj.rejectUnauthorized === false) {
+      throw new Error('MySQL verifyIdentity requires certificate verification');
+    }
     return {
       rejectUnauthorized: obj.rejectUnauthorized ?? true,
+      ...(obj.verifyIdentity !== undefined
+        ? { verifyIdentity: obj.verifyIdentity }
+        : {}),
     };
   }
 
-  throw new Error(`Unsupported MySQL ssl parameter: ${rawValue}`);
+  throw new Error('Unsupported MySQL ssl parameter');
+}
+
+function parseMysqlBoolean(value: string | undefined, name: string) {
+  if (value === undefined) return undefined;
+  if (value === 'true' || value === '1') return true;
+  if (value === 'false' || value === '0') return false;
+  throw new Error(`Invalid MySQL ${name} option`);
+}
+
+function parseMysqlDateStrings(value: string | undefined) {
+  if (value?.trimStart().startsWith('[')) {
+    try {
+      return mysqlDateTypes.parse(JSON.parse(value));
+    } catch {
+      throw new Error('Invalid MySQL dateStrings option');
+    }
+  }
+  return parseMysqlBoolean(value, 'dateStrings');
+}
+
+function parseMysqlConnectionLimit(value: string | undefined) {
+  if (value === undefined) return undefined;
+  const limit = Number(value);
+  if (!/^[1-9]\d*$/.test(value) || limit > MAX_MYSQL_CONNECTION_LIMIT) {
+    throw new Error('Invalid MySQL connectionLimit option');
+  }
+  return limit;
 }
 
 function decodeUriComponentSafely(value: string): string {
@@ -370,6 +398,22 @@ function decodeUriComponentSafely(value: string): string {
   } catch {
     throw new Error('Invalid percent-encoding in warehouse connection URI');
   }
+}
+
+function resolveWarehouseField(
+  name: 'user' | 'password' | 'database',
+  encoded: string,
+  queryValue: string | undefined
+): string | undefined {
+  const value = encoded ? decodeUriComponentSafely(encoded) : undefined;
+  if (value !== undefined && queryValue !== undefined && value !== queryValue) {
+    throw new Error(`Conflicting warehouse ${name} values`);
+  }
+  const resolved = value ?? queryValue;
+  if (resolved === '' || resolved?.includes('\0')) {
+    throw new Error(`Invalid warehouse ${name}`);
+  }
+  return resolved;
 }
 
 /**
@@ -410,13 +454,19 @@ export function parseWarehouseConnectionConfig(
     );
   }
 
-  for (const key of parsed.searchParams.keys()) {
-    const normalizedKey = key.trim().toLowerCase();
-    if (FORBIDDEN_WAREHOUSE_URI_PARAMS.has(normalizedKey)) {
+  const params = new Map<string, string>();
+  for (const [key, value] of parsed.searchParams) {
+    const lower = key.toLowerCase();
+    if (FORBIDDEN_WAREHOUSE_URI_PARAMS.has(lower.trim())) {
       throw new Error(
         `Forbidden warehouse connection URI parameter: "${key}"`
       );
     }
+    const name = isMysqlProtocol && lower === 'ssl-mode' ? 'sslmode' : lower;
+    if (params.has(name) && params.get(name) !== value) {
+      throw new Error(`Conflicting warehouse URI parameter: ${name}`);
+    }
+    params.set(name, value);
   }
 
   const host = parsed.hostname.replace(/^\[|\]$/g, '');
@@ -432,21 +482,21 @@ export function parseWarehouseConnectionConfig(
     throw new Error('Invalid warehouse connection port');
   }
 
-  const user = parsed.username
-    ? decodeUriComponentSafely(parsed.username)
-    : undefined;
-  const password = parsed.password
-    ? decodeUriComponentSafely(parsed.password)
-    : undefined;
-  const rawDbPath = parsed.pathname.replace(/^\//, '');
-  const database = rawDbPath ? decodeUriComponentSafely(rawDbPath) : undefined;
-  if (database && database.includes('\0')) {
-    throw new Error('Invalid warehouse database name');
-  }
+  const user = resolveWarehouseField('user', parsed.username, params.get('user'));
+  const password = resolveWarehouseField(
+    'password',
+    parsed.password,
+    params.get('password')
+  );
+  const database = resolveWarehouseField(
+    'database',
+    parsed.pathname.replace(/^\//, ''),
+    isMysqlProtocol ? params.get('database') : undefined
+  );
 
   if (detectedDriver === 'postgresql') {
-    const schema = extractSchemaFromUrl(url);
-    const ssl = parsePostgresSslOption(parsed.searchParams);
+    const schema = extractSchemaFromUrl(parsed);
+    const ssl = parsePostgresSslOption(params);
     return {
       driver: 'postgresql',
       host,
@@ -459,23 +509,10 @@ export function parseWarehouseConnectionConfig(
     };
   }
 
-  const ssl = parseMysqlSslOption(parsed.searchParams);
-  let charset: string | undefined;
-  let timezone: string | undefined;
-  for (const [key, value] of parsed.searchParams.entries()) {
-    const lowerKey = key.toLowerCase();
-    if (lowerKey === 'charset' && SAFE_MYSQL_CHARSET_REGEX.test(value)) {
-      charset = value;
-    } else if (lowerKey === 'timezone') {
-      // URLSearchParams decodes unencoded '+' as space (e.g. '?timezone=+08:00' -> ' 08:00')
-      const normalizedTimezone = value.startsWith(' ')
-        ? `+${value.slice(1)}`
-        : value;
-      if (SAFE_MYSQL_TIMEZONE_REGEX.test(normalizedTimezone)) {
-        timezone = normalizedTimezone;
-      }
-    }
-  }
+  const ssl = parseMysqlSslOption(params);
+  const charset = params.get('charset');
+  // URLSearchParams decodes an unencoded '+' as a space.
+  const timezone = params.get('timezone')?.replace(/^ /, '+');
 
   return {
     driver: 'mysql',
@@ -486,8 +523,25 @@ export function parseWarehouseConnectionConfig(
     database,
     schema: 'public',
     ssl,
-    charset,
-    timezone,
+    charset:
+      charset && SAFE_MYSQL_CHARSET_REGEX.test(charset) ? charset : undefined,
+    timezone:
+      timezone && SAFE_MYSQL_TIMEZONE_REGEX.test(timezone) ? timezone : undefined,
+    supportBigNumbers: parseMysqlBoolean(
+      params.get('supportbignumbers'),
+      'supportBigNumbers'
+    ),
+    bigNumberStrings: parseMysqlBoolean(
+      params.get('bignumberstrings'),
+      'bigNumberStrings'
+    ),
+    decimalNumbers: parseMysqlBoolean(
+      params.get('decimalnumbers'),
+      'decimalNumbers'
+    ),
+    jsonStrings: parseMysqlBoolean(params.get('jsonstrings'), 'jsonStrings'),
+    dateStrings: parseMysqlDateStrings(params.get('datestrings')),
+    connectionLimit: parseMysqlConnectionLimit(params.get('connectionlimit')),
   };
 }
 
@@ -593,9 +647,9 @@ function buildPgDriverConfig(
     user: config.user,
     password: config.password,
     database: config.database,
-    ssl: typeof config.ssl === 'object' ? config.ssl : false,
-    ...(config.schema !== 'public'
-      ? { options: `-c search_path=${config.schema},public` }
+    // pg reads PGSSLMODE only when ssl is unspecified.
+    ...(config.ssl === false || typeof config.ssl === 'object'
+      ? { ssl: config.ssl }
       : {}),
     connectionTimeoutMillis: DEFAULT_WAREHOUSE_CONNECT_TIMEOUT_MS,
     stream: () => new SafeWarehousePgSocket(policy),
@@ -615,6 +669,12 @@ function buildMysqlDriverConfig(
     ...(config.ssl ? { ssl: config.ssl } : {}),
     ...(config.charset ? { charset: config.charset } : {}),
     ...(config.timezone ? { timezone: config.timezone } : {}),
+    supportBigNumbers: config.supportBigNumbers,
+    bigNumberStrings: config.bigNumberStrings,
+    decimalNumbers: config.decimalNumbers,
+    jsonStrings: config.jsonStrings,
+    dateStrings: config.dateStrings,
+    connectionLimit: config.connectionLimit,
     multipleStatements: false,
     flags: ['-MULTI_STATEMENTS', '-LOCAL_FILES'],
     connectTimeout: DEFAULT_WAREHOUSE_CONNECT_TIMEOUT_MS,
@@ -764,7 +824,7 @@ export function clearWarehouseApplicationsCache(workspaceId?: string): void {
 // Connection pool types
 export type WarehouseConnection =
   | { driver: 'mysql'; pool: MysqlPool }
-  | { driver: 'postgresql'; pool: pg.Pool };
+  | { driver: 'postgresql'; pool: pg.Pool; schema: string };
 
 const mysqlConnections = new Map<string, MysqlPool>();
 const pgConnections = new Map<string, pg.Pool>();
@@ -785,7 +845,7 @@ export function getWarehouseConnection(
       pool = new pg.Pool(buildPgDriverConfig(parsedConfig));
       pgConnections.set(url, pool);
     }
-    return { driver: 'postgresql', pool };
+    return { driver: 'postgresql', pool, schema: parsedConfig.schema };
   }
 
   // Default to MySQL with allowlisted options and stacked queries disabled
@@ -846,6 +906,11 @@ export async function executeWarehouseReadOnlyQuery(
       if (Number.isSafeInteger(timeoutMs) && timeoutMs > 0) {
         await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
       }
+      // Pin unqualified names to the synchronized schema without startup options
+      // or session state that can leak across transactions in a pooler.
+      await client.query(
+        `SET LOCAL search_path = ${quoteWarehouseIdentifierText(connection.schema)}`
+      );
       // Extended query protocol forbids multi-statement strings at the PG wire level.
       const result = await client.query({
         text: sql,
@@ -961,6 +1026,11 @@ export async function pingWarehouse(
     });
     return true;
   } catch (error) {
+    if (conn && isMysqlTimeoutError(error)) {
+      // mysql2 queues end() behind the query even after its callback timed out.
+      conn.destroy();
+      conn = undefined;
+    }
     if (error instanceof SsrfBlockedError) {
       throw error;
     }
@@ -1131,8 +1201,7 @@ export async function getWarehouseTables(
 
   let tables: WarehouseTableMeta[];
   if (connection.driver === 'postgresql') {
-    const schema = extractSchemaFromUrl(url);
-    tables = await getPostgresqlTables(connection.pool, schema);
+    tables = await getPostgresqlTables(connection.pool, connection.schema);
   } else {
     tables = await getMysqlTables(connection.pool);
   }
