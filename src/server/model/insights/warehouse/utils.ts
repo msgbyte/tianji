@@ -1,8 +1,11 @@
+import net, { isIP } from 'node:net';
 import { z } from 'zod';
 import {
   createPool as createMysqlPool,
   Pool as MysqlPool,
+  PoolOptions as MysqlPoolOptions,
   createConnection as createMysqlConnection,
+  ConnectionOptions as MysqlConnectionOptions,
 } from 'mysql2/promise';
 import pg from 'pg';
 import { env } from '../../../utils/env.js';
@@ -16,6 +19,14 @@ import {
 } from '@tianji/shared';
 import { getWorkspaceConfig } from '../../workspace/config.js';
 import { INIT_WORKSPACE_ID } from '../../../utils/const.js';
+import {
+  assertSafeIpAddress,
+  createSafeLookup,
+  isPrivateNetworkAllowed,
+  resolveSafeAddresses,
+  SsrfBlockedError,
+  type OutboundUrlOptions,
+} from '../../../utils/ssrf.js';
 
 export type WarehouseDriver = 'mysql' | 'postgresql';
 
@@ -113,15 +124,513 @@ export function quoteWarehouseIdentifierReference(reference: string): Prisma.Sql
   return quoteWarehouseIdentifierPath(...parts);
 }
 
+const FORBIDDEN_WAREHOUSE_URI_PARAMS = new Set([
+  // Socket / host override
+  'host',
+  'hostaddr',
+  'socketpath',
+  // PostgreSQL local file reads & startup option injection
+  'sslcert',
+  'sslkey',
+  'sslrootcert',
+  'sslcrl',
+  'sslcrldir',
+  'sslpassword',
+  'passfile',
+  'pgpassfile',
+  'service',
+  'options',
+  'replication',
+  // MySQL dangerous flags, stacked queries, and client/file hooks
+  'flags',
+  'multiplestatements',
+  'localinfile',
+  'infilestreamfactory',
+  'authplugins',
+  'localaddress',
+  'stream',
+  'queryformat',
+  'typecast',
+  'insecureauth',
+]);
+
+const FORBIDDEN_MYSQL_SSL_KEYS = new Set([
+  'ca',
+  'cert',
+  'key',
+  'pfx',
+  'crl',
+  'dhparam',
+  'passphrase',
+]);
+
+const SAFE_MYSQL_CHARSET_REGEX = /^[A-Za-z0-9_]+$/;
+const SAFE_MYSQL_TIMEZONE_REGEX = /^(?:Z|local|[+-]\d{2}:\d{2})$/;
+const DEFAULT_WAREHOUSE_CONNECT_TIMEOUT_MS = 10_000;
+const DEFAULT_WAREHOUSE_ROLLBACK_TIMEOUT_MS = 5_000;
+
+export type WarehouseSslOption =
+  | { rejectUnauthorized: boolean }
+  | 'Amazon RDS';
+
+export interface ParsedWarehouseConnectionConfig {
+  driver: WarehouseDriver;
+  host: string;
+  port: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  schema: string;
+  ssl?: WarehouseSslOption;
+  charset?: string;
+  timezone?: string;
+}
+
+function assertSafeWarehouseHostname(
+  host: string,
+  policy: OutboundUrlOptions = {}
+): void {
+  const cleanHost = host.trim().replace(/^\[|\]$/g, '');
+  if (
+    !cleanHost ||
+    cleanHost.startsWith('/') ||
+    cleanHost.includes('/') ||
+    cleanHost.includes('\\') ||
+    cleanHost.includes('\0')
+  ) {
+    throw new SsrfBlockedError('Invalid warehouse host.');
+  }
+
+  const allowPrivate = policy.allowPrivate ?? isPrivateNetworkAllowed();
+  if (isIP(cleanHost)) {
+    assertSafeIpAddress(cleanHost, allowPrivate);
+    return;
+  }
+
+  if (!allowPrivate) {
+    const normalized = cleanHost.toLowerCase().replace(/\.$/, '');
+    if (
+      !normalized.includes('.') ||
+      /(^|\.)localhost$/i.test(normalized) ||
+      /(^|\.)svc$|(^|\.)kubernetes\.default$|\.(cluster\.local|internal|local)$/i.test(
+        normalized
+      )
+    ) {
+      throw new SsrfBlockedError(
+        'Warehouse host must resolve to a public IP address.'
+      );
+    }
+  }
+}
+
+function parsePostgresSslOption(
+  searchParams: URLSearchParams
+): { rejectUnauthorized: boolean } | undefined {
+  let sslMode: string | undefined;
+  let sslParam: string | undefined;
+  let useLibpqCompat = false;
+
+  for (const [key, value] of searchParams.entries()) {
+    const lowerKey = key.toLowerCase();
+    if (lowerKey === 'sslmode') {
+      sslMode = value.trim().toLowerCase();
+    } else if (lowerKey === 'ssl') {
+      sslParam = value.trim().toLowerCase();
+    } else if (lowerKey === 'uselibpqcompat') {
+      useLibpqCompat = value.trim().toLowerCase() === 'true';
+    }
+  }
+
+  if (sslMode) {
+    if (sslMode === 'disable') {
+      return undefined;
+    }
+    if (sslMode === 'no-verify') {
+      return { rejectUnauthorized: false };
+    }
+    if (sslMode === 'verify-ca' || sslMode === 'verify-full') {
+      return { rejectUnauthorized: true };
+    }
+    if (
+      sslMode === 'allow' ||
+      sslMode === 'prefer' ||
+      sslMode === 'require'
+    ) {
+      return { rejectUnauthorized: !useLibpqCompat };
+    }
+    throw new Error(`Unsupported PostgreSQL sslmode: ${sslMode}`);
+  }
+
+  if (sslParam) {
+    if (sslParam === 'false' || sslParam === '0' || sslParam === 'disable') {
+      return undefined;
+    }
+    if (sslParam === 'true' || sslParam === '1') {
+      return { rejectUnauthorized: true };
+    }
+    if (sslParam === 'no-verify') {
+      return { rejectUnauthorized: false };
+    }
+    throw new Error(`Unsupported PostgreSQL ssl parameter: ${sslParam}`);
+  }
+
+  return undefined;
+}
+
+function parseMysqlSslOption(
+  searchParams: URLSearchParams
+): WarehouseSslOption | undefined {
+  let sslParam: string | undefined;
+  let sslMode: string | undefined;
+
+  for (const [key, value] of searchParams.entries()) {
+    const lowerKey = key.toLowerCase();
+    if (lowerKey === 'ssl') {
+      sslParam = value.trim();
+    } else if (lowerKey === 'sslmode' || lowerKey === 'ssl-mode') {
+      sslMode = value.trim().toLowerCase();
+    }
+  }
+
+  const rawValue = sslParam ?? sslMode;
+  if (!rawValue) {
+    return undefined;
+  }
+
+  const lower = rawValue.toLowerCase();
+  if (
+    lower === 'false' ||
+    lower === '0' ||
+    lower === 'disable' ||
+    lower === 'disabled'
+  ) {
+    return undefined;
+  }
+
+  if (lower === 'amazon rds') {
+    return 'Amazon RDS';
+  }
+
+  if (
+    lower === 'true' ||
+    lower === '1' ||
+    lower === 'required' ||
+    lower === 'require' ||
+    lower === 'preferred' ||
+    lower === 'prefer' ||
+    lower === 'verify_ca' ||
+    lower === 'verify_identity' ||
+    lower === 'verify-ca' ||
+    lower === 'verify-full'
+  ) {
+    return { rejectUnauthorized: true };
+  }
+
+  if (lower === 'no-verify' || lower === 'skip-verify') {
+    return { rejectUnauthorized: false };
+  }
+
+  if (rawValue.startsWith('{') && rawValue.endsWith('}')) {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawValue);
+    } catch {
+      throw new Error('Invalid MySQL ssl parameter');
+    }
+    if (
+      !parsedJson ||
+      typeof parsedJson !== 'object' ||
+      Array.isArray(parsedJson)
+    ) {
+      throw new Error('Invalid MySQL ssl parameter');
+    }
+    const obj = parsedJson as Record<string, unknown>;
+    for (const key of Object.keys(obj)) {
+      if (FORBIDDEN_MYSQL_SSL_KEYS.has(key.toLowerCase())) {
+        throw new Error(`Forbidden MySQL ssl option: ${key}`);
+      }
+    }
+    if (
+      obj.rejectUnauthorized !== undefined &&
+      typeof obj.rejectUnauthorized !== 'boolean'
+    ) {
+      throw new Error('Invalid MySQL ssl.rejectUnauthorized option');
+    }
+    return {
+      rejectUnauthorized: obj.rejectUnauthorized ?? true,
+    };
+  }
+
+  throw new Error(`Unsupported MySQL ssl parameter: ${rawValue}`);
+}
+
+function decodeUriComponentSafely(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new Error('Invalid percent-encoding in warehouse connection URI');
+  }
+}
+
 /**
- * Strip `multipleStatements` from a MySQL connection URI so URL query
- * parameters cannot re-enable stacked statements when creating a pool.
+ * Strictly parse and validate a warehouse connection URI into an allowlisted
+ * driver configuration object, rejecting unsafe hosts, Unix sockets, and
+ * dangerous driver query parameters.
+ */
+export function parseWarehouseConnectionConfig(
+  url: string,
+  driver?: WarehouseDriver,
+  policy: OutboundUrlOptions = {}
+): ParsedWarehouseConnectionConfig {
+  if (typeof url !== 'string' || !url.trim()) {
+    throw new Error('Warehouse url is not set');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    throw new Error('Invalid warehouse connection URI');
+  }
+
+  const protocol = parsed.protocol.replace(/:$/, '').toLowerCase();
+  const isPgProtocol = protocol === 'postgresql' || protocol === 'postgres';
+  const isMysqlProtocol = protocol === 'mysql';
+
+  if (!isPgProtocol && !isMysqlProtocol) {
+    throw new Error(
+      `Unsupported warehouse connection protocol: ${parsed.protocol}`
+    );
+  }
+
+  const detectedDriver: WarehouseDriver = isPgProtocol ? 'postgresql' : 'mysql';
+  if (driver && driver !== detectedDriver) {
+    throw new Error(
+      `Warehouse connection URI protocol "${protocol}" does not match driver "${driver}"`
+    );
+  }
+
+  for (const key of parsed.searchParams.keys()) {
+    const normalizedKey = key.trim().toLowerCase();
+    if (FORBIDDEN_WAREHOUSE_URI_PARAMS.has(normalizedKey)) {
+      throw new Error(
+        `Forbidden warehouse connection URI parameter: "${key}"`
+      );
+    }
+  }
+
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (!host) {
+    throw new Error('Warehouse connection URI must specify a host');
+  }
+
+  assertSafeWarehouseHostname(host, policy);
+
+  const defaultPort = detectedDriver === 'postgresql' ? 5432 : 3306;
+  const port = parsed.port ? Number(parsed.port) : defaultPort;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Invalid warehouse connection port');
+  }
+
+  const user = parsed.username
+    ? decodeUriComponentSafely(parsed.username)
+    : undefined;
+  const password = parsed.password
+    ? decodeUriComponentSafely(parsed.password)
+    : undefined;
+  const rawDbPath = parsed.pathname.replace(/^\//, '');
+  const database = rawDbPath ? decodeUriComponentSafely(rawDbPath) : undefined;
+  if (database && database.includes('\0')) {
+    throw new Error('Invalid warehouse database name');
+  }
+
+  if (detectedDriver === 'postgresql') {
+    const schema = extractSchemaFromUrl(url);
+    const ssl = parsePostgresSslOption(parsed.searchParams);
+    return {
+      driver: 'postgresql',
+      host,
+      port,
+      user,
+      password,
+      database,
+      schema,
+      ssl,
+    };
+  }
+
+  const ssl = parseMysqlSslOption(parsed.searchParams);
+  let charset: string | undefined;
+  let timezone: string | undefined;
+  for (const [key, value] of parsed.searchParams.entries()) {
+    const lowerKey = key.toLowerCase();
+    if (lowerKey === 'charset' && SAFE_MYSQL_CHARSET_REGEX.test(value)) {
+      charset = value;
+    } else if (lowerKey === 'timezone') {
+      // URLSearchParams decodes unencoded '+' as space (e.g. '?timezone=+08:00' -> ' 08:00')
+      const normalizedTimezone = value.startsWith(' ')
+        ? `+${value.slice(1)}`
+        : value;
+      if (SAFE_MYSQL_TIMEZONE_REGEX.test(normalizedTimezone)) {
+        timezone = normalizedTimezone;
+      }
+    }
+  }
+
+  return {
+    driver: 'mysql',
+    host,
+    port,
+    user,
+    password,
+    database,
+    schema: 'public',
+    ssl,
+    charset,
+    timezone,
+  };
+}
+
+class SafeWarehousePgSocket extends net.Socket {
+  private readonly policy: OutboundUrlOptions;
+
+  constructor(policy: OutboundUrlOptions = {}) {
+    super();
+    this.policy = policy;
+  }
+
+  override connect(...args: any[]): this {
+    const first = args[0];
+    let port: number | undefined;
+    let host: string | undefined;
+
+    if (
+      typeof first === 'number' ||
+      (typeof first === 'string' && /^\d+$/.test(first))
+    ) {
+      port = Number(first);
+      host = typeof args[1] === 'string' ? args[1] : undefined;
+    } else if (first && typeof first === 'object' && !Array.isArray(first)) {
+      if (first.path) {
+        process.nextTick(() =>
+          this.destroy(
+            new SsrfBlockedError('Warehouse Unix domain sockets are not allowed.')
+          )
+        );
+        return this;
+      }
+      port =
+        typeof first.port === 'number' ? first.port : Number(first.port);
+      host = typeof first.host === 'string' ? first.host : undefined;
+    } else {
+      process.nextTick(() =>
+        this.destroy(
+          new SsrfBlockedError('Warehouse Unix domain sockets are not allowed.')
+        )
+      );
+      return this;
+    }
+
+    if (
+      !host ||
+      typeof port !== 'number' ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535
+    ) {
+      process.nextTick(() =>
+        this.destroy(
+          new SsrfBlockedError('Invalid warehouse target host or port.')
+        )
+      );
+      return this;
+    }
+
+    try {
+      assertSafeWarehouseHostname(host, this.policy);
+    } catch (error) {
+      process.nextTick(() => this.destroy(error as Error));
+      return this;
+    }
+
+    const callback =
+      typeof args[args.length - 1] === 'function'
+        ? args[args.length - 1]
+        : undefined;
+    const connectOpts: net.TcpSocketConnectOpts = {
+      host,
+      port,
+      lookup: createSafeLookup(this.policy),
+    };
+    return callback
+      ? super.connect(connectOpts, callback)
+      : super.connect(connectOpts);
+  }
+}
+
+function createSafeMysqlStream(
+  host: string,
+  port: number,
+  policy: OutboundUrlOptions = {}
+): net.Socket {
+  assertSafeWarehouseHostname(host, policy);
+  const socket = net.connect({
+    host,
+    port,
+    lookup: createSafeLookup(policy),
+  });
+  socket.setNoDelay(true);
+  return socket;
+}
+
+function buildPgDriverConfig(
+  config: ParsedWarehouseConnectionConfig,
+  policy: OutboundUrlOptions = {}
+): pg.PoolConfig {
+  return {
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    password: config.password,
+    database: config.database,
+    ssl: typeof config.ssl === 'object' ? config.ssl : false,
+    ...(config.schema !== 'public'
+      ? { options: `-c search_path=${config.schema},public` }
+      : {}),
+    connectionTimeoutMillis: DEFAULT_WAREHOUSE_CONNECT_TIMEOUT_MS,
+    stream: () => new SafeWarehousePgSocket(policy),
+  };
+}
+
+function buildMysqlDriverConfig(
+  config: ParsedWarehouseConnectionConfig,
+  policy: OutboundUrlOptions = {}
+): MysqlPoolOptions & MysqlConnectionOptions {
+  return {
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    password: config.password,
+    database: config.database,
+    ...(config.ssl ? { ssl: config.ssl } : {}),
+    ...(config.charset ? { charset: config.charset } : {}),
+    ...(config.timezone ? { timezone: config.timezone } : {}),
+    multipleStatements: false,
+    flags: ['-MULTI_STATEMENTS', '-LOCAL_FILES'],
+    connectTimeout: DEFAULT_WAREHOUSE_CONNECT_TIMEOUT_MS,
+    stream: () => createSafeMysqlStream(config.host, config.port, policy),
+  };
+}
+
+/**
+ * Strip forbidden parameters (such as `multipleStatements`, `flags`, and
+ * `socketPath`) from a MySQL connection URI.
  */
 export function sanitizeMysqlConnectionUri(url: string): string {
   try {
     const parsed = new URL(url);
     for (const key of Array.from(parsed.searchParams.keys())) {
-      if (key.toLowerCase() === 'multiplestatements') {
+      if (FORBIDDEN_WAREHOUSE_URI_PARAMS.has(key.toLowerCase())) {
         parsed.searchParams.delete(key);
       }
     }
@@ -268,34 +777,52 @@ export function getWarehouseConnection(
     throw new Error('Warehouse url is not set');
   }
 
-  const detectedDriver = driver ?? detectDriverFromUrl(url);
+  const parsedConfig = parseWarehouseConnectionConfig(url, driver);
 
-  if (detectedDriver === 'postgresql') {
+  if (parsedConfig.driver === 'postgresql') {
     let pool = pgConnections.get(url);
     if (!pool) {
-      const schema = extractSchemaFromUrl(url);
-      pool = new pg.Pool({
-        connectionString: url,
-        options: `-c search_path=${schema},public`,
-      });
+      pool = new pg.Pool(buildPgDriverConfig(parsedConfig));
       pgConnections.set(url, pool);
     }
     return { driver: 'postgresql', pool };
   }
 
-  // Default to MySQL with multipleStatements explicitly disabled
+  // Default to MySQL with allowlisted options and stacked queries disabled
   let pool = mysqlConnections.get(url);
   if (!pool) {
-    pool = createMysqlPool({
-      uri: sanitizeMysqlConnectionUri(url),
-      multipleStatements: false,
-    });
+    pool = createMysqlPool(buildMysqlDriverConfig(parsedConfig));
     mysqlConnections.set(url, pool);
   }
   return { driver: 'mysql', pool };
 }
 
 export const DEFAULT_WAREHOUSE_QUERY_TIMEOUT_MS = 30_000;
+
+function isMysqlTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const err = error as { code?: unknown; errno?: unknown; message?: unknown };
+  return (
+    err.code === 'PROTOCOL_SEQUENCE_TIMEOUT' ||
+    err.code === 'ETIMEDOUT' ||
+    err.errno === 'PROTOCOL_SEQUENCE_TIMEOUT' ||
+    (typeof err.message === 'string' &&
+      /Query inactivity timeout/i.test(err.message))
+  );
+}
+
+function destroyMysqlConnection(conn: {
+  destroy?: () => void;
+  release: () => void;
+}): void {
+  if (typeof conn.destroy === 'function') {
+    conn.destroy();
+  } else {
+    conn.release();
+  }
+}
 
 /**
  * Execute a single validated SELECT query inside an explicit database read-only
@@ -313,6 +840,7 @@ export async function executeWarehouseReadOnlyQuery(
 
   if (connection.driver === 'postgresql') {
     const client = await connection.pool.connect();
+    let destroyClient = false;
     try {
       await client.query('BEGIN TRANSACTION READ ONLY');
       if (Number.isSafeInteger(timeoutMs) && timeoutMs > 0) {
@@ -335,17 +863,26 @@ export async function executeWarehouseReadOnlyQuery(
       try {
         await client.query('ROLLBACK');
       } catch {
-        // Ignore rollback errors if the connection failed
+        destroyClient = true;
       } finally {
-        client.release();
+        if (destroyClient) {
+          client.release(true);
+        } else {
+          client.release();
+        }
       }
     }
   }
 
   const conn = await connection.pool.getConnection();
+  let shouldDestroyConn = false;
   try {
     await conn.query('START TRANSACTION READ ONLY');
-    const [rows, fields] = await conn.query(sql);
+    const queryConfig =
+      Number.isSafeInteger(timeoutMs) && timeoutMs > 0
+        ? { sql, timeout: timeoutMs }
+        : { sql };
+    const [rows, fields] = await conn.query(queryConfig);
     const rowsArray = Array.isArray(rows) ? rows : [];
     const columns = (Array.isArray(fields) ? fields : []).map((field) => ({
       name: field.name,
@@ -355,19 +892,36 @@ export async function executeWarehouseReadOnlyQuery(
       columns,
       rows: rowsArray,
     };
+  } catch (error) {
+    if (isMysqlTimeoutError(error)) {
+      shouldDestroyConn = true;
+    }
+    throw error;
   } finally {
-    try {
-      await conn.query('ROLLBACK');
-    } catch {
-      // Ignore rollback errors if the connection failed
-    } finally {
-      conn.release();
+    if (shouldDestroyConn) {
+      destroyMysqlConnection(conn);
+    } else {
+      try {
+        await conn.query({
+          sql: 'ROLLBACK',
+          timeout: DEFAULT_WAREHOUSE_ROLLBACK_TIMEOUT_MS,
+        });
+      } catch {
+        shouldDestroyConn = true;
+      } finally {
+        if (shouldDestroyConn) {
+          destroyMysqlConnection(conn);
+        } else {
+          conn.release();
+        }
+      }
     }
   }
 }
 
 /**
  * Ping the warehouse connection by URL (or default env url).
+ * Validates the URI and target IP addresses before connecting.
  * Returns true if the connection is healthy.
  */
 export async function pingWarehouse(
@@ -376,15 +930,19 @@ export async function pingWarehouse(
 ): Promise<boolean> {
   if (!url) return false;
 
-  const detectedDriver = driver ?? detectDriverFromUrl(url);
+  const parsedConfig = parseWarehouseConnectionConfig(url, driver);
+  await resolveSafeAddresses(parsedConfig.host);
 
-  if (detectedDriver === 'postgresql') {
-    const client = new pg.Client({ connectionString: url });
+  if (parsedConfig.driver === 'postgresql') {
+    const client = new pg.Client(buildPgDriverConfig(parsedConfig));
     try {
       await client.connect();
       await client.query('SELECT 1');
       return true;
     } catch (error) {
+      if (error instanceof SsrfBlockedError) {
+        throw error;
+      }
       return false;
     } finally {
       try {
@@ -394,14 +952,18 @@ export async function pingWarehouse(
   }
 
   // MySQL
-  const conn = await createMysqlConnection({
-    uri: sanitizeMysqlConnectionUri(url),
-    multipleStatements: false,
-  });
+  let conn: Awaited<ReturnType<typeof createMysqlConnection>> | undefined;
   try {
-    await conn.query('SELECT 1');
+    conn = await createMysqlConnection(buildMysqlDriverConfig(parsedConfig));
+    await conn.query({
+      sql: 'SELECT 1',
+      timeout: DEFAULT_WAREHOUSE_CONNECT_TIMEOUT_MS,
+    });
     return true;
   } catch (error) {
+    if (error instanceof SsrfBlockedError) {
+      throw error;
+    }
     return false;
   } finally {
     try {

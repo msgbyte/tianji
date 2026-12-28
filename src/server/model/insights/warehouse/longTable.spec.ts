@@ -251,7 +251,7 @@ describe('WarehouseInsightsSqlBuilder', () => {
         {
           name: 'malicious_long',
           type: 'longTable',
-          databaseUrl: 'mysql://user:pass@localhost:3306/db',
+          databaseUrl: 'mysql://user:pass@warehouse.example.com:3306/db',
           eventTable: {
             name: 'events',
             eventNameField: 'event_name',

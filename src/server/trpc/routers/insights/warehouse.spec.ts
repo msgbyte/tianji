@@ -240,11 +240,12 @@ describe('warehouse database router lifecycle', () => {
     );
     const caller = await createCaller();
 
-    await caller.database.delete({
+    const res = await caller.database.delete({
       workspaceId,
       id: 'database-id',
     });
 
+    expect(res).not.toHaveProperty('connectionUri');
     expect(mocks.disposeWarehouseConnection).toHaveBeenCalledWith(oldUri);
   });
 });
@@ -493,8 +494,8 @@ describe('warehouse query authorization', () => {
       async ({ where }: any) =>
         matchesTenant(where, currentDatabase) ? currentDatabase : null
     );
-    const connQuery = vi.fn(async (sql: string) => {
-      if (sql.startsWith('SELECT')) {
+    const connQuery = vi.fn(async (arg: any) => {
+      if (typeof arg === 'object' && arg !== null && arg.sql?.startsWith('SELECT')) {
         return [[{ name: 'Alice' }], [{ name: 'name', type: 253 }]];
       }
       return [[], []];
@@ -520,8 +521,14 @@ describe('warehouse query authorization', () => {
     expect(result.rows).toEqual([{ name: 'Alice' }]);
     expect(connQuery.mock.calls.map((c) => c[0])).toEqual([
       'START TRANSACTION READ ONLY',
-      "SELECT name FROM customers WHERE note != 'limit'\nLIMIT 1000",
-      'ROLLBACK',
+      {
+        sql: "SELECT name FROM customers WHERE note != 'limit'\nLIMIT 1000",
+        timeout: 30000,
+      },
+      {
+        sql: 'ROLLBACK',
+        timeout: 5000,
+      },
     ]);
     expect(connRelease).toHaveBeenCalledTimes(1);
   });
@@ -620,8 +627,8 @@ describe('warehouse query authorization', () => {
     mocks.prisma.warehouseDatabase.findFirst.mockResolvedValueOnce(
       mysqlDatabase
     );
-    const mysqlQuery = vi.fn(async (sql: string) => {
-      if (sql.startsWith('SELECT')) {
+    const mysqlQuery = vi.fn(async (arg: any) => {
+      if (typeof arg === 'object' && arg !== null && arg.sql?.startsWith('SELECT')) {
         throw new Error('mysql failure');
       }
       return [[], []];
@@ -644,7 +651,10 @@ describe('warehouse query authorization', () => {
         sql: 'SELECT 1',
       })
     ).rejects.toThrow('Query execution failed: mysql failure');
-    expect(mysqlQuery).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(mysqlQuery).toHaveBeenLastCalledWith({
+      sql: 'ROLLBACK',
+      timeout: 5000,
+    });
     expect(mysqlRelease).toHaveBeenCalledTimes(1);
   });
 

@@ -522,18 +522,18 @@ export async function insightsLongTableWarehouseEvents(
     throw new Error('Database url is not set');
   }
 
-  const connection = getWarehouseConnection(application.databaseUrl);
   const eventTable = application.eventTable;
-
-  if (connection.driver === 'postgresql') {
-    throw new Error('PostgreSQL connection is not supported yet');
-  }
-
   const eventNameColumn = quoteMysqlIdentifierText(eventTable.eventNameField);
   const dateColumn = quoteMysqlIdentifierText(
     eventTable.dateBasedCreatedAtField ?? eventTable.createdAtField
   );
   const tableName = quoteMysqlIdentifierText(eventTable.name);
+
+  const connection = getWarehouseConnection(application.databaseUrl);
+
+  if (connection.driver === 'postgresql') {
+    throw new Error('PostgreSQL connection is not supported yet');
+  }
 
   const [rows] = await connection.pool.query(`
 SELECT DISTINCT event_name
@@ -568,13 +568,7 @@ export async function insightsLongTableWarehouseFilterParams(
     throw new Error('Database url is not set');
   }
 
-  const connection = getWarehouseConnection(application.databaseUrl);
   const eventParametersTable = application.eventParametersTable;
-
-  if (connection.driver === 'postgresql') {
-    throw new Error('PostgreSQL connection is not supported yet');
-  }
-
   const paramsNameColumn = quoteMysqlIdentifierText(
     eventParametersTable.paramsNameField
   );
@@ -583,6 +577,12 @@ export async function insightsLongTableWarehouseFilterParams(
       eventParametersTable.createdAtField
   );
   const tableName = quoteMysqlIdentifierText(eventParametersTable.name);
+
+  const connection = getWarehouseConnection(application.databaseUrl);
+
+  if (connection.driver === 'postgresql') {
+    throw new Error('PostgreSQL connection is not supported yet');
+  }
 
   const [rows] = await connection.pool.query(`
 SELECT DISTINCT param_value
