@@ -19,6 +19,7 @@ Tianji supports various environment variables to customize its behavior. You can
 | `AUDIT_LOG_RETENTION_DAYS` | Number of days to retain audit logs | `30` | `90` |
 | `ANALYTICS_EVENT_RETENTION_DAYS` | Number of days to retain PostgreSQL `WebsiteEvent` and `ApplicationEvent` records (cascades event data only; does not delete sessions or ClickHouse data; ignores `DISABLE_AUTO_CLEAR`; positive integer up to `36500`, disabled by default) | `0` (disabled) | `90` |
 | `DISABLE_ACCESS_LOGS` | Disable access logs | `false` | `true` |
+| `VERBOSE_ACCESS_LOGS` | Include successful `POST /serverStatus/report` heartbeats in access logs. `DISABLE_ACCESS_LOGS` takes precedence. | `false` | `true` |
 | `DB_DEBUG` | Enable database debugging | `false` | `true` |
 | `ALPHA_MODE` | Enable alpha features | `false` | `true` |
 | `ENABLE_FUNCTION_WORKER` | Enable function worker | `false` | `true` |
