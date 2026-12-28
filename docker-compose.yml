@@ -16,6 +16,11 @@ services:
     depends_on:
       - postgres
     restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
   postgres:
     image: postgres:15.4-alpine
     environment:
