@@ -924,6 +924,14 @@ describe('validateSqlIsQuery', () => {
         "SELECT database_to_xml(true, true, '')",
         "SELECT table_to_xml('users', true, true, '')",
         'SELECT pg_sleep(10)',
+        "SELECT current_setting('data_directory')",
+        'SELECT pg_current_logfile()',
+        'SELECT pg_tablespace_location(1663)',
+        'SELECT pg_stat_reset()',
+        "SELECT pg_stat_reset_shared('bgwriter')",
+        'SELECT pg_log_backend_memory_contexts(1)',
+        "SELECT pg_notify('ch', 'payload')",
+        "SELECT gin_clean_pending_list('idx')",
       ])('should reject PostgreSQL high-risk function: %s', (sql) => {
         expect(validateSqlIsQuery(sql, 'postgresql')).toBe(false);
       });
@@ -933,6 +941,8 @@ describe('validateSqlIsQuery', () => {
         "SELECT `load_file`('/etc/passwd')",
         'SELECT sleep(5)',
         "SELECT benchmark(1000000, md5('a'))",
+        "SELECT master_pos_wait('binlog.000001', 100)",
+        "SELECT source_pos_wait('binlog.000001', 100)",
       ])('should reject MySQL high-risk function: %s', (sql) => {
         expect(validateSqlIsQuery(sql, 'mysql')).toBe(false);
       });
