@@ -16,7 +16,11 @@ import {
   PageModelSchema,
 } from '../../prisma/zod/index.js';
 import { customDomainManager } from '../../model/page/manager.js';
-import { validateAndNormalizeCustomDomain } from '../../model/page/domain.js';
+import {
+  getRoutablePageDomain,
+  normalizeCustomDomain,
+  validateAndNormalizeCustomDomain,
+} from '../../model/page/domain.js';
 import { invalidateStaticPageCache } from '../../router/staticPage.js';
 
 // Union type for page info
@@ -188,15 +192,6 @@ export const pageRouter = router({
           },
         });
 
-        if (page.domain) {
-          customDomainManager.updatePageDomain(page.domain, {
-            workspaceId: page.workspaceId,
-            pageId: page.id,
-            slug: page.slug,
-            type: 'status',
-          });
-        }
-
         return { ...page, type: 'status' as const };
       } else {
         const { description, payload } = input as any;
@@ -211,15 +206,6 @@ export const pageRouter = router({
             payload: payload || {},
           },
         });
-
-        if (page.domain) {
-          customDomainManager.updatePageDomain(page.domain, {
-            workspaceId: page.workspaceId,
-            pageId: page.id,
-            slug: page.slug,
-            type: 'static',
-          });
-        }
 
         return { ...page, type: 'static' as const };
       }
@@ -251,18 +237,35 @@ export const pageRouter = router({
     .output(PageInfoSchema)
     .mutation(async ({ input, ctx }) => {
       const { id, workspaceId, slug, domain } = input;
-      const hasDomainInput = domain !== undefined;
-      const normalizedDomain = hasDomainInput
+      const lookup = {
+        where: { id, workspaceId },
+        select: { slug: true, domain: true },
+      } as const;
+      const statusPage = await prisma.monitorStatusPage.findUnique(lookup);
+      const current = statusPage ?? (await prisma.page.findUnique(lookup));
+      if (!current) throw new Error('Page not found');
+
+      // Older clients send the saved hostname even for a title-only edit.
+      // Omit it from the write so a concurrent change cannot be reverted.
+      const savedDomain = domain && getRoutablePageDomain(current.domain);
+      const changeDomain =
+        domain !== undefined &&
+        !(savedDomain && savedDomain === normalizeCustomDomain(domain));
+      const normalizedDomain = changeDomain
         ? validateAndNormalizeCustomDomain(domain, {
             req: ctx.req,
             origin: ctx.origin,
           })
         : undefined;
-
-      // Try to find in MonitorStatusPage first
-      const statusPage = await prisma.monitorStatusPage.findUnique({
-        where: { id, workspaceId },
-      });
+      if (
+        normalizedDomain &&
+        !(await customDomainManager.checkDomain(normalizedDomain, id))
+      ) {
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'This domain has been used by others',
+        });
+      }
 
       if (statusPage) {
         // Check slug uniqueness
@@ -279,16 +282,6 @@ export const pageRouter = router({
           }
         }
 
-        if (
-          normalizedDomain &&
-          !(await customDomainManager.checkDomain(normalizedDomain, id))
-        ) {
-          throw new TRPCError({
-            code: 'BAD_REQUEST',
-            message: 'This domain has been used by others',
-          });
-        }
-
         const { title, description, body, monitorList } = input;
         const updated = await prisma.monitorStatusPage.update({
           where: { id, workspaceId },
@@ -298,85 +291,40 @@ export const pageRouter = router({
             description,
             body,
             monitorList,
-            ...(hasDomainInput ? { domain: normalizedDomain } : {}),
+            ...(changeDomain && { domain: normalizedDomain }),
           },
         });
-
-        if (updated.domain) {
-          customDomainManager.updatePageDomain(updated.domain, {
-            workspaceId: updated.workspaceId,
-            pageId: updated.id,
-            slug: updated.slug,
-            type: 'status',
-          });
-        } else if (hasDomainInput) {
-          customDomainManager.removePageDomain(updated.id);
-        }
 
         return { ...updated, type: 'status' as const };
       }
 
-      // Try static Page
-      const staticPage = await prisma.page.findUnique({
-        where: { id, workspaceId },
-      });
-
-      if (staticPage) {
-        // Check slug uniqueness
-        if (slug && slug !== staticPage.slug) {
-          const [statusCount, staticCount] = await Promise.all([
-            prisma.monitorStatusPage.count({ where: { slug } }),
-            prisma.page.count({
-              where: { slug, id: { not: id } },
-            }),
-          ]);
-
-          if (statusCount > 0 || staticCount > 0) {
-            throw new Error('This slug has been existed');
-          }
+      if (slug && slug !== current.slug) {
+        const [statusCount, staticCount] = await Promise.all([
+          prisma.monitorStatusPage.count({ where: { slug } }),
+          prisma.page.count({ where: { slug, id: { not: id } } }),
+        ]);
+        if (statusCount > 0 || staticCount > 0) {
+          throw new Error('This slug has been existed');
         }
-
-        if (
-          normalizedDomain &&
-          !(await customDomainManager.checkDomain(normalizedDomain, id))
-        ) {
-          throw new TRPCError({
-            code: 'BAD_REQUEST',
-            message: 'This domain has been used by others',
-          });
-        }
-
-        const { title, description, payload } = input;
-        const updated = await prisma.page.update({
-          where: { id, workspaceId },
-          data: {
-            slug,
-            title,
-            description,
-            ...(hasDomainInput ? { domain: normalizedDomain } : {}),
-            payload,
-          },
-        });
-
-        if (updated.domain) {
-          customDomainManager.updatePageDomain(updated.domain, {
-            workspaceId: updated.workspaceId,
-            pageId: updated.id,
-            slug: updated.slug,
-            type: 'static',
-          });
-        } else if (hasDomainInput) {
-          customDomainManager.removePageDomain(updated.id);
-        }
-
-        await invalidateStaticPageCache(updated.slug);
-        if (staticPage.slug !== updated.slug) {
-          await invalidateStaticPageCache(staticPage.slug);
-        }
-        return { ...updated, type: 'static' as const };
       }
 
-      throw new Error('Page not found');
+      const { title, description, payload } = input;
+      const updated = await prisma.page.update({
+        where: { id, workspaceId },
+        data: {
+          slug,
+          title,
+          description,
+          ...(changeDomain && { domain: normalizedDomain }),
+          payload,
+        },
+      });
+
+      await invalidateStaticPageCache(updated.slug);
+      if (current.slug !== updated.slug) {
+        await invalidateStaticPageCache(current.slug);
+      }
+      return { ...updated, type: 'static' as const };
     }),
 
   // Delete page (detect type by id)
@@ -406,7 +354,6 @@ export const pageRouter = router({
         const deleted = await prisma.monitorStatusPage.delete({
           where: { id, workspaceId },
         });
-        customDomainManager.removePageDomain(deleted.id);
         return { ...deleted, type: 'status' as const };
       }
 
@@ -419,7 +366,6 @@ export const pageRouter = router({
         const deleted = await prisma.page.delete({
           where: { id, workspaceId },
         });
-        customDomainManager.removePageDomain(deleted.id);
         await invalidateStaticPageCache(staticPage.slug);
         return { ...deleted, type: 'static' as const };
       }

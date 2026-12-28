@@ -19,8 +19,12 @@ export function applyStaticPageSecurityHeaders(res: Response): void {
   res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
-export function sendStaticPageHtml(res: Response, html: string): void {
-  res.set('Cache-Control', CACHE_CONTROL);
+export function sendStaticPageHtml(
+  res: Response,
+  html: string,
+  cacheControl = CACHE_CONTROL
+): void {
+  res.set('Cache-Control', cacheControl);
   applyStaticPageSecurityHeaders(res);
   res.type('text/html').send(html);
 }
@@ -32,7 +36,7 @@ export async function invalidateStaticPageCache(slug: string): Promise<void> {
 }
 
 /** Serve static page HTML by slug. Returns true if sent, false if not found. */
-export async function serveStaticPageBySlug(
+async function serveStaticPageBySlug(
   slug: string,
   res: Response
 ): Promise<boolean> {

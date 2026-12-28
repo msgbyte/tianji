@@ -21,11 +21,7 @@ import { monitorRouter } from './router/monitor.js';
 import { healthRouter } from './router/health.js';
 import path from 'path';
 import { customDomainManager } from './model/page/manager.js';
-import {
-  isAppPrimaryHostname,
-  isValidCustomDomain,
-  normalizeCustomDomain,
-} from './model/page/domain.js';
+import { getRequestPageDomain } from './model/page/domain.js';
 import { ExpressAuth } from '@auth/express';
 import { authConfig } from './model/auth.js';
 import { prometheusApiVersion } from './middleware/prometheus/index.js';
@@ -37,10 +33,7 @@ import { admitAIGatewayRequest } from './model/aiGateway/shutdown.js';
 import { pushRouter } from './router/push.js';
 import { insightsRouter } from './router/insights.js';
 import { shortlinkRouter } from './router/shortlink.js';
-import {
-  serveStaticPageBySlug,
-  staticPageRouter,
-} from './router/staticPage.js';
+import { sendStaticPageHtml, staticPageRouter } from './router/staticPage.js';
 import { pageRouter } from './router/page.js';
 import { geminiError } from './model/aiGateway/gemini.js';
 import { authRateLimit } from './middleware/authRateLimit.js';
@@ -170,34 +163,33 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'API endpoint not found.' });
 });
 
-// Custom domain: skip primary instance host and invalid hostnames
-app.use('/*', async (req, res, next) => {
-  if (req.method === 'GET' && req.accepts('html')) {
-    const requestHostname = normalizeCustomDomain(req.hostname);
-    if (
-      requestHostname &&
-      isValidCustomDomain(requestHostname) &&
-      !isAppPrimaryHostname(requestHostname)
-    ) {
-      const customDomain = customDomainManager.findPageDomain(requestHostname);
-      if (customDomain) {
-        if (customDomain.type === 'static') {
-          const sent = await serveStaticPageBySlug(customDomain.slug, res);
-          if (sent) return;
-        } else {
-          const path = `/status/${encodeURIComponent(customDomain.slug)}`;
-          res
-            .status(200)
-            .send(
-              `<body style="padding: 0; margin: 0;"><iframe style="border:none; width: 100%; height: 100%;" title="" src="${path}" /></body>`
-            );
-          return;
-        }
-      }
-    }
+// Only serve saved custom domains, never the primary dashboard host.
+app.use(async (req, res, next) => {
+  if (
+    req.method !== 'GET' ||
+    !req.accepts('html') ||
+    (req.path !== '/' && !req.get('accept')?.includes('text/html'))
+  ) {
+    return next();
+  }
+  const hostname = getRequestPageDomain(req);
+  if (!hostname) return next();
+  const page = await customDomainManager.findPageDomain(hostname);
+  if (!page) return next();
+
+  if (page.type === 'static') {
+    return sendStaticPageHtml(res, page.html, 'no-store');
   }
 
-  next();
+  // The status iframe must reach the frontend on this same host.
+  const statusPath = `/status/${encodeURIComponent(page.slug)}`;
+  if (req.path === statusPath) return next();
+  res
+    .set('Cache-Control', 'no-store')
+    .status(200)
+    .send(
+      `<body style="padding: 0; margin: 0;"><iframe style="border:none; width: 100%; height: 100%;" title="" src="${statusPath}" /></body>`
+    );
 });
 
 // Static

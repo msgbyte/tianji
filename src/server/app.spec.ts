@@ -361,17 +361,16 @@ test('customDomain middleware skips primary PUBLIC_URL host and invalid hosts', 
       return this;
     });
 
-  vi.mocked(customDomainManager.findPageDomain).mockReturnValue({
-    workspaceId: 'ws-1',
-    pageId: 'page-hijack',
-    slug: 'evil-static',
+  vi.mocked(customDomainManager.findPageDomain).mockResolvedValue({
     type: 'static',
+    html: 'Wrong host',
   });
 
   try {
     for (const host of [
       'app.tianji.example.com',
       'APP.TIANJI.EXAMPLE.COM.',
+      'tianji:12345',
       'localhost:12345',
       '127.0.0.1:12345',
     ]) {
@@ -386,6 +385,19 @@ test('customDomain middleware skips primary PUBLIC_URL host and invalid hosts', 
       expect(result.headers['content-security-policy']).toBeUndefined();
       expect(customDomainManager.findPageDomain).not.toHaveBeenCalled();
     }
+    for (const headers of [
+      { host: 'tianji:12345', 'x-forwarded-proto': 'https' },
+      { host: 'tianji:12345', 'x-forwarded-host': 'app.tianji.example.com' },
+      { host: 'app.tianji.example.com', 'x-forwarded-host': 'intranet' },
+    ]) {
+      const result = await request(app)
+        .get('/dashboard')
+        .set(headers)
+        .set('Accept', 'text/html')
+        .expect(200);
+      expect(result.text).toBe('<html>SPA</html>');
+    }
+    expect(customDomainManager.findPageDomain).not.toHaveBeenCalled();
     expect(sendFile).toHaveBeenCalled();
   } finally {
     env.publicUrl = originalPublicUrl;
@@ -393,23 +405,41 @@ test('customDomain middleware skips primary PUBLIC_URL host and invalid hosts', 
   }
 });
 
+test('serves current domain content after a remote rename, rebind and unbind', async () => {
+  const lookup = vi.mocked(customDomainManager.findPageDomain);
+  lookup
+    .mockResolvedValueOnce({ type: 'status', slug: 'first' })
+    .mockResolvedValueOnce({ type: 'status', slug: 'renamed' })
+    .mockResolvedValueOnce({ type: 'static', html: 'Reassigned' })
+    .mockResolvedValueOnce(null);
+  vi.spyOn(express.response, 'sendFile').mockImplementation(function (
+    this: express.Response
+  ) {
+    this.type('html').send('<html>SPA</html>');
+    return this;
+  });
+  const visit = () =>
+    request(app)
+      .get('/dashboard')
+      .set('Host', 'reassigned.customer.example.com')
+      .set('Accept', 'text/html')
+      .expect(200);
+  expect((await visit()).text).toContain('src="/status/first"');
+  expect((await visit()).text).toContain('src="/status/renamed"');
+  const reassigned = await visit();
+  expect(reassigned.text).toBe('Reassigned');
+  expect(reassigned.get('Cache-Control')).toBe('no-store');
+  expect((await visit()).text).toBe('<html>SPA</html>');
+});
+
 test('customDomain middleware isolates static pages with CSP sandbox and preserves status pages', async () => {
   const originalPublicUrl = env.publicUrl;
   env.publicUrl = 'https://app.tianji.example.com';
 
   try {
-    await invalidateStaticPageCache('custom-landing');
-    vi.mocked(prisma.page.findUnique).mockResolvedValue({
-      id: 'page-static',
-      slug: 'custom-landing',
+    vi.mocked(customDomainManager.findPageDomain).mockResolvedValue({
       type: 'static',
-      payload: { html: '<html><body><script>alert(1)</script>Hola</body></html>' },
-    } as any);
-    vi.mocked(customDomainManager.findPageDomain).mockReturnValue({
-      workspaceId: 'ws-1',
-      pageId: 'page-static',
-      slug: 'custom-landing',
-      type: 'static',
+      html: '<html><body><script>alert(1)</script>Hola</body></html>',
     });
 
     const staticRes = await request(app)
@@ -419,6 +449,14 @@ test('customDomain middleware isolates static pages with CSP sandbox and preserv
 
     expect(staticRes.status).toBe(200);
     expect(staticRes.text).toContain('Hola');
+    const internal = await request(app)
+      .get('/')
+      .set('Host', 'tianji:12345')
+      .set('X-Forwarded-Host', 'docs.corp1')
+      .set('Accept', 'text/html')
+      .expect(200);
+    expect(internal.text).toContain('Hola');
+    expect(internal.get('Content-Security-Policy')).toBe(STATIC_PAGE_CSP);
     expect(staticRes.headers['content-security-policy']).toBe(STATIC_PAGE_CSP);
     expect(staticRes.headers['content-security-policy']).toContain('sandbox');
     expect(staticRes.headers['content-security-policy']).not.toContain(
@@ -427,9 +465,7 @@ test('customDomain middleware isolates static pages with CSP sandbox and preserv
     expect(staticRes.headers['x-content-type-options']).toBe('nosniff');
     expect(staticRes.headers['referrer-policy']).toBe('no-referrer');
 
-    vi.mocked(customDomainManager.findPageDomain).mockReturnValue({
-      workspaceId: 'ws-1',
-      pageId: 'page-status',
+    vi.mocked(customDomainManager.findPageDomain).mockResolvedValue({
       slug: 'service-status',
       type: 'status',
     });
@@ -441,11 +477,37 @@ test('customDomain middleware isolates static pages with CSP sandbox and preserv
 
     expect(statusRes.status).toBe(200);
     expect(statusRes.text).toContain('/status/service-status');
+    const internalStatus = await request(app)
+      .get('/')
+      .set('Host', 'tianji:12345')
+      .set('X-Forwarded-Host', 'intranet:8080')
+      .set('Accept', 'text/html')
+      .expect(200);
+    expect(internalStatus.text).toContain('src="/status/service-status"');
+
+    vi.spyOn(express.response, 'sendFile').mockImplementation(function (
+      this: express.Response
+    ) {
+      this.type('html').send('<html>SPA</html>');
+      return this;
+    });
+    const frame = await request(app)
+      .get('/status/service-status')
+      .set('Host', 'tianji:12345')
+      .set('X-Forwarded-Host', 'intranet:8080')
+      .set('Accept', 'text/html')
+      .expect(200);
+    expect(frame.text).toBe('<html>SPA</html>');
+    const asset = await request(app)
+      .get('/assets/missing-module.js')
+      .set('Host', 'tianji:12345')
+      .set('X-Forwarded-Host', 'intranet:8080')
+      .set('Accept', '*/*');
+    expect(asset.text).not.toContain('<iframe');
     expect(statusRes.headers['content-security-policy']).toBeUndefined();
   } finally {
     env.publicUrl = originalPublicUrl;
     vi.mocked(customDomainManager.findPageDomain).mockReset();
-    await invalidateStaticPageCache('custom-landing');
   }
 });
 

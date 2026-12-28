@@ -56,7 +56,7 @@ const editFormSchema = z.object({
   body: bodySchema,
   payload: z
     .object({
-      html: z.string(),
+      html: z.string().default(''),
     })
     .optional(),
 
@@ -72,11 +72,13 @@ const editFormSchema = z.object({
   ),
 });
 
+const resolveEditForm = zodResolver(editFormSchema);
+
 export type MonitorStatusPageEditFormValues = z.infer<typeof editFormSchema>;
 
 interface MonitorStatusPageEditFormProps {
   isLoading?: boolean;
-  initialValues?: Partial<MonitorStatusPageEditFormValues>;
+  initialValues?: Partial<z.input<typeof editFormSchema>>;
   onFinish: (values: MonitorStatusPageEditFormValues) => Promise<void>;
   onCancel?: () => void;
   saveButtonLabel?: string;
@@ -88,7 +90,15 @@ export const MonitorStatusPageEditForm: React.FC<MonitorStatusPageEditFormProps>
     const { ref, width } = useElementSize();
 
     const form = useForm<MonitorStatusPageEditFormValues>({
-      resolver: zodResolver(editFormSchema),
+      // A saved internal hostname may predate validation for new bindings.
+      resolver: (values, context, options) =>
+        resolveEditForm(
+          values.domain && values.domain === props.initialValues?.domain
+            ? { ...values, domain: undefined }
+            : values,
+          context,
+          options
+        ),
       defaultValues: props.initialValues ?? {
         type: 'status',
         title: '',

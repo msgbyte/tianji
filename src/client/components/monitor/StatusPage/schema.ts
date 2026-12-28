@@ -16,6 +16,6 @@ export const groupItemSchema = z.object({
 
 export const bodySchema = z
   .object({
-    groups: z.array(groupItemSchema),
+    groups: z.array(groupItemSchema).default([]),
   })
   .default({ groups: [] });

@@ -32,55 +32,61 @@ export function normalizeCustomDomain(
   return withoutTrailingDot || null;
 }
 
-/**
- * Validate that a custom domain is a syntactically valid FQDN and not
- * localhost, a *.localhost subdomain, or a raw IPv4/IPv6 address.
- */
-export function isValidCustomDomain(
-  value: string | null | undefined
-): boolean {
+function parsePageDomain(
+  value: string | null | undefined,
+  usage: 'binding' | 'stored'
+): string | null {
   const domain = normalizeCustomDomain(value);
-  if (!domain) {
-    return false;
-  }
-
-  if (domain.length > MAX_DOMAIN_LENGTH) {
-    return false;
-  }
-
   if (
-    /[\s/:?#@[\]\\]/.test(domain) ||
-    domain.startsWith('.') ||
-    domain.endsWith('.')
+    !domain ||
+    domain.length > MAX_DOMAIN_LENGTH ||
+    domain === 'localhost' ||
+    domain.endsWith('.localhost') ||
+    isIP(domain)
   ) {
-    return false;
-  }
-
-  if (isIP(domain) !== 0) {
-    return false;
-  }
-
-  if (domain === 'localhost' || domain.endsWith('.localhost')) {
-    return false;
+    return null;
   }
 
   const labels = domain.split('.');
-  if (labels.length < 2) {
-    return false;
-  }
-
-  for (const label of labels) {
-    if (!DOMAIN_LABEL_REGEX.test(label)) {
-      return false;
-    }
-  }
+  if (!labels.every((label) => DOMAIN_LABEL_REGEX.test(label))) return null;
 
   const tld = labels[labels.length - 1];
-  if (!ALPHA_TLD_REGEX.test(tld) && !PUNYCODE_TLD_REGEX.test(tld)) {
-    return false;
+  if (usage === 'stored') {
+    // Browsers also interpret shortened, decimal and hexadecimal IPv4 hosts.
+    return /^(?:[0-9]+|0x[0-9a-f]*)$/.test(tld) ? null : domain;
   }
 
-  return true;
+  return labels.length >= 2 &&
+    (ALPHA_TLD_REGEX.test(tld) || PUNYCODE_TLD_REGEX.test(tld))
+    ? domain
+    : null;
+}
+
+export function isValidCustomDomain(value: string | null | undefined): boolean {
+  return parsePageDomain(value, 'binding') !== null;
+}
+
+// Existing pages may use internal DNS names that cannot be newly bound.
+export function getRoutablePageDomain(value: string | null | undefined) {
+  const domain = parsePageDomain(value, 'stored');
+  return domain && !isAppPrimaryHostname(domain) ? domain : null;
+}
+
+export function getRequestPageDomain(req: Pick<Request, 'hostname' | 'headers'>) {
+  const domain = getRoutablePageDomain(req.hostname);
+  if (!domain) return null;
+
+  // Express uses the first forwarded host when trust proxy is enabled. A
+  // forwarded value must never override a direct request to the primary host.
+  if (req.headers['x-forwarded-host']) {
+    const host = extractHostnameFromHostHeader(req.headers.host);
+    return isAppPrimaryHostname(host) ? null : domain;
+  }
+
+  // With a public dashboard URL, a bare internal Host could be the upstream
+  // service name. Require the original host for legacy internal bindings.
+  if (env.publicUrl && !isValidCustomDomain(domain)) return null;
+  return domain;
 }
 
 function normalizeRawHostname(value: string): string | null {
@@ -254,8 +260,8 @@ export function validateAndNormalizeCustomDomain(
     return null;
   }
 
-  const normalized = normalizeCustomDomain(rawDomain);
-  if (!normalized || !isValidCustomDomain(normalized)) {
+  const normalized = parsePageDomain(rawDomain, 'binding');
+  if (!normalized) {
     throw new TRPCError({
       code: 'BAD_REQUEST',
       message: 'Invalid custom domain',

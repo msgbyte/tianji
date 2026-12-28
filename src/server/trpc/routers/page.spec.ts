@@ -20,8 +20,6 @@ const mocks = vi.hoisted(() => ({
   },
   customDomainManager: {
     checkDomain: vi.fn(),
-    updatePageDomain: vi.fn(),
-    removePageDomain: vi.fn(),
   },
   invalidateStaticPageCache: vi.fn(),
 }));
@@ -143,6 +141,8 @@ describe('pageRouter custom domain validation', () => {
         'dashboard.tianji.test',
         'DASHBOARD.TIANJI.TEST.',
         'edge.tianji.test',
+        'intranet',
+        'status.corp1',
         'localhost',
         'evil.localhost',
         '127.0.0.1',
@@ -168,7 +168,6 @@ describe('pageRouter custom domain validation', () => {
 
       expect(mocks.page.create).not.toHaveBeenCalled();
       expect(mocks.monitorStatusPage.create).not.toHaveBeenCalled();
-      expect(mocks.customDomainManager.updatePageDomain).not.toHaveBeenCalled();
     }
   );
 
@@ -200,15 +199,6 @@ describe('pageRouter custom domain validation', () => {
         }),
       })
     );
-    expect(mocks.customDomainManager.updatePageDomain).toHaveBeenCalledWith(
-      'docs.customer.com',
-      expect.objectContaining({
-        workspaceId,
-        pageId: 'page-static-1',
-        slug: 'landing',
-        type: 'static',
-      })
-    );
 
     mocks.monitorStatusPage.create.mockResolvedValueOnce(
       makeStatusPageRecord({ workspaceId, domain: 'status.customer.com' })
@@ -232,31 +222,68 @@ describe('pageRouter custom domain validation', () => {
     );
   });
 
-  test('editPage rejects primary host and request host for both status and static pages', async () => {
-    const workspaceId = createId();
-    const caller = createCaller();
+  test.each(['status', 'static'] as const)(
+    'editPage (%s) preserves the saved internal host but cannot bind another one',
+    async (type) => {
+      const workspaceId = createId();
+      const caller = createCaller();
+      const status = type === 'status';
+      const domain = status ? 'intranet' : 'status.corp1';
+      const table = status ? mocks.monitorStatusPage : mocks.page;
+      const saved = status
+        ? makeStatusPageRecord({ workspaceId, domain })
+        : makeStaticPageRecord({ workspaceId, domain });
+      table.findUnique.mockResolvedValue(saved);
+      table.update.mockImplementation(async ({ data }) => ({
+        ...saved,
+        title: data.title,
+        slug: data.slug,
+        domain: data.domain === undefined ? saved.domain : data.domain,
+      }));
+      const input = {
+        workspaceId,
+        id: saved.id,
+        title: 'Updated',
+        slug: 'updated',
+      };
 
-    for (const domain of [
-      'app.tianji.example.com',
-      'APP.TIANJI.EXAMPLE.COM.',
-      'dashboard.tianji.test',
-      'localhost',
-      '127.0.0.1',
-    ]) {
+      const edited = await caller.editPage({
+        ...input,
+        domain: `${domain.toUpperCase()}.`,
+      });
+      expect(edited.domain).toBe(domain);
+      expect(edited.title).toBe('Updated');
+      expect(table.update.mock.calls[0][0].data).not.toHaveProperty('domain');
+      expect(edited.slug).toBe('updated');
+
+      for (const invalid of [
+        'app.tianji.example.com',
+        'APP.TIANJI.EXAMPLE.COM.',
+        'dashboard.tianji.test',
+        'localhost',
+        '127.0.0.1',
+        'other',
+        'other.corp1',
+        'other.example.com..',
+      ]) {
+        await expect(
+          caller.editPage({ ...input, domain: invalid })
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      }
+      mocks.customDomainManager.checkDomain.mockResolvedValueOnce(false);
       await expect(
-        caller.editPage({
-          workspaceId,
-          id: 'page-static-1',
-          domain,
-        })
+        caller.editPage({ ...input, domain: 'taken.example.com' })
       ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      expect(table.update).toHaveBeenCalledOnce();
+      const rebound = await caller.editPage({
+        ...input,
+        domain: 'New.Example.com.',
+      });
+      expect(rebound.domain).toBe('new.example.com');
     }
+  );
 
-    expect(mocks.monitorStatusPage.findUnique).not.toHaveBeenCalled();
-    expect(mocks.page.findUnique).not.toHaveBeenCalled();
-  });
-
-  test('editPage preserves existing domain when omitted and removes mapping when cleared', async () => {
+  test('editPage preserves an omitted domain and clears an empty domain', async () => {
     const workspaceId = createId();
     const caller = createCaller();
 
@@ -284,9 +311,7 @@ describe('pageRouter custom domain validation', () => {
 
     const updateArgs = mocks.page.update.mock.calls[0][0];
     expect('domain' in updateArgs.data).toBe(false);
-    expect(mocks.customDomainManager.removePageDomain).not.toHaveBeenCalled();
 
-    // Passing empty string clears domain and removes in-memory mapping
     mocks.page.update.mockResolvedValueOnce(
       makeStaticPageRecord({
         workspaceId,
@@ -300,12 +325,9 @@ describe('pageRouter custom domain validation', () => {
     });
 
     expect(mocks.page.update.mock.calls[1][0].data.domain).toBeNull();
-    expect(mocks.customDomainManager.removePageDomain).toHaveBeenCalledWith(
-      'page-static-1'
-    );
   });
 
-  test('deletePage removes custom domain mapping for deleted page', async () => {
+  test('deletePage invalidates the deleted static page slug', async () => {
     const workspaceId = createId();
     mocks.getWorkspaceUser.mockResolvedValue({ role: 'admin' });
     const caller = createCaller();
@@ -323,9 +345,6 @@ describe('pageRouter custom domain validation', () => {
       id: 'page-static-1',
     });
 
-    expect(mocks.customDomainManager.removePageDomain).toHaveBeenCalledWith(
-      'page-static-1'
-    );
     expect(mocks.invalidateStaticPageCache).toHaveBeenCalledWith('landing');
   });
 });
