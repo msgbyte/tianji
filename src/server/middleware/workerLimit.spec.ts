@@ -36,6 +36,25 @@ describe('Worker HTTP admission', () => {
     await next();
   });
 
+  test('shares the rolling HTTP workspace budget across different client IPs', async () => {
+    for (let i = 0; i < 300; i++) {
+      const release = await acquireWorkerHttp(
+        `192.0.2.${i % 5}`,
+        'many',
+        String(i)
+      );
+      await release();
+    }
+    await expect(
+      acquireWorkerHttp('192.0.2.6', 'many', 'overflow')
+    ).rejects.toMatchObject({
+      code: 'TOO_MANY_REQUESTS',
+    });
+    vi.advanceTimersByTime(60_000);
+    const release = await acquireWorkerHttp('192.0.2.6', 'many', 'next');
+    await release();
+  });
+
   test('limits concurrent HTTP runs across IPs and frees completed slots', async () => {
     const releases = await Promise.all(
       Array.from({ length: 15 }, (_, i) =>

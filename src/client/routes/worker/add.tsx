@@ -38,8 +38,10 @@ function WorkerAddComponent() {
   const trpcUtils = trpc.useUtils();
 
   const handleSubmit = useEvent(async (values: WorkerEditFormValues) => {
+    const { visibility, ...workerValues } = values;
     const res = await mutation.mutateAsync({
-      ...values,
+      ...workerValues,
+      ...(visibility && { httpAccess: { visibility } }),
       workspaceId,
     });
 

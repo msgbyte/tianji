@@ -132,7 +132,17 @@ Use a signed-in dashboard session to test, run manually, save, change visibility
 
 New Workers default to **Private**. With workspace write access, turn off **Private Worker**, keep the Worker **Active**, and save it. Copy the API URL from the Worker preview. Anyone with the URL can run the saved code without a Tianji session or API key.
 
-**Upgrading from an older version?** Older versions could mark a Worker as public by default, even when HTTP access was unavailable. Workers without an explicit publication record now appear as **Private** and return `403` over HTTP. Review each endpoint, turn off **Private Worker**, and save to restore its original URL. Editing code or rolling back a revision leaves visibility and activation unchanged.
+### Restore an existing endpoint after an upgrade
+
+Workers with a recorded publication keep their URLs. Earlier versions stored **Public** by default and did not record the dashboard selection or the trigger in execution history. Those records appear as **Private** and return `403` until a workspace writer, admin, or owner confirms access.
+
+1. Reload the dashboard, especially if an editor was open during the upgrade. Review the saved code, environment, and webhook sender verification.
+2. To restore the original URL, turn off **Private Worker** and save. Changing only this switch leaves the code, secrets, module bindings, revision, and schedule untouched. If someone else changed the Worker, reload and review their changes before publishing.
+3. Check that the Worker is **Active** and test the URL with a safe payload. Ordinary saves and revision rollbacks preserve visibility and activation.
+
+Before switching traffic back, check clients that previously sent up to 10 MiB of JSON or used `Authorization` or `X-Api-Key`. The public route now accepts 1 MiB. Move sender verification to a dedicated webhook header on both sides. String responses are served as plain text. Public executions cannot reach private network addresses, even when other jobs can.
+
+### Send a request
 
 Try the greeting Worker with a query parameter:
 
@@ -140,7 +150,7 @@ Try the greeting Worker with a query parameter:
 curl 'https://<your-tianji-host>/api/worker/<workspace-id>/<worker-id>?name=Tianji'
 ```
 
-The endpoint accepts `GET`, `POST`, `PUT`, `PATCH`, and `DELETE`. Tianji combines query parameters and JSON body fields in `payload`. In this example the body overrides the query parameter, so the Worker greets `Ada`:
+The endpoint accepts `GET`, `POST`, `PUT`, `PATCH`, and `DELETE`. `HEAD` also runs the Worker and returns no response body. CORS preflight requests (`OPTIONS`) do not run it. Tianji combines query parameters and JSON body fields in `payload`. In this example the body overrides the query parameter, so the Worker greets `Ada`:
 
 ```bash
 curl --request POST \
@@ -165,6 +175,8 @@ For a webhook, enter the same endpoint URL in the sending service. Verify the se
 Only HTTP calls include `context.request`. It contains `method`, `url`, and lowercase `headers`. Tianji omits `Cookie`, `Set-Cookie`, `Authorization`, `Proxy-Authorization`, and `X-Api-Key`. Use a dedicated webhook header for sender verification.
 
 The endpoint accepts up to 1 MiB of JSON. Within a workspace, each client IP can start 60 executions per rolling minute with up to 5 running at once. The workspace allows 300 starts per minute and 15 concurrent runs. HTTP executions have a 30-second deadline and the same outbound network restrictions as editor tests. They use the saved Worker's environment and KV.
+
+Behind a reverse proxy, [configure `CLIENT_IP_HEADER`](../install/environment.md#worker-test-limits) so unrelated senders do not share the proxy's IP quota.
 
 ```js
 if (context.type === 'http' && context.request.method !== 'POST') {

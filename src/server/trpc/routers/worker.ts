@@ -15,7 +15,10 @@ import {
 } from '../../prisma/zod/index.js';
 import { createAuditLog } from '../../model/auditLog.js';
 import { execStoredWorker, execWorker } from '../../model/worker/index.js';
-import { withEffectiveVisibility } from '../../model/worker/visibility.js';
+import {
+  withEffectiveVisibility,
+  workerPublication,
+} from '../../model/worker/visibility.js';
 import { WorkspaceAuditLogType } from '@prisma/client';
 import { env } from '../../utils/env.js';
 import { workerCronManager } from '../../model/worker/manager.js';
@@ -76,6 +79,13 @@ const workerModuleBindingsInputSchema = z.array(
     importAlias: z.string().startsWith('@shared/'),
   })
 );
+
+// Old dashboards always submitted `visibility`, even when the user only
+// edited the name. Only an explicit HTTP access change can publish code.
+const httpAccessChange = z.object({
+  visibility: StoredWorkerSchema.shape.visibility,
+  expectedUpdatedAt: z.iso.datetime().transform((value) => new Date(value)),
+});
 
 const workerTestInput = z.object({
   code: z.string(),
@@ -180,6 +190,25 @@ export const workerRouter = router({
       return environmentVariables.map(toSafeWorkerEnvironmentVariable);
     }),
 
+  // Restoring an endpoint must not resave its code, bindings, secrets or cron.
+  setHttpVisibility: workspaceWriteProcedure
+    .input(httpAccessChange.extend({ workerId: z.cuid2() }))
+    .mutation(async ({ input, ctx }) => {
+      requireDashboardSession(ctx, 'worker');
+      requireWorkerEnabled();
+      const { workspaceId, workerId, visibility, expectedUpdatedAt } = input;
+      const { count } = await prisma.functionWorker.updateMany({
+        where: { id: workerId, workspaceId, updatedAt: expectedUpdatedAt },
+        data: workerPublication(visibility, expectedUpdatedAt),
+      });
+      if (!count) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'Worker changed. Reload before changing HTTP access.',
+        });
+      }
+    }),
+
   // Create or update worker
   upsert: editWorkerProcedure
     .input(
@@ -188,7 +217,9 @@ export const workerRouter = router({
         name: z.string().min(1, 'Name is required'),
         description: z.string().optional(),
         code: z.string().min(1, 'Code is required'),
-        visibility: StoredWorkerSchema.shape.visibility.optional(),
+        httpAccess: httpAccessChange
+          .partial({ expectedUpdatedAt: true })
+          .optional(),
         enableCron: z.boolean().default(false),
         cronExpression: z.string().optional(),
         environmentVariables: workerEnvironmentVariablesInputSchema.optional(),
@@ -212,12 +243,17 @@ export const workerRouter = router({
       } = input;
 
       const hasAdminPermission = isWorkspaceAdmin(ctx.workspaceRole);
-      if (
-        input.visibility !== undefined &&
-        !hasAdminPermission &&
-        ctx.workspaceRole !== ROLES.write
-      ) {
-        throw new TRPCError({ code: 'FORBIDDEN' });
+      const { httpAccess } = input;
+      if (httpAccess) {
+        if (!hasAdminPermission && ctx.workspaceRole !== ROLES.write) {
+          throw new TRPCError({ code: 'FORBIDDEN' });
+        }
+        if (id && !httpAccess.expectedUpdatedAt) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: 'Reload the Worker before changing HTTP access.',
+          });
+        }
       }
       let currentOwnerId: string | null = null;
       let currentModuleBindings: Array<{
@@ -337,7 +373,7 @@ export const workerRouter = router({
         name,
         description,
         code,
-        visibility: input.visibility,
+        httpAccess,
         enableCron,
         cronExpression: cronExpression || null,
         environmentVariables,
@@ -350,7 +386,7 @@ export const workerRouter = router({
         relatedType: WorkspaceAuditLogType.FunctionWorker,
         content: `${
           id ? `Updated worker: ${name}` : `Created worker: ${name}`
-        }${formatModuleBindingAudit(currentModuleBindings, nextModuleBindings)}${input.visibility ? ` (visibility: ${input.visibility})` : ''} by ${ctx.user?.username}(${ctx.user?.id})`,
+        }${formatModuleBindingAudit(currentModuleBindings, nextModuleBindings)}${httpAccess ? ` (visibility: ${httpAccess.visibility})` : ''} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
       return withEffectiveVisibility(worker);

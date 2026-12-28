@@ -103,6 +103,7 @@ const formSchema = z
     description: z.string().optional(),
     code: z.string().min(1, 'Code is required'),
     visibility: z.enum(['Public', 'Private']).optional(),
+    expectedUpdatedAt: z.iso.datetime().optional(),
     enableCron: z.boolean().default(false),
     cronExpression: z.string().optional(),
     ownerId: z.cuid2().optional(),
@@ -147,7 +148,10 @@ export type WorkerEditFormValues = z.infer<typeof formSchema>;
 interface WorkerEditFormProps {
   workerId?: string;
   defaultValues?: Partial<WorkerEditFormValues>;
-  onSubmit: (values: WorkerEditFormValues) => Promise<void>;
+  onSubmit: (
+    values: WorkerEditFormValues,
+    visibilityOnly: boolean
+  ) => Promise<void>;
 }
 
 const codeValidator: ValidatorFn[] = [fetchValidator];
@@ -224,15 +228,19 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
 
     const [handleSubmit, isLoading] = useEventWithLoading(
       async (values: WorkerEditFormValues) => {
-        if (enableCron) {
+        // Keep the timestamp of the form the user actually reviewed. A refetch
+        // can bring in a newer Worker while this draft is dirty.
+        const visibilityOnly =
+          !!props.workerId &&
+          !!dirtyFields.visibility &&
+          Object.keys(dirtyFields).length === 1;
+        if (enableCron && !visibilityOnly) {
           await validateCronPreview();
         }
-
-        // A refetch may have revoked access while another field was dirty.
-        if (props.workerId && !dirtyFields.visibility) {
+        if (!dirtyFields.visibility) {
           delete values.visibility;
         }
-        await props.onSubmit(values);
+        await props.onSubmit(values, visibilityOnly);
       }
     );
 
@@ -518,7 +526,8 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
                                   onClick={() =>
                                     form.setValue(
                                       'cronExpression',
-                                      example.expr
+                                      example.expr,
+                                      { shouldDirty: true }
                                     )
                                   }
                                 >

@@ -60,6 +60,8 @@ By default, authentication rate limits use the socket's remote IP and ignore for
 
 [Worker test limits](../worker/getting-started.md#test-before-saving) apply per user and workspace. [Public HTTP limits](../worker/getting-started.md#call-a-worker-over-http) apply separately per client IP and workspace. Both are independent of `DISABLE_AUTH_RATE`. Without `REDIS_URL`, each server process enforces its own limits. Set the same `REDIS_URL` on all replicas to share the limits. If configured Redis is unavailable, new Worker tests and HTTP runs fail with `503 Service Unavailable`.
 
+Public Workers use the same `CLIENT_IP_HEADER` setting as [authentication rate limits](#authentication-rate-limits). Set it only when a trusted reverse proxy overwrites the header with a single client IP and callers cannot reach Tianji directly. Otherwise all callers behind a proxy share its quota. An unconfigured, missing, or invalid header falls back to the socket address.
+
 ## Authentication
 
 | Variable | Description | Default | Example |

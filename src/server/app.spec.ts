@@ -216,6 +216,37 @@ describe('public Worker HTTP execution', () => {
     }
   );
 
+  test('executes HEAD but answers CORS preflight without invoking the Worker', async () => {
+    await request(app).options(url).expect(204);
+    expect(findWorker).not.toHaveBeenCalled();
+    findWorker.mockResolvedValue({
+      ...saved,
+      code: 'function fetch(input, ctx) { return ctx.request.method; }',
+    });
+    await request(app).head(url).expect(200).expect('Content-Length', '4');
+  });
+
+  test('applies the HTTP quota to the configured client IP behind a proxy', async () => {
+    const ip = '192.0.2.120';
+    const leases = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        acquireWorkerHttp(ip, 'workspace', String(i))
+      )
+    );
+    vi.stubEnv('CLIENT_IP_HEADER', 'X-Real-IP');
+    try {
+      await request(app)
+        .get(url)
+        .set('X-Real-IP', ip)
+        .set('X-Forwarded-For', '192.0.2.121')
+        .expect(429);
+      await request(app).get(url).set('X-Real-IP', '192.0.2.121').expect(200);
+    } finally {
+      vi.unstubAllEnvs();
+      await Promise.all(leases.map((release) => release()));
+    }
+  });
+
   test('merges body over query without accepting code, identities or credentials as execution options', async () => {
     const payload = {
       name: 'body',

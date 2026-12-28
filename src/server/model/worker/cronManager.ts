@@ -1,4 +1,5 @@
-import { FunctionWorker } from '@prisma/client';
+import { FunctionWorker, Prisma } from '@prisma/client';
+import { TRPCError } from '@trpc/server';
 import { prisma } from '../_client.js';
 import { WorkerCronRunner } from './cronRunner.js';
 import { logger } from '../../utils/logger.js';
@@ -22,7 +23,10 @@ export type WorkerCronUpsertData = Pick<
   creatorId?: string;
   ownerId?: string;
   operatorId?: string;
-  visibility?: FunctionWorker['visibility'];
+  httpAccess?: {
+    visibility: FunctionWorker['visibility'];
+    expectedUpdatedAt?: Date;
+  };
   description?: string;
   environmentVariables?: WorkerEnvironmentVariableInput[];
   moduleBindings?: WorkerModuleBindingInput[];
@@ -61,7 +65,7 @@ export class WorkerCronManager {
       workspaceId,
       creatorId,
       operatorId,
-      visibility,
+      httpAccess,
       environmentVariables,
       moduleBindings,
       ...others
@@ -94,17 +98,37 @@ export class WorkerCronManager {
             ? existingWorker.revision + 1
             : existingWorker.revision;
 
-          const updatedWorker = await tx.functionWorker.update({
-            where: {
-              id,
-              workspaceId,
-            },
-            data: {
-              ...others,
-              ...(visibility && workerPublication(visibility)),
-              revision: nextRevision,
-            },
-          });
+          let updatedWorker;
+          try {
+            updatedWorker = await tx.functionWorker.update({
+              where: {
+                id,
+                workspaceId,
+                updatedAt: httpAccess?.expectedUpdatedAt,
+              },
+              data: {
+                ...others,
+                ...(httpAccess &&
+                  workerPublication(
+                    httpAccess.visibility,
+                    httpAccess.expectedUpdatedAt
+                  )),
+                revision: nextRevision,
+              },
+            });
+          } catch (error) {
+            if (
+              httpAccess &&
+              error instanceof Prisma.PrismaClientKnownRequestError &&
+              error.code === 'P2025'
+            ) {
+              throw new TRPCError({
+                code: 'CONFLICT',
+                message: 'Worker changed. Reload before changing HTTP access.',
+              });
+            }
+            throw error;
+          }
 
           if (environmentVariables !== undefined) {
             await syncWorkerEnvironmentVariables(
@@ -159,7 +183,7 @@ export class WorkerCronManager {
       const createdWorker = await tx.functionWorker.create({
         data: {
           ...others,
-          ...workerPublication(visibility ?? 'Private'),
+          ...workerPublication(httpAccess?.visibility ?? 'Private'),
           revision: 1,
           workspaceId,
           creatorId,

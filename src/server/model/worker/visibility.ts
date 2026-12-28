@@ -14,9 +14,17 @@ export function withEffectiveVisibility<T extends WorkerVisibility>(worker: T) {
     : worker;
 }
 
-export function workerPublication(visibility: FunctionWorkerVisibility) {
+export function workerPublication(
+  visibility: FunctionWorkerVisibility,
+  expectedUpdatedAt?: Date
+) {
+  // Advance the edit token even for two changes in the same millisecond.
+  const updatedAt = new Date(
+    Math.max(Date.now(), (expectedUpdatedAt?.getTime() ?? 0) + 1)
+  );
   return {
     visibility,
-    httpPublishedAt: visibility === 'Public' ? new Date() : null,
+    httpPublishedAt: visibility === 'Public' ? updatedAt : null,
+    updatedAt,
   };
 }

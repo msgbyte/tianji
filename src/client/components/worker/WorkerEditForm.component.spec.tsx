@@ -2,6 +2,8 @@ import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { TRPCClientError } from '@trpc/client';
+import { defaultErrorHandler } from '@/api/trpc';
 import {
   WorkerEditForm,
   type WorkerEditFormValues,
@@ -10,6 +12,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { WorkerExecutionPreview } from './WorkerExecutionPreview';
 import { buildWorkerTestCodeInput } from './workerTestCodeInput';
 import { Route as WorkerEditRoute } from '@/routes/worker/$workerId/edit';
+import { Route as WorkerAddRoute } from '@/routes/worker/add';
 
 const mocks = vi.hoisted(() => ({
   environmentVariables: [
@@ -41,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   testCode: vi.fn(),
   toastSuccess: vi.fn(),
   upsert: vi.fn(),
+  setHttpVisibility: vi.fn(),
   validateCronPreview: vi.fn(),
   workerId: 'worker-a',
   worker: {
@@ -54,7 +58,7 @@ const mocks = vi.hoisted(() => ({
     enableCron: false,
     cronExpression: null,
     createdAt: new Date('2026-08-15T00:00:00.000Z'),
-    updatedAt: new Date('2026-08-15T00:00:00.000Z'),
+    updatedAt: '2026-08-15T00:00:00.000Z',
   },
   workspaceMembers: [
     {
@@ -113,13 +117,10 @@ vi.mock('@/api/trpc', () => ({
         useMutation: () => ({ mutateAsync: mocks.testCode }),
       },
       upsert: {
-        useMutation: (options?: { onSuccess?: () => void | Promise<void> }) => ({
-          mutateAsync: async (input: unknown) => {
-            mocks.upsert(input);
-            await options?.onSuccess?.();
-            return mocks.worker;
-          },
-        }),
+        useMutation: () => ({ mutateAsync: mocks.upsert }),
+      },
+      setHttpVisibility: {
+        useMutation: () => ({ mutateAsync: mocks.setHttpVisibility }),
       },
     },
     sharedModule: {
@@ -227,6 +228,8 @@ beforeEach(() => {
   mocks.worker.id = 'worker-a';
   mocks.worker.name = 'Worker';
   mocks.worker.visibility = 'Public';
+  mocks.worker.updatedAt = '2026-08-15T00:00:00.000Z';
+  mocks.upsert.mockResolvedValue(mocks.worker);
   mocks.worker.active = true;
   mocks.environmentVariables[0].value = 'server-value';
   mocks.moduleBindings.length = 0;
@@ -259,33 +262,84 @@ if (!PageComponent) throw new Error('Missing worker edit component');
 describe('Worker visibility', () => {
   test.each([false, true])('create with public access %s', async (publish) => {
     const user = userEvent.setup();
-    const onSubmit = vi.fn().mockResolvedValue(undefined);
-    render(<WorkerEditForm onSubmit={onSubmit} />);
+    const CreatePage = WorkerAddRoute.options.component!;
+    render(<CreatePage />);
     const toggle = screen.getByRole('switch', { name: 'Private Worker' });
     expect(toggle).toBeChecked();
     await user.type(screen.getByPlaceholderText('Enter worker name'), 'Worker');
     if (publish) await user.click(toggle);
     await user.click(screen.getByRole('button', { name: 'Create Worker' }));
-    await waitFor(() => {
-      expect(onSubmit).toHaveBeenCalledWith(
-        expect.objectContaining({ visibility: publish ? 'Public' : 'Private' })
-      );
-    });
+    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledOnce());
+    expect(mocks.upsert.mock.calls[0][0].httpAccess).toEqual(
+      publish ? { visibility: 'Public' } : undefined
+    );
   });
 
-  test.each([false, true])('make public worker private %s', async (hide) => {
-    const user = userEvent.setup();
-    render(<PageComponent />);
-    const toggle = screen.getByRole('switch', { name: 'Private Worker' });
-    expect(toggle).not.toBeChecked();
-    if (hide) await user.click(toggle);
-    await user.click(screen.getByRole('button', { name: 'Update Worker' }));
-    await waitFor(() => {
-      expect(mocks.upsert).toHaveBeenCalledOnce();
-      expect(mocks.upsert.mock.calls[0][0].visibility).toBe(
-        hide ? 'Private' : undefined
+  test.each(['Public', 'Private'] as const)(
+    'changes %s visibility without sending code or environment variables',
+    async (visibility) => {
+      const user = userEvent.setup();
+      mocks.worker.visibility = visibility;
+      render(<PageComponent />);
+      await user.click(screen.getByRole('switch', { name: 'Private Worker' }));
+      await user.click(screen.getByRole('button', { name: 'Update Worker' }));
+      await waitFor(() =>
+        expect(mocks.setHttpVisibility).toHaveBeenCalledWith({
+          workspaceId: 'workspace-a',
+          workerId: 'worker-a',
+          visibility: visibility === 'Public' ? 'Private' : 'Public',
+          expectedUpdatedAt: mocks.worker.updatedAt,
+        })
       );
-    });
+      expect(mocks.upsert).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each([false, true])(
+    'keeps a conflicting publication draft open with other edits %s',
+    async (editName) => {
+      const user = userEvent.setup();
+      mocks.worker.visibility = 'Private';
+      const conflict = new TRPCClientError('Worker changed');
+      const save = editName ? mocks.upsert : mocks.setHttpVisibility;
+      save.mockRejectedValueOnce(conflict);
+      render(<PageComponent />);
+      const name = screen.getByPlaceholderText('Enter worker name');
+      if (editName) await user.type(name, ' edit');
+      const toggle = screen.getByRole('switch', { name: 'Private Worker' });
+      await user.click(toggle);
+      await user.click(screen.getByRole('button', { name: 'Update Worker' }));
+
+      await waitFor(() =>
+        expect(defaultErrorHandler).toHaveBeenCalledWith(conflict)
+      );
+      expect(defaultErrorHandler).toHaveBeenCalledOnce();
+      expect(toggle).not.toBeChecked();
+      expect(name).toHaveValue(editName ? 'Worker edit' : 'Worker');
+      expect(mocks.toastSuccess).not.toHaveBeenCalled();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    }
+  );
+
+  test('combines edits and publication using the original version across refetches', async () => {
+    const user = userEvent.setup();
+    mocks.worker.visibility = 'Private';
+    const expectedUpdatedAt = mocks.worker.updatedAt;
+    const { rerender } = render(<PageComponent />);
+    await user.type(screen.getByPlaceholderText('Enter worker name'), ' edit');
+    await user.click(screen.getByRole('switch', { name: 'Private Worker' }));
+    mocks.worker.updatedAt = '2026-08-16T00:00:00.000Z';
+    rerender(<PageComponent />);
+    await user.click(screen.getByRole('button', { name: 'Update Worker' }));
+    await waitFor(() =>
+      expect(mocks.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Worker edit',
+          httpAccess: { visibility: 'Public', expectedUpdatedAt },
+        })
+      )
+    );
+    expect(mocks.setHttpVisibility).not.toHaveBeenCalled();
   });
 
   test('saving a dirty name after a refetch does not undo revocation or deactivation', async () => {
@@ -301,6 +355,8 @@ describe('Worker visibility', () => {
     expect(input.name).toBe('Worker edit');
     expect(input).not.toHaveProperty('visibility');
     expect(input).not.toHaveProperty('active');
+    expect(input).not.toHaveProperty('httpAccess');
+    expect(mocks.setHttpVisibility).not.toHaveBeenCalled();
   });
 
   test.each(['card', 'split'] as const)('%s API URL access', async (variant) => {
@@ -539,7 +595,8 @@ describe('WorkerEditForm empty environment values', () => {
 
       await waitFor(() => {
         expect(onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({ environmentVariables })
+          expect.objectContaining({ environmentVariables }),
+          false
         );
       });
     }

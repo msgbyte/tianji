@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 
 const mocks = vi.hoisted(() => {
   const runnerInstances: Array<{
@@ -373,6 +374,7 @@ describe('WorkerCronManager lifecycle synchronization', () => {
         ...upsertInput,
         visibility: 'Private',
         httpPublishedAt: null,
+        updatedAt: expect.any(Date),
         revision: 1,
         creatorId: 'user-a',
         ownerId: 'user-b',
@@ -432,16 +434,50 @@ describe('WorkerCronManager lifecycle synchronization', () => {
     const unchanged = await manager.upsert(input);
     expect(unchanged.httpPublishedAt).toBeNull();
     expect(unchanged.active).toBe(false);
-    const published = await manager.upsert({ ...input, visibility: 'Public' });
+    const published = await manager.upsert({
+      ...input,
+      httpAccess: { visibility: 'Public', expectedUpdatedAt: row.updatedAt },
+    });
     expect(published.httpPublishedAt).toBeInstanceOf(Date);
     expect(published.active).toBe(false);
     const edited = await manager.upsert({ ...input, code: 'return 42;' });
     expect(edited.httpPublishedAt).toEqual(published.httpPublishedAt);
-    const hidden = await manager.upsert({ ...input, visibility: 'Private' });
+    const hidden = await manager.upsert({
+      ...input,
+      httpAccess: { visibility: 'Private', expectedUpdatedAt: row.updatedAt },
+    });
     expect(hidden).toMatchObject({
       visibility: 'Private',
       httpPublishedAt: null,
     });
+  });
+
+  test('rejects an old publication without saving code or environment changes after revocation', async () => {
+    const manager = new WorkerCronManager();
+    mocks.prisma.functionWorker.findUnique.mockResolvedValue(oldWorker);
+    mocks.prisma.functionWorker.update.mockImplementation(async ({ where }) => {
+      if (where.updatedAt?.getTime() === oldWorker.updatedAt.getTime()) {
+        throw new Prisma.PrismaClientKnownRequestError('Worker changed', {
+          clientVersion: Prisma.prismaVersion.client,
+          code: 'P2025',
+        });
+      }
+      return updatedWorker;
+    });
+    await expect(
+      manager.upsert({
+        ...upsertInput,
+        id: oldWorker.id,
+        httpAccess: {
+          visibility: 'Public',
+          expectedUpdatedAt: oldWorker.updatedAt,
+        },
+        environmentVariables: [],
+      })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(mocks.syncWorkerEnvironmentVariables).not.toHaveBeenCalled();
+    expect(mocks.prisma.functionWorkerRevision.create).not.toHaveBeenCalled();
+    expect(mocks.workerCronBroadcast.publish).not.toHaveBeenCalled();
   });
 
   test('creates a worker revision and immutable binding snapshot when bindings change', async () => {

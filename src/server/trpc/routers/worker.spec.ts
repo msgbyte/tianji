@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
     promStartTimer: vi.fn(() => endRequest),
     findWorker: vi.fn(),
     findWorkers: vi.fn(),
+    updateVisibility: vi.fn(),
     findEnvironmentVariables: vi.fn(),
     findWorkerRevisions: vi.fn(),
     findRevision: vi.fn(),
@@ -71,6 +72,7 @@ vi.mock('../../model/_client.js', () => ({
     functionWorker: {
       findUnique: mocks.findWorker,
       findMany: mocks.findWorkers,
+      updateMany: mocks.updateVisibility,
     },
     functionWorkerEnvironmentVariable: {
       findMany: mocks.findEnvironmentVariables,
@@ -411,7 +413,7 @@ describe('workerRouter environment variables', () => {
     expect(mocks.upsertWorker).toHaveBeenCalledTimes(2);
     for (const [update] of mocks.upsertWorker.mock.calls) {
       expect(update).not.toHaveProperty('active');
-      expect(update.visibility).toBeUndefined();
+      expect(update.httpAccess).toBeUndefined();
     }
   });
 
@@ -433,6 +435,95 @@ describe('workerRouter environment variables', () => {
     expect(await caller.all({ workspaceId })).toEqual([detail]);
   });
 
+  test.each([false, true])(
+    'ignores a legacy dashboard Public default when editing an existing worker: %s',
+    async (editing) => {
+      const workspaceId = createId();
+      const row = worker(workspaceId);
+      mocks.findWorker.mockResolvedValue(row);
+      mocks.upsertWorker.mockResolvedValue(row);
+      const caller = await createCaller();
+      const legacy = {
+        workspaceId,
+        id: editing ? row.id : undefined,
+        name: 'Renamed',
+        code: row.code,
+        visibility: 'Public',
+        active: true,
+      };
+      await caller.upsert(legacy);
+      const [saved] = mocks.upsertWorker.mock.calls[0];
+      expect(saved.name).toBe('Renamed');
+      expect(saved.httpAccess).toBeUndefined();
+      expect(saved).not.toHaveProperty('visibility');
+      expect(mocks.createAuditLog.mock.calls[0][0].content).not.toContain(
+        'Public'
+      );
+    }
+  );
+
+  test('restores a legacy endpoint without resaving a draft and rejects stale publication', async () => {
+    const workspaceId = createId();
+    const row = worker(workspaceId);
+    const input = {
+      workspaceId,
+      workerId: row.id,
+      expectedUpdatedAt: row.updatedAt.toISOString(),
+      visibility: 'Public' as const,
+    };
+    mocks.getWorkspaceUser.mockResolvedValue({ role: 'write' });
+    mocks.updateVisibility
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    const caller = await createCaller();
+    await caller.setHttpVisibility(input);
+    expect(mocks.updateVisibility).toHaveBeenCalledWith({
+      where: { id: row.id, workspaceId, updatedAt: row.updatedAt },
+      data: {
+        visibility: 'Public',
+        httpPublishedAt: expect.any(Date),
+        updatedAt: expect.any(Date),
+      },
+    });
+    await expect(caller.setHttpVisibility(input)).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+    expect(mocks.upsertWorker).not.toHaveBeenCalled();
+    expect(mocks.createWorkspaceMutationAuditLog).toHaveBeenCalledOnce();
+    expect(mocks.createWorkspaceMutationAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: 'worker.setHttpVisibility',
+        workspaceId,
+        input,
+      })
+    );
+  });
+
+  test('requires the reviewed version when publishing with edits', async () => {
+    const workspaceId = createId();
+    const row = worker(workspaceId);
+    const caller = await createCaller();
+    const edit = { id: row.id, workspaceId, name: 'Edited', code: row.code };
+    await expect(
+      caller.upsert({ ...edit, httpAccess: { visibility: 'Public' } })
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(mocks.upsertWorker).not.toHaveBeenCalled();
+    mocks.findWorker.mockResolvedValue(row);
+    mocks.upsertWorker.mockResolvedValue(row);
+    await caller.upsert({
+      ...edit,
+      httpAccess: {
+        visibility: 'Private',
+        expectedUpdatedAt: row.updatedAt.toISOString(),
+      },
+    });
+    expect(mocks.upsertWorker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        httpAccess: { visibility: 'Private', expectedUpdatedAt: row.updatedAt },
+      })
+    );
+  });
+
   test('publishes through the authenticated edit flow and records the visibility without code', async () => {
     const workspaceId = createId();
     const row = worker(workspaceId);
@@ -446,11 +537,11 @@ describe('workerRouter environment variables', () => {
       workspaceId,
       name: row.name,
       code: row.code,
-      visibility: 'Public',
+      httpAccess: { visibility: 'Public' },
     });
     expect(result.visibility).toBe('Public');
     expect(mocks.upsertWorker).toHaveBeenCalledWith(
-      expect.objectContaining({ visibility: 'Public' })
+      expect.objectContaining({ httpAccess: { visibility: 'Public' } })
     );
     const audit = mocks.createAuditLog.mock.calls[0][0].content;
     expect(audit).toContain('visibility: Public');
@@ -492,10 +583,22 @@ describe('workerRouter environment variables', () => {
         workspaceId,
         name: saved.name,
         code: saved.code,
+        httpAccess: {
+          visibility: 'Public',
+          expectedUpdatedAt: saved.updatedAt.toISOString(),
+        },
+      })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(
+      caller.setHttpVisibility({
+        workspaceId,
+        workerId: saved.id,
         visibility: 'Public',
+        expectedUpdatedAt: saved.updatedAt.toISOString(),
       })
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(mocks.upsertWorker).not.toHaveBeenCalled();
+    expect(mocks.updateVisibility).not.toHaveBeenCalled();
   });
 
   test('denies a readonly non-owner from updating the worker', async () => {
@@ -961,6 +1064,12 @@ describe('dashboard-only code operations', () => {
       'worker.testCode': { workspaceId, code: 'return true;' },
       'worker.upsert': { workspaceId, code: 'return true;', name: 'New' },
       'worker.toggleActive': { workspaceId, workerId, active: true },
+      'worker.setHttpVisibility': {
+        workspaceId,
+        workerId,
+        visibility: 'Public',
+        expectedUpdatedAt: '2026-08-15T00:00:00.000Z',
+      },
       'worker.rollbackToRevision': {
         workspaceId,
         workerId,
@@ -1000,6 +1109,7 @@ describe('dashboard-only code operations', () => {
     expect(mocks.execWorker).not.toHaveBeenCalled();
     expect(mocks.findWorker).not.toHaveBeenCalled();
     expect(mocks.upsertWorker).not.toHaveBeenCalled();
+    expect(mocks.updateVisibility).not.toHaveBeenCalled();
     mocks.findWorker.mockResolvedValue(worker(workspaceId, workerId));
     await request(app)
       .post('/trpc/worker.testCode,worker.execute?batch=1')
