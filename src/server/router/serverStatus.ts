@@ -65,6 +65,7 @@ serverStatusRouter.post(
 
     await recordServerStatus(parsed.data, requestContext);
 
+    res.locals.verboseAccessLog = true;
     res.send('success');
   }
 );

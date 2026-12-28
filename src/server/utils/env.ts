@@ -214,6 +214,7 @@ export const env = {
   // Retention window in days for WebsiteEvent and ApplicationEvent. 0 = disabled.
   analyticsEventRetentionDays,
   disableAccessLogs: checkEnvTrusty(process.env.DISABLE_ACCESS_LOGS), // disable show access logs
+  verboseAccessLogs: checkEnvTrusty(process.env.VERBOSE_ACCESS_LOGS),
   debugAIFeature: checkEnvTrusty(process.env.DEBUG_AI_FEATURE), // debug ai feature
   debugInsights: checkEnvTrusty(process.env.DEBUG_INSIGHTS) || isDev, // debug insights
   enableFunctionWorker: checkEnvTrusty(process.env.ENABLE_FUNCTION_WORKER),

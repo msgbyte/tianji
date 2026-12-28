@@ -60,7 +60,15 @@ app.use(
 );
 app.use(compression());
 if (!env.disableAccessLogs && process.env.NODE_ENV !== 'test') {
-  app.use(morgan('tiny'));
+  app.use(
+    morgan<express.Request, express.Response>('tiny', {
+      skip: (_req, res) =>
+        !env.verboseAccessLogs &&
+        res.locals.verboseAccessLog === true &&
+        res.statusCode === 200 &&
+        res.writableFinished,
+    })
+  );
 }
 app.use(cors());
 
