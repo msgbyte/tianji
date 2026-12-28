@@ -70,6 +70,7 @@ describe('staticPageRouter security headers', () => {
 
     expect(missResponse.status).toBe(200);
     expect(missResponse.text).toBe(html);
+    expect(missResponse.get('Vary')?.split(/,\s*/)).toContain('Accept');
     expect(missResponse.headers['content-type']).toContain('text/html');
     expect(missResponse.headers['content-security-policy']).toBe(STATIC_PAGE_CSP);
     expect(missResponse.headers['content-security-policy']).toContain('sandbox');
@@ -91,6 +92,7 @@ describe('staticPageRouter security headers', () => {
 
     expect(hitResponse.status).toBe(200);
     expect(hitResponse.text).toBe(html);
+    expect(hitResponse.get('Vary')?.split(/,\s*/)).toContain('Accept');
     expect(hitResponse.headers['content-security-policy']).toBe(STATIC_PAGE_CSP);
     expect(hitResponse.headers['content-security-policy']).toContain('sandbox');
     expect(hitResponse.headers['content-security-policy']).not.toContain(
@@ -99,6 +101,13 @@ describe('staticPageRouter security headers', () => {
     expect(hitResponse.headers['x-content-type-options']).toBe('nosniff');
     expect(hitResponse.headers['referrer-policy']).toBe('no-referrer');
     expect(mocks.findPage).toHaveBeenCalledTimes(1);
+
+    const jsonResponse = await request(app)
+      .get('/p/landing')
+      .set('Accept', 'application/json')
+      .expect(404);
+    expect(jsonResponse.get('Vary')?.split(/,\s*/)).toContain('Accept');
+    expect(jsonResponse.get('Content-Security-Policy')).toBeUndefined();
 
     // Invalidation clears cache
     await invalidateStaticPageCache('landing');

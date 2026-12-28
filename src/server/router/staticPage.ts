@@ -63,6 +63,7 @@ export const staticPageRouter = Router();
  * Falls through to next() when not found or not Accept: html.
  */
 staticPageRouter.get('/:slug', async (req, res, next) => {
+  res.vary('Accept');
   if (!req.accepts('html')) {
     next();
     return;

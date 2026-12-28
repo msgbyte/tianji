@@ -687,6 +687,40 @@ test('customDomain middleware skips primary PUBLIC_URL host and invalid hosts', 
   }
 });
 
+test.each([undefined, '*/*', 'text/*'])(
+  'custom domain takes priority over deep links and direct slugs with Accept %j',
+  async (accept) => {
+    const lookup = vi.mocked(customDomainManager.findPageDomain);
+    lookup.mockResolvedValue({ type: 'static', html: '<p>Bound page</p>' });
+    try {
+      for (const path of ['/guide/v1.2', '/p/other-page']) {
+        const visit = request(app).get(path).set('Host', 'docs.customer.com');
+        if (accept) visit.set('Accept', accept);
+        const result = await visit.expect(200);
+        expect(result.text).toBe('<p>Bound page</p>');
+        expect(result.get('Content-Security-Policy')).toBe(STATIC_PAGE_CSP);
+        expect(result.get('Cache-Control')).toBe('no-store');
+        expect(result.get('Vary')?.split(/,\s*/)).toEqual(
+          expect.arrayContaining(['Accept', 'X-Forwarded-Host'])
+        );
+      }
+    } finally {
+      lookup.mockReset();
+    }
+  }
+);
+
+test('non-HTML requests bypass custom domains and vary the fallback by Accept', async () => {
+  const lookup = vi.mocked(customDomainManager.findPageDomain).mockClear();
+  const result = await request(app)
+    .get('/p/another-page')
+    .set('Host', 'docs.customer.com')
+    .set('Accept', 'application/json')
+    .expect(404);
+  expect(result.get('Vary')?.split(/,\s*/)).toContain('Accept');
+  expect(lookup).not.toHaveBeenCalled();
+});
+
 test('serves current domain content after a remote rename, rebind and unbind', async () => {
   const lookup = vi.mocked(customDomainManager.findPageDomain);
   lookup
@@ -780,12 +814,29 @@ test('customDomain middleware isolates static pages with CSP sandbox and preserv
       .set('Accept', 'text/html')
       .expect(200);
     expect(frame.text).toBe('<html>SPA</html>');
-    const asset = await request(app)
-      .get('/assets/missing-module.js')
-      .set('Host', 'tianji:12345')
-      .set('X-Forwarded-Host', 'intranet:8080')
-      .set('Accept', '*/*');
-    expect(asset.text).not.toContain('<iframe');
+    expect(frame.get('Cache-Control')).toBe('no-store');
+    const otherStatus = await request(app)
+      .get('/status/different')
+      .set('Host', 'status.customer.example.com')
+      .set('Accept', '*/*')
+      .expect(200);
+    expect(otherStatus.text).toContain('src="/status/service-status"');
+
+    vi.mocked(customDomainManager.findPageDomain).mockClear();
+    for (const path of [
+      '/assets/missing-module.js',
+      '/assets/nested/styles.css',
+      '/locales/missing/translation.json',
+      '/favicon.ico',
+    ]) {
+      const asset = await request(app)
+        .get(path)
+        .set('Host', 'tianji:12345')
+        .set('X-Forwarded-Host', 'intranet:8080')
+        .set('Accept', '*/*');
+      expect(asset.text ?? '').not.toContain('<iframe');
+    }
+    expect(customDomainManager.findPageDomain).not.toHaveBeenCalled();
     expect(statusRes.headers['content-security-policy']).toBeUndefined();
   } finally {
     env.publicUrl = originalPublicUrl;

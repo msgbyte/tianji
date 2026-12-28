@@ -32,6 +32,12 @@ describe('custom domain normalization and validation', () => {
     expect(normalizeCustomDomain('  Status.Example.COM.  ')).toBe(
       'status.example.com'
     );
+    expect(normalizeCustomDomain('\tStatus.Example.COM.\r\n')).toBe(
+      'status.example.com'
+    );
+    expect(normalizeCustomDomain('\ufeffStatus.Example.COM..\u2028')).toBe(
+      'status.example.com.'
+    );
     expect(normalizeCustomDomain('APP.TIANJI.COM')).toBe('app.tianji.com');
     expect(normalizeCustomDomain('   ')).toBeNull();
     expect(normalizeCustomDomain('')).toBeNull();

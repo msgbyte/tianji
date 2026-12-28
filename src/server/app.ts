@@ -166,15 +166,18 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'API endpoint not found.' });
 });
 
+// Vite modules and public files share the status iframe's origin. A wildcard
+// Accept header alone cannot distinguish these requests from page visits.
+const frontendAssetPath =
+  /^\/(?:(?:assets|locales)\/.+\.[^/.]+|favicon\.ico|(?:icon|vite)\.svg|datamaps\.world\.json|tracker\.js)$/;
+
 // Only serve saved custom domains, never the primary dashboard host.
 app.use(async (req, res, next) => {
-  if (
-    req.method !== 'GET' ||
-    !req.accepts('html') ||
-    (req.path !== '/' && !req.get('accept')?.includes('text/html'))
-  ) {
-    return next();
-  }
+  if (req.method !== 'GET') return next();
+  res.vary('Accept');
+  if (frontendAssetPath.test(req.path) || !req.accepts('html')) return next();
+
+  res.vary('X-Forwarded-Host');
   const hostname = getRequestPageDomain(req);
   if (!hostname) return next();
   const page = await customDomainManager.findPageDomain(hostname);
@@ -186,9 +189,9 @@ app.use(async (req, res, next) => {
 
   // The status iframe must reach the frontend on this same host.
   const statusPath = `/status/${encodeURIComponent(page.slug)}`;
+  res.set('Cache-Control', 'no-store');
   if (req.path === statusPath) return next();
   res
-    .set('Cache-Control', 'no-store')
     .status(200)
     .send(
       `<body style="padding: 0; margin: 0;"><iframe style="border:none; width: 100%; height: 100%;" title="" src="${statusPath}" /></body>`

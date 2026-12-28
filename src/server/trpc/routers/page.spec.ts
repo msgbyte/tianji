@@ -249,7 +249,7 @@ describe('pageRouter custom domain validation', () => {
 
       const edited = await caller.editPage({
         ...input,
-        domain: `${domain.toUpperCase()}.`,
+        domain: `\t${domain.toUpperCase()}.\r\n`,
       });
       expect(edited.domain).toBe(domain);
       expect(edited.title).toBe('Updated');

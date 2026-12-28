@@ -6,6 +6,7 @@ import { LuCircleMinus, LuPlus } from 'react-icons/lu';
 import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { isTRPCClientError } from '@trpc/client';
 import { useEventWithLoading } from '@/hooks/useEvent';
 import { Input as AntdInput, Typography } from 'antd';
 import {
@@ -48,11 +49,7 @@ const editFormSchema = z.object({
   title: z.string(),
   slug: z.string().regex(slugRegex),
   description: z.string(),
-  domain: z
-    .string()
-    .regex(domainRegex, 'Invalid domain')
-    .or(z.literal(''))
-    .optional(),
+  domain: z.string().optional(),
   body: bodySchema,
   payload: z
     .object({
@@ -88,17 +85,29 @@ export const MonitorStatusPageEditForm: React.FC<MonitorStatusPageEditFormProps>
   React.memo((props) => {
     const { t } = useTranslation();
     const { ref, width } = useElementSize();
+    // React Hook Form keeps the original defaults across background refetches.
+    // Compare against that same snapshot, including an initially empty domain.
+    const initialDomain = React.useRef(props.initialValues?.domain ?? '');
 
     const form = useForm<MonitorStatusPageEditFormValues>({
-      // A saved internal hostname may predate validation for new bindings.
-      resolver: (values, context, options) =>
-        resolveEditForm(
-          values.domain && values.domain === props.initialValues?.domain
-            ? { ...values, domain: undefined }
-            : values,
-          context,
-          options
-        ),
+      resolver: (values, context, options) => {
+        // Leave unchanged legacy bindings alone. Only an empty input can
+        // clear a binding, so a lone root dot must still fail validation.
+        const input =
+          values.domain === initialDomain.current
+            ? undefined
+            : values.domain?.trim().toLowerCase();
+        const domain = input?.replace(/\.$/, '');
+        if (input && (!domain || !domainRegex.test(domain))) {
+          return {
+            values: {},
+            errors: {
+              domain: { type: 'validate', message: t('Invalid domain') },
+            },
+          };
+        }
+        return resolveEditForm({ ...values, domain }, context, options);
+      },
       defaultValues: props.initialValues ?? {
         type: 'status',
         title: '',
@@ -130,7 +139,13 @@ export const MonitorStatusPageEditForm: React.FC<MonitorStatusPageEditFormProps>
 
     const [handleSubmit, isLoading] = useEventWithLoading(
       async (values: MonitorStatusPageEditFormValues) => {
-        await props.onFinish(values);
+        try {
+          await props.onFinish(values);
+        } catch (error) {
+          // The route displays the server error. Keep the draft for correction.
+          if (isTRPCClientError(error)) return;
+          throw error;
+        }
         form.reset();
       }
     );
