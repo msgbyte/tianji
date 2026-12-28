@@ -12,7 +12,7 @@ if this script return -1, its means this work is failed, and try to send notific
 
 If you want to view the trend of a number's changes, opening the trending mode can help you better discover subtle changes in the number
 
-Here is some example:
+Use the signed-in dashboard to create, edit, test, trigger, or start a custom script. An API key with write access to the workspace can pause a saved custom monitor with `PATCH /open/workspace/{workspaceId}/monitor/{monitorId}/changeActive` and the JSON body `{"active": false}`. Pausing stops the runner without executing the script.
 
 ## Examples
 

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   findMonitors: vi.fn(),
   findNotifications: vi.fn(),
   findMonitorStatus: vi.fn(),
+  createMonitorEvent: vi.fn(),
   findStatusPages: vi.fn(),
   aggregateMonitorData: vi.fn(),
   countMonitorData: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock('../../model/_client.js', () => ({
     monitorStatus: {
       findFirst: mocks.findMonitorStatus,
     },
+    monitorEvent: { create: mocks.createMonitorEvent },
     monitorStatusPage: {
       findMany: mocks.findStatusPages,
     },
@@ -303,11 +305,9 @@ test('custom monitor code requires a dashboard session even when reusing a saved
     await expect(
       api.triggerMonitor({ workspaceId, monitorId })
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    for (const active of [true, false]) {
-      await expect(
-        api.changeActive({ workspaceId, monitorId, active })
-      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    }
+    await expect(
+      api.changeActive({ workspaceId, monitorId, active: true })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
   }
   expect(mocks.upsert).not.toHaveBeenCalled();
   expect(mocks.runCodeInVM).not.toHaveBeenCalled();
@@ -320,6 +320,62 @@ test('custom monitor code requires a dashboard session even when reusing a saved
   await dashboard.upsert(custom);
   await dashboard.triggerMonitor({ workspaceId, monitorId });
   expect(manualTrigger).toHaveBeenCalledOnce();
+});
+
+test('only keys with workspace write access can pause a custom monitor via OpenAPI', async () => {
+  const workspaceId = createId();
+  const monitorId = createId();
+  const api = createCaller('sk_monitor', '/open');
+  const input = { workspaceId, monitorId, active: false };
+  const key = {
+    id: 'user-id',
+    username: 'user',
+    role: 'user',
+    apiKeyRole: 'write',
+    apiKeyWorkspaceId: workspaceId,
+  };
+  mocks.verifyUserApiKey
+    .mockResolvedValueOnce({ ...key, apiKeyRole: 'readOnly' })
+    .mockResolvedValueOnce({ ...key, apiKeyWorkspaceId: createId() })
+    .mockResolvedValue(key);
+  await expect(api.changeActive(input)).rejects.toMatchObject({
+    code: 'FORBIDDEN',
+  });
+  await expect(api.changeActive(input)).rejects.toMatchObject({
+    code: 'FORBIDDEN',
+  });
+  expect(mocks.setActive).not.toHaveBeenCalled();
+  expect(mocks.createMonitorEvent).not.toHaveBeenCalled();
+
+  mocks.setActive.mockResolvedValue({
+    monitor: {
+      id: monitorId,
+      workspaceId,
+      type: 'custom',
+      name: 'Script',
+      payload: { code: 'return 1;' },
+      interval: 60,
+      maxRetries: 0,
+      trendingMode: false,
+      active: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  });
+  await expect(api.changeActive(input)).resolves.toMatchObject({
+    id: monitorId,
+    active: false,
+  });
+  expect(mocks.createMonitorEvent).toHaveBeenCalledWith({
+    data: expect.objectContaining({ monitorId, type: 'DOWN' }),
+  });
+  expect(mocks.audit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      workspaceId,
+      relatedId: monitorId,
+      relatedType: 'Monitor',
+    })
+  );
 });
 
 test('testNotifyScript rejects a runner belonging to another workspace', async () => {

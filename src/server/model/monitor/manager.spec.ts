@@ -401,13 +401,13 @@ describe('MonitorManager broadcast lifecycle', () => {
     expect(mocks.runnerInstances).toHaveLength(1);
   });
 
-  test('only a dashboard activation can start a monitor that changed to custom', async () => {
+  test('a monitor changed to custom requires the dashboard to start but can still be stopped', async () => {
     const manager = new MonitorManager();
     const script = { ...activeMonitor, type: 'custom' };
-    mocks.prisma.monitor.update.mockImplementation(async ({ where }) => {
+    mocks.prisma.monitor.update.mockImplementation(async ({ where, data }) => {
       if (where.type?.not === script.type)
         throw new Error('No matching monitor');
-      return script;
+      return { ...script, active: data.active };
     });
     await expect(
       manager.setActive(workspace.id, script.id, true, false)
@@ -416,6 +416,16 @@ describe('MonitorManager broadcast lifecycle', () => {
     expect(mocks.monitorBroadcast.publish).not.toHaveBeenCalled();
     await manager.setActive(workspace.id, script.id, true, true);
     expect(mocks.runnerInstances[0].startMonitor).toHaveBeenCalledOnce();
+
+    const stopped = await manager.setActive(workspace.id, script.id, false);
+    expect(stopped.monitor.active).toBe(false);
+    expect(mocks.runnerInstances[0].stopMonitor).toHaveBeenCalledOnce();
+    expect(manager.getRunner(script.id)).toBeUndefined();
+    expect(mocks.monitorBroadcast.publish).toHaveBeenLastCalledWith(
+      'stop',
+      workspace.id,
+      script.id
+    );
   });
 
   test('successful active change publishes when local runner rebuild fails', async () => {

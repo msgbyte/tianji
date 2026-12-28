@@ -698,13 +698,7 @@ export async function autoDisableContinuousDownMonitorDaily() {
   let successCount = 0;
   for (const candidate of candidates) {
     try {
-      // The internal cleanup job must also stop failing custom monitors.
-      await monitorManager.setActive(
-        candidate.workspaceId,
-        candidate.id,
-        false,
-        true
-      );
+      await monitorManager.setActive(candidate.workspaceId, candidate.id, false);
 
       await prisma.monitorEvent.create({
         data: {

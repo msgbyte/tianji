@@ -623,11 +623,11 @@ export const monitorRouter = router({
       const { workspaceId, monitorId, active } = input;
       const user = ctx.user;
 
-      const allowCustom = isDashboardSession(ctx, 'monitor');
+      const canStartCustom = isDashboardSession(ctx, 'monitor');
       const { monitor } = await monitorManager
-        .setActive(workspaceId, monitorId, active, allowCustom)
+        .setActive(workspaceId, monitorId, active, canStartCustom)
         .catch((error) => {
-          if (!allowCustom && error.code === 'P2025') {
+          if (!canStartCustom && error.code === 'P2025') {
             throw new TRPCError({ code: 'FORBIDDEN' });
           }
           throw error;

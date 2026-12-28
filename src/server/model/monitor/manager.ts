@@ -216,15 +216,15 @@ export class MonitorManager {
     workspaceId: string,
     monitorId: string,
     active: boolean,
-    allowCustom = false
+    allowCustomStart = false
   ) {
     return this.runLifecycle(monitorId, async () => {
       const monitor = await prisma.monitor.update({
         where: {
           workspaceId,
           id: monitorId,
-          // Check the type in the write itself, even if another replica just edited it.
-          ...(!allowCustom && { type: { not: 'custom' } }),
+          // Only starting a runner executes code. Check its type atomically with activation.
+          ...(active && !allowCustomStart && { type: { not: 'custom' } }),
         },
         data: {
           active,
