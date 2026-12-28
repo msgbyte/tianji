@@ -1,7 +1,7 @@
 /**
  * Tianji Worker Example
  *
- * This worker echoes the payload supplied in the Tianji web editor.
+ * This worker echoes the payload from the dashboard or a public HTTP request.
  * You can modify this to suit your needs.
  *
  * Export a Module Worker as the default entry point.
@@ -12,7 +12,12 @@ interface RequestPayload {
 }
 
 interface RequestContext {
-  type: 'cron' | 'manual' | 'test';
+  type: 'http' | 'cron' | 'manual' | 'test';
+  request?: {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+  };
   env: Record<string, string>;
 }
 

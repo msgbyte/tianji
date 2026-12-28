@@ -26,7 +26,7 @@ curl --fail-with-body --silent --show-error \
 
 Check `paths`, parameters, security and the server URL. Keep authenticated requests on the intended instance. If the document is unavailable, use the dashboard. Inspect the current code, active state, schedule, environment variables and module pins before changing an existing Worker.
 
-Use the signed-in dashboard for all code changes, tests, manual execution, activation, rollback, and shared module validation and publication. API keys and Bearer tokens cannot perform these actions. Do not call internal tRPC endpoints directly or forward browser cookies to an API client. There is no public HTTP trigger.
+Use the signed-in dashboard for all code changes, visibility changes, tests, manual execution, activation, rollback, and shared module validation and publication. API keys and Bearer tokens cannot perform these actions. Do not call internal tRPC endpoints directly or forward browser cookies to an API client.
 
 ## Create, pull, and deploy
 
@@ -62,7 +62,7 @@ pnpm link --global
 `tianji login` saves the server URL, workspace ID, and API key in `~/.config/tianji/config.json`. Do not print that file. Check the project's `.tianjirc` before pulling to confirm the target.
 
 - `tianji worker pull <worker-id>` downloads deployed **compiled JavaScript** into `src/index.ts`; it does not recover original source files or dependencies. Use a clean directory or review local changes first. If the generated template already contains that file, inspect it before rerunning with `--overwrite`; that flag discards the existing file. Check `.tianjirc` after a failed pull, since initialization may already have changed it.
-- To publish a local build, review `dist/index.js` and paste it into the dashboard editor. Preserve the active state, schedule, variables, owner, and module pins unless the user requested changes. Verify the saved settings afterward.
+- To publish a local build, review `dist/index.js` and paste it into the dashboard editor. Preserve visibility, active state, schedule, variables, owner, and module pins unless the user requested changes. Verify the saved settings afterward.
 
 ## Test drafts and execute saved code
 
@@ -73,6 +73,22 @@ Use the dashboard editor's **Test with Current Code** action. Check valid and in
 Only a workspace owner or admin may test new or changed code, module bindings, or variables. A member with write access or the Worker's owner may test an unchanged Worker without Secret variables. Tests can use saved Text values but never load saved Secrets. For drafts, imports preserve existing pins for used aliases.
 
 Tests use `context.type === 'test'` and isolated KV. The workspace audit log records the outcome. Tests do not save code, configuration, or normal execution-history records. Public HTTP(S) requests can still have real effects. Private networks, cluster service addresses, cloud metadata, redirects, and proxy overrides are blocked. Do not substitute a manual execution for a rejected test.
+
+### Public HTTP invocation
+
+New Workers default to **Private**. Only enable **Public** visibility when explicitly authorized. Anyone can invoke an active Public Worker without Tianji credentials. This runs saved code with the saved environment and live KV. Never substitute a public call for a draft test.
+
+For webhooks, configure the sender to use the Worker URL. Verify the sender and validate the payload before taking action. Example request:
+
+```bash
+curl --request POST --header 'Content-Type: application/json' \
+  --data '{"message":"hello"}' \
+  'https://<your-tianji-host>/api/worker/<workspace-id>/<worker-id>'
+```
+
+The endpoint accepts `GET`, `POST`, `PUT`, `PATCH`, and `DELETE`. JSON body fields override matching query parameters in `payload`. Only `context.type === 'http'` includes `context.request` with `method`, `url`, and `headers`. Tianji filters credentials such as session cookies.
+
+Check the response and execution logs. HTTP `400` indicates an inactive Worker, `403` private visibility, `404` an unknown Worker, `429` rate limiting, and `500` an execution failure.
 
 ### Manual execution
 
@@ -112,6 +128,6 @@ Use **Revisions** to compare and select a revision in the dashboard. Rollback re
 
 ## Pause, resume, and delete
 
-Use **Deactivate** or **Activate** in the dashboard and verify the state. This preserves cron fields. Inactive Workers cannot run manually or on a schedule.
+Use **Deactivate** or **Activate** in the dashboard and verify the state. This preserves cron fields. Inactive Workers cannot run over HTTP, manually, or on a schedule. To stop only public calls, set visibility to **Private**.
 
 For explicitly requested permanent removal, first retain any code/configuration the user needs, then use the dashboard delete action or the deletion operation discovered in the target document. This requires workspace admin permissions. Use pausing when the request is only to stop normal triggers; deleting is not necessary. After deletion, verify the Worker no longer appears in the list.

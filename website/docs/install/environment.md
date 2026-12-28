@@ -58,7 +58,7 @@ By default, authentication rate limits use the socket's remote IP and ignore for
 
 ### Worker test limits
 
-[Worker test limits](../worker/getting-started.md#test-before-saving) apply per user and workspace independently of `DISABLE_AUTH_RATE`. Without `REDIS_URL`, each server process enforces its own limits. Set the same `REDIS_URL` on all replicas to share the limits. If configured Redis is unavailable, new Worker tests fail with `503 Service Unavailable`.
+[Worker test limits](../worker/getting-started.md#test-before-saving) apply per user and workspace. [Public HTTP limits](../worker/getting-started.md#call-a-worker-over-http) apply separately per client IP and workspace. Both are independent of `DISABLE_AUTH_RATE`. Without `REDIS_URL`, each server process enforces its own limits. Set the same `REDIS_URL` on all replicas to share the limits. If configured Redis is unavailable, new Worker tests and HTTP runs fail with `503 Service Unavailable`.
 
 ## Authentication
 

@@ -6,7 +6,7 @@ description: Create, test, configure, schedule, and deploy your first Tianji Wor
 
 # Worker Getting Started
 
-Tianji Worker lets you run small functions from the signed-in dashboard or on a schedule. A worker can call external APIs, read environment variables, and store short-lived data.
+Tianji Worker lets you run small functions over HTTP, from the signed-in dashboard, or on a schedule. A worker can receive webhooks, call external APIs, read environment variables, and store short-lived data.
 
 This guide walks you through creating and publishing your first worker in the Tianji dashboard. If you want an AI coding agent to generate the source code, see the [Worker Agent Reference](./agent-reference.md).
 
@@ -47,7 +47,7 @@ Output: <the expected result>
 Return the Worker source code and example test payloads. Do not deploy it.
 ```
 
-For example, replace `Purpose` with “check our public status endpoint every hour and send failures to the team webhook,” then list the required environment-variable names.
+For example, replace `Purpose` with “receive a webhook and forward a short message to my team webhook,” then list the required payload fields and environment-variable names.
 
 ### If your Agent cannot open web pages
 
@@ -126,7 +126,30 @@ Use `console.log`, `console.warn`, or `console.error` while debugging. Tianji di
 
 Open an active Worker and choose **Execute**, or fill in **Payload** and choose **Execute Preview**. Preview values are strings. Both actions use the saved code and environment, can call real services, and add an entry to **Executions**. Replay also runs the current saved code.
 
-The public `/api/worker` route has been removed for all Workers. Use a signed-in dashboard session to test, run, save, activate, deactivate, or roll back code. API keys, Bearer tokens, CLI deployment and direct OpenAPI calls cannot perform these operations. Existing schedules continue to run.
+Use a signed-in dashboard session to test, run manually, save, change visibility, activate, deactivate, or roll back code. API keys, Bearer tokens, CLI deployment and direct OpenAPI calls cannot perform these operations.
+
+## Call a worker over HTTP
+
+New Workers default to **Private**. With workspace write access, turn off **Private Worker**, keep the Worker **Active**, and save it. Copy the API URL from the Worker preview. Anyone with the URL can run the saved code without a Tianji session or API key.
+
+**Upgrading from an older version?** Older versions could mark a Worker as public by default, even when HTTP access was unavailable. Workers without an explicit publication record now appear as **Private** and return `403` over HTTP. Review each endpoint, turn off **Private Worker**, and save to restore its original URL. Editing code or rolling back a revision leaves visibility and activation unchanged.
+
+Try the greeting Worker with a query parameter:
+
+```bash
+curl 'https://<your-tianji-host>/api/worker/<workspace-id>/<worker-id>?name=Tianji'
+```
+
+The endpoint accepts `GET`, `POST`, `PUT`, `PATCH`, and `DELETE`. Tianji combines query parameters and JSON body fields in `payload`. In this example the body overrides the query parameter, so the Worker greets `Ada`:
+
+```bash
+curl --request POST \
+  --header 'Content-Type: application/json' \
+  --data '{"name":"Ada"}' \
+  'https://<your-tianji-host>/api/worker/<workspace-id>/<worker-id>?name=Tianji'
+```
+
+For a webhook, enter the same endpoint URL in the sending service. Verify the sender and validate the payload before forwarding messages or making changes. Keep credentials out of URLs, logs, and return values. Set visibility back to **Private** to stop public calls while keeping manual runs and schedules available.
 
 ## Handle different triggers
 
@@ -134,9 +157,20 @@ The public `/api/worker` route has been removed for all Workers. Use a signed-in
 
 | Type | When it is used |
 | --- | --- |
+| `http` | A request reached the public Worker endpoint |
 | `cron` | A configured schedule triggered the worker |
 | `manual` | A user ran the saved worker from Tianji |
 | `test` | A user tested code in the editor |
+
+Only HTTP calls include `context.request`. It contains `method`, `url`, and lowercase `headers`. Tianji omits `Cookie`, `Set-Cookie`, `Authorization`, `Proxy-Authorization`, and `X-Api-Key`. Use a dedicated webhook header for sender verification.
+
+The endpoint accepts up to 1 MiB of JSON. Within a workspace, each client IP can start 60 executions per rolling minute with up to 5 running at once. The workspace allows 300 starts per minute and 15 concurrent runs. HTTP executions have a 30-second deadline and the same outbound network restrictions as editor tests. They use the saved Worker's environment and KV.
+
+```js
+if (context.type === 'http' && context.request.method !== 'POST') {
+  return { error: 'Expected a POST webhook' };
+}
+```
 
 ## Add environment variables and secrets
 
@@ -288,7 +322,7 @@ tianji worker pull <worker-id>
 npm install
 ```
 
-Pulling into an existing project does not replace `src/index.ts` unless you explicitly pass `--overwrite`. Configure environment variables, secrets, and cron in the dashboard. Do not put credentials in source code or `.tianjirc`.
+Pulling into an existing project does not replace `src/index.ts` unless you explicitly pass `--overwrite`. Configure environment variables, secrets, visibility, and cron in the dashboard. Do not put credentials in source code or `.tianjirc`.
 
 ## Troubleshooting
 
@@ -299,6 +333,18 @@ Set `ENABLE_FUNCTION_WORKER=true` on the Tianji server and restart it.
 ### `fetch is not defined`
 
 Make sure the worker has a default export containing a `fetch` method, as shown in the first example.
+
+### An HTTP call fails
+
+| Status | What to check |
+| --- | --- |
+| `400` | The Worker is inactive. Check its active state. |
+| `403` | The Worker is private. Confirm that public access is intended before changing visibility. |
+| `404` | Check `ENABLE_FUNCTION_WORKER` and the workspace and Worker IDs in the URL. |
+| `413` | The JSON body exceeds 1 MiB. |
+| `429` | The caller or workspace hit a rate or concurrency limit. Wait before retrying. |
+| `500` | Execution failed. Inspect the logs in **Executions**. |
+| `503` | Check connectivity to the configured Redis instance. |
 
 ### The dashboard returns 403
 

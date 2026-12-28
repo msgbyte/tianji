@@ -22,7 +22,9 @@ The worker code is located in `src/index.ts`. You can modify it to suit your nee
 
 The main handler function receives two parameters:
 - `payload`: Input supplied to the worker
-- `context`: Trigger type and environment variables
+- `context`: Trigger type, environment variables and, for HTTP calls, the request method, URL and filtered headers
+
+Workers are private by default. To receive external requests, turn off **Private Worker** in the dashboard, keep the Worker active, and save. Anyone with the URL can then invoke the saved code.
 
 ## Configuration
 

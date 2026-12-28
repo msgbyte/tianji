@@ -67,9 +67,16 @@ type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
+interface WorkerRequestContext {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
 interface WorkerContext {
-  type: 'cron' | 'manual' | 'test';
+  type: 'http' | 'cron' | 'manual' | 'test';
   env: Record<string, string>;
+  request?: WorkerRequestContext;
 }
 
 interface TianjiWorker {
@@ -110,6 +117,7 @@ The types above document runtime globals. Do not include the `declare` statement
 ## Input contract
 
 - `payload` is always an object.
+- HTTP calls merge query parameters and JSON body fields into `payload`. Body fields take precedence. Validate query values before converting them to numbers or booleans.
 - Dashboard preview fields supply string values.
 - A cron execution without input receives `{}`.
 - Treat every payload field as untrusted. Check its type, required status, format, length, and allowed range before using it.
@@ -204,13 +212,16 @@ KV is cache storage, not durable storage. Always handle `undefined` from `get`. 
 
 Generate code that supports only the requested triggers and handles unexpected triggers explicitly.
 
+- Only `context.type === 'http'` provides `context.request` with the method, URL, and lowercase headers. Tianji strips `cookie`, `set-cookie`, `authorization`, `proxy-authorization`, and `x-api-key`. Verify webhook senders before acting on their input. HTTP runs use saved environment variables and KV, with the same 30-second deadline and outbound network limits as tests.
 - Cron: `context.type === 'cron'`; payload is normally `{}`.
 - Manual: `context.type === 'manual'`.
 - Editor tests use `context.type === 'test'` and isolated KV. They omit saved Secrets and only allow public HTTP(S) requests. Sign in as a workspace owner or admin to test drafts. API keys cannot start tests.
 
 Cron expressions have a minimum interval of one minute. Execution uses the workspace timezone or UTC if none is configured.
 
-Use the signed-in dashboard to save, test, run, schedule, activate, deactivate, or roll back code and to validate or publish shared modules. The CLI can build code locally and pull saved Workers. There is no public HTTP trigger or API deployment.
+New Workers default to **Private**. Anyone can invoke an active **Public** Worker at `/api/worker/{workspaceId}/{workerId}` with `GET`, `POST`, `PUT`, `PATCH`, or `DELETE` without Tianji credentials.
+
+Use the signed-in dashboard to save, test, run manually, change visibility, schedule, activate, deactivate, or roll back code and to validate or publish shared modules. The CLI can build code locally and pull saved Workers. API deployment is unavailable.
 
 ## Generation checklist
 
@@ -227,7 +238,7 @@ Before returning generated Worker code, verify all of the following:
 9. The result is JSON-compatible and does not expose secrets or unnecessary upstream response data.
 10. The code does not use Node.js, browser, Cloudflare, or undocumented runtime APIs.
 11. At least one valid and one invalid test payload are described separately from the source code.
-12. The agent does not deploy, overwrite remote code, or add Secret values without explicit user authorization.
+12. The agent does not deploy, overwrite remote code, change visibility, or add Secret values without explicit user authorization.
 
 ## Prompt template
 
@@ -236,7 +247,7 @@ Read the Tianji Worker Agent Reference completely. Generate Worker source code
 using only its documented runtime contract.
 
 Target: <dashboard JavaScript or CLI TypeScript>
-Triggers: <cron, manual, or test>
+Triggers: <http, cron, manual, or test>
 Input: <fields, types, required fields, and validation rules>
 Environment: <context.env variable names; never include real values>
 External APIs: <method, endpoint behavior, authentication, and timeout>

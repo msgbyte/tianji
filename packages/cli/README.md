@@ -116,7 +116,7 @@ Your worker callback receives two parameters:
 
 ### `payload`
 
-The input supplied to the worker.
+For an active, public Worker, send a request to `/api/worker/<workspace-id>/<worker-id>` without a Tianji API key. Query parameters and JSON body fields become the payload. Body fields take precedence.
 
 ### `context`
 
@@ -124,7 +124,12 @@ The context identifies the trigger and provides environment variables.
 
 ```typescript
 interface RequestContext {
-  type: 'cron' | 'manual' | 'test';
+  type: 'http' | 'cron' | 'manual' | 'test';
+  request?: {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+  };
   env: Record<string, string>;
 }
 ```

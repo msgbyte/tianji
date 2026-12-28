@@ -30,17 +30,17 @@ For Claude Code, use `~/.claude/skills`; for Cursor, use `~/.cursor/skills`. If 
 | Operation         | Guidance included                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------- |
 | Create and update | Runtime contract, payload validation, local project setup, deployment, preserving existing settings |
-| Test and invoke   | Dashboard draft tests, saved-code manual runs, and their different effects                          |
+| Test and invoke   | Dashboard draft tests, saved-code manual runs, public HTTP requests, and their different effects    |
 | Debug             | Execution history, logs, errors, and common configuration problems                                  |
 | Configure         | Text/Secret variables, shared-module bindings, cron expressions, and workspace timezone             |
 | Maintain          | Revision comparison and rollback, pause/resume, and deletion                                        |
 
-Use the signed-in dashboard for code changes, execution, and schedule management. The CLI supports local projects and downloads. Before using the management API for inspection or deletion, the skill checks `/open/_document` for the target instance's supported operations. The skill also covers preserving configuration and the scope of revision rollbacks. Draft tests isolate KV and omit saved Secrets but can still call public services.
+Use the signed-in dashboard for code changes, tests, manual runs, visibility, and schedule management. Active Public Workers also accept [anonymous HTTP calls](./getting-started.md#call-a-worker-over-http). The CLI supports local projects and downloads. Before using the management API for inspection or deletion, the skill checks `/open/_document` for the target instance's supported operations. The skill also covers preserving configuration and the scope of revision rollbacks. Draft tests isolate KV and omit saved Secrets but can still call public services.
 
 ## Example requests
 
 ```text
-Use tianji-worker to create a Worker that validates a dashboard payload and
+Use tianji-worker to create a Worker that validates a webhook payload and
 forwards its message using a Secret named API_TOKEN. Give me valid and invalid
 test payloads. Save the code locally for review.
 ```
