@@ -11,6 +11,7 @@ Tianji supports various environment variables to customize its behavior. You can
 | Variable | Description | Default | Example |
 | --- | --- | --- | --- |
 | `PORT` | Server port | `12345` | `3000` |
+| `PUBLIC_URL` | Public dashboard URL. Set this when a reverse proxy rewrites `Host`. Its hostname is reserved for Tianji. | - | `https://app.example.com` |
 | `JWT_SECRET` | Secret for JWT tokens | Random secret on each startup | `replace-me-with-a-random-string` |
 | `ALLOW_REGISTER` | Enable user registration | `false` | `true` |
 | `ALLOW_OPENAPI` | Enable OpenAPI access | `true` | `false` |
@@ -27,6 +28,8 @@ Tianji supports various environment variables to customize its behavior. You can
 | `REGISTER_AUTO_JOIN_WORKSPACE_ID` | Auto-join workspace ID for new users | - | `workspace-id-123` |
 
 If `JWT_SECRET` is empty or set to `replace-me-with-a-random-string`, Tianji generates a random secret on each startup. For production, generate a secret with `openssl rand -hex 32`, store it in your deployment configuration, and use the same value across replicas to keep tokens valid across restarts. Deployments using older example values must replace them with a generated secret.
+
+For dashboard operations behind a reverse proxy, preserve the browser's `Host` or set `PUBLIC_URL` to the external URL, including any non-default port. When terminating TLS, overwrite `X-Forwarded-Proto` with the original scheme. Forward `Origin`, `Referer`, and `Sec-Fetch-Site` unchanged. `X-Forwarded-Host` alone cannot authorize a dashboard request.
 
 ## Cache Configuration
 
