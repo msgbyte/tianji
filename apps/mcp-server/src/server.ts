@@ -1,7 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { initOpenapiSDK, openApiClient } from 'tianji-client-sdk';
 import { z } from 'zod';
-import { fetchAllPaginatedData } from './utils/pagination.js';
 import { toErrorResult } from './utils/error.js';
 
 export function createServer(): McpServer {
@@ -66,19 +65,15 @@ export function createServer(): McpServer {
       }>;
     }> => {
       try {
-        const results = await fetchAllPaginatedData(
-          (queryParams: { cursor?: string }) =>
-            openApiClient.SurveyService.surveyResultList({
-              workspaceId: params.workspaceId,
-              surveyId: params.surveyId,
-              limit: params.limit,
-              cursor: queryParams.cursor,
-              startAt: new Date(params.startAt).valueOf(),
-              endAt: new Date(params.endAt).valueOf(),
-              filter: params.filter,
-            }),
-          { cursor: params.cursor }
-        );
+        const results = await openApiClient.SurveyService.surveyResultList({
+          workspaceId: params.workspaceId,
+          surveyId: params.surveyId,
+          limit: params.limit,
+          cursor: params.cursor,
+          startAt: new Date(params.startAt).valueOf(),
+          endAt: new Date(params.endAt).valueOf(),
+          filter: params.filter,
+        });
 
         return {
           content: [
