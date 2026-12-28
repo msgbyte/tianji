@@ -6,6 +6,8 @@ import {
   WorkerEditForm,
   type WorkerEditFormValues,
 } from './WorkerEditForm';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { WorkerExecutionPreview } from './WorkerExecutionPreview';
 import { buildWorkerTestCodeInput } from './workerTestCodeInput';
 import { Route as WorkerEditRoute } from '@/routes/worker/$workerId/edit';
 
@@ -31,6 +33,8 @@ const mocks = vi.hoisted(() => ({
       typeDeclaration: string;
     }>;
   }>,
+  copy: vi.fn(() => true),
+  execute: vi.fn(),
   navigate: vi.fn(),
   refetchEnvironmentVariables: vi.fn(),
   refetchWorker: vi.fn(),
@@ -46,6 +50,7 @@ const mocks = vi.hoisted(() => ({
     description: null,
     code: 'async function fetch() {}',
     active: true,
+    visibility: 'Public' as 'Public' | 'Private',
     enableCron: false,
     cronExpression: null,
     createdAt: new Date('2026-08-15T00:00:00.000Z'),
@@ -68,6 +73,8 @@ vi.mock('@i18next-toolkit/react', () => ({
   t: (key: string) => key,
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+
+vi.mock('copy-to-clipboard', () => ({ default: mocks.copy }));
 
 vi.mock('@/api/trpc', () => ({
   defaultErrorHandler: vi.fn(),
@@ -99,6 +106,9 @@ vi.mock('@/api/trpc', () => ({
       getModuleBindings: {
         useQuery: () => ({ data: mocks.moduleBindings, isLoading: false }),
       },
+      execute: {
+        useMutation: () => ({ mutate: mocks.execute, isPending: false }),
+      },
       testCode: {
         useMutation: () => ({ mutateAsync: mocks.testCode }),
       },
@@ -128,6 +138,7 @@ vi.mock('@/api/trpc', () => ({
 vi.mock('@/store/user', () => ({
   useCurrentWorkspaceId: () => 'workspace-a',
   useHasAdminPermission: () => true,
+  useHasWritePermission: () => true,
 }));
 
 vi.mock('@/hooks/useRememberedResource', () => ({
@@ -138,7 +149,7 @@ vi.mock('@tanstack/react-router', () => ({
   createFileRoute:
     () =>
     (options: Record<string, unknown>) => ({
-      ...options,
+      options,
       useParams: () => ({ workerId: mocks.workerId }),
     }),
   useNavigate: () => mocks.navigate,
@@ -215,6 +226,8 @@ beforeEach(() => {
   mocks.workerId = 'worker-a';
   mocks.worker.id = 'worker-a';
   mocks.worker.name = 'Worker';
+  mocks.worker.visibility = 'Public';
+  mocks.worker.active = true;
   mocks.environmentVariables[0].value = 'server-value';
   mocks.moduleBindings.length = 0;
   mocks.moduleOptions.length = 0;
@@ -227,7 +240,6 @@ function createDefaultValues(
     name: 'Worker',
     description: '',
     code: 'async function fetch() {}',
-    active: true,
     enableCron: false,
     cronExpression: '',
     environmentVariables: [
@@ -240,6 +252,87 @@ function createDefaultValues(
     ],
   };
 }
+
+const PageComponent = WorkerEditRoute.options.component;
+if (!PageComponent) throw new Error('Missing worker edit component');
+
+describe('Worker visibility', () => {
+  test.each([false, true])('create with public access %s', async (publish) => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(<WorkerEditForm onSubmit={onSubmit} />);
+    const toggle = screen.getByRole('switch', { name: 'Private Worker' });
+    expect(toggle).toBeChecked();
+    await user.type(screen.getByPlaceholderText('Enter worker name'), 'Worker');
+    if (publish) await user.click(toggle);
+    await user.click(screen.getByRole('button', { name: 'Create Worker' }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({ visibility: publish ? 'Public' : 'Private' })
+      );
+    });
+  });
+
+  test.each([false, true])('make public worker private %s', async (hide) => {
+    const user = userEvent.setup();
+    render(<PageComponent />);
+    const toggle = screen.getByRole('switch', { name: 'Private Worker' });
+    expect(toggle).not.toBeChecked();
+    if (hide) await user.click(toggle);
+    await user.click(screen.getByRole('button', { name: 'Update Worker' }));
+    await waitFor(() => {
+      expect(mocks.upsert).toHaveBeenCalledOnce();
+      expect(mocks.upsert.mock.calls[0][0].visibility).toBe(
+        hide ? 'Private' : undefined
+      );
+    });
+  });
+
+  test('saving a dirty name after a refetch does not undo revocation or deactivation', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<PageComponent />);
+    await user.type(screen.getByPlaceholderText('Enter worker name'), ' edit');
+    mocks.worker.visibility = 'Private';
+    mocks.worker.active = false;
+    rerender(<PageComponent />);
+    await user.click(screen.getByRole('button', { name: 'Update Worker' }));
+    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledOnce());
+    const [input] = mocks.upsert.mock.calls[0];
+    expect(input.name).toBe('Worker edit');
+    expect(input).not.toHaveProperty('visibility');
+    expect(input).not.toHaveProperty('active');
+  });
+
+  test.each(['card', 'split'] as const)('%s API URL access', async (variant) => {
+    const user = userEvent.setup();
+    const url = `${window.location.origin}/api/worker/workspace-a/worker-a`;
+    const preview = (visibility: 'Public' | 'Private', isActive: boolean) => (
+      <TooltipProvider>
+        <WorkerExecutionPreview
+          workspaceId="workspace-a"
+          workerId="worker-a"
+          variant={variant}
+          visibility={visibility}
+          isActive={isActive}
+          disabled={true}
+          onExecuted={vi.fn()}
+        />
+      </TooltipProvider>
+    );
+    const { rerender } = render(preview('Public', true));
+    expect(screen.getByText(url)).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('Key'), 'draft');
+    await user.click(screen.getByRole('button', { name: 'Copy API URL' }));
+    expect(mocks.copy).toHaveBeenCalledWith(url);
+    expect(mocks.execute).not.toHaveBeenCalled();
+
+    for (const hidden of [preview('Private', true), preview('Public', false)]) {
+      rerender(hidden);
+      expect(screen.queryByText(url)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Copy API URL' })).toBeNull();
+    }
+  });
+});
 
 describe('WorkerEditForm test-code input', () => {
   test('includes the worker ID for edit-mode environment drafts', () => {
@@ -504,9 +597,6 @@ describe('Worker edit route cache refresh', () => {
         resolveEnvironmentRefetch = resolve;
       })
     );
-    const PageComponent = (
-      WorkerEditRoute as unknown as { component: React.ComponentType }
-    ).component;
 
     render(<PageComponent />);
     await user.click(screen.getByRole('button', { name: 'Update Worker' }));
@@ -540,9 +630,6 @@ describe('Worker edit route cache refresh', () => {
 
   test('remounts the form when the route changes to another worker', async () => {
     const user = userEvent.setup();
-    const PageComponent = (
-      WorkerEditRoute as unknown as { component: React.ComponentType }
-    ).component;
     const { rerender } = render(<PageComponent />);
     const valueInput = screen.getByLabelText('TOKEN value');
 

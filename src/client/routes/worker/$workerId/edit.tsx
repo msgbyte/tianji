@@ -99,7 +99,7 @@ function PageComponent() {
             name: worker.name,
             description: worker.description || '',
             code: worker.code,
-            active: worker.active,
+            visibility: worker.visibility,
             enableCron: worker.enableCron || false,
             cronExpression: worker.cronExpression || '',
             ownerId: worker.ownerId ?? undefined,

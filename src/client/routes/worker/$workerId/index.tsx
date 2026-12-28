@@ -358,6 +358,7 @@ function PageComponent() {
                   workspaceId={workspaceId}
                   workerId={workerId}
                   isActive={worker.active}
+                  visibility={worker.visibility}
                   disabled={!hasWritePermission}
                   onExecuted={refetchExecutions}
                 />

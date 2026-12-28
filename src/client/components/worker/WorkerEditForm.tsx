@@ -31,7 +31,11 @@ import {
 } from 'react-icons/lu';
 import { trpc } from '@/api/trpc';
 import { defaultErrorHandler } from '@/api/trpc';
-import { useCurrentWorkspaceId, useHasAdminPermission } from '@/store/user';
+import {
+  useCurrentWorkspaceId,
+  useHasAdminPermission,
+  useHasWritePermission,
+} from '@/store/user';
 import { WorkerExecutionDetail } from '@/components/worker/WorkerExecutionDetail';
 import {
   Dialog,
@@ -98,7 +102,7 @@ const formSchema = z
     name: z.string().min(1, 'Name is required').max(100),
     description: z.string().optional(),
     code: z.string().min(1, 'Code is required'),
-    active: z.boolean().default(true),
+    visibility: z.enum(['Public', 'Private']).optional(),
     enableCron: z.boolean().default(false),
     cronExpression: z.string().optional(),
     ownerId: z.cuid2().optional(),
@@ -153,6 +157,7 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
     const { t } = useTranslation();
     const workspaceId = useCurrentWorkspaceId();
     const hasAdminPermission = useHasAdminPermission();
+    const hasWritePermission = useHasWritePermission();
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [testResult, setTestResult] = useState<any>(null);
     const [showTestResult, setShowTestResult] = useState(false);
@@ -163,7 +168,7 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
         name: '',
         description: '',
         code: defaultCode,
-        active: true,
+        visibility: 'Private' as const,
         enableCron: false,
         cronExpression: '',
         environmentVariables: [],
@@ -179,7 +184,7 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
       resolver: zodResolver(formSchema),
       defaultValues,
     });
-    const { isDirty } = form.formState;
+    const { isDirty, dirtyFields } = form.formState;
     const workerCode = form.watch('code');
     const { extraLibraries } = useWorkerSharedModuleTypes(props.workerId);
     const canMigrateWorkerCode = canMigrateLegacyWorkerCode(workerCode);
@@ -223,6 +228,10 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
           await validateCronPreview();
         }
 
+        // A refetch may have revoked access while another field was dirty.
+        if (props.workerId && !dirtyFields.visibility) {
+          delete values.visibility;
+        }
         await props.onSubmit(values);
       }
     );
@@ -405,6 +414,34 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
                   )}
                 />
               )}
+
+              <FormField
+                control={form.control}
+                name="visibility"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
+                    <div className="space-y-0.5">
+                      <FormLabel className="text-base">
+                        {t('Private Worker')}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          'When enabled, this worker can only be accessed by workspace members. Public workers can be accessed by anyone with the link.'
+                        )}
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        disabled={!hasWritePermission}
+                        checked={field.value === 'Private'}
+                        onCheckedChange={(checked) =>
+                          field.onChange(checked ? 'Private' : 'Public')
+                        }
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
 
               <div className="flex flex-col space-y-4 rounded-lg border p-4">
                 <FormField

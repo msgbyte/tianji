@@ -81,6 +81,9 @@ export default defineConfig({
       '/api/push': {
         target: 'http://localhost:12345',
       },
+      '/api/worker/': {
+        target: 'http://localhost:12345',
+      },
       '/s/': {
         target: 'http://localhost:12345',
       },

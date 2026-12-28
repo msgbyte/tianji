@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from '@i18next-toolkit/react';
-import { LuFlaskConical, LuPlay } from 'react-icons/lu';
+import copy from 'copy-to-clipboard';
+import { LuCopy, LuFlaskConical, LuPlay } from 'react-icons/lu';
 import { toast } from 'sonner';
 import { defaultErrorHandler, trpc } from '@/api/trpc';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -23,6 +24,7 @@ interface WorkerExecutionPreviewProps {
   workspaceId: string;
   workerId: string;
   isActive: boolean;
+  visibility: 'Public' | 'Private';
   disabled: boolean;
   onExecuted: () => void;
   onTest?: (payload: Record<string, string>) => Promise<Execution>;
@@ -33,6 +35,7 @@ export const WorkerExecutionPreview: React.FC<WorkerExecutionPreviewProps> = ({
   workspaceId,
   workerId,
   isActive,
+  visibility,
   disabled,
   onExecuted,
   onTest,
@@ -102,7 +105,36 @@ export const WorkerExecutionPreview: React.FC<WorkerExecutionPreviewProps> = ({
     </div>
   );
 
-  const input = <WorkerPayloadInput params={params} onChange={setParams} />;
+  const apiUrl =
+    isActive && visibility === 'Public'
+      ? `${window.location.origin}/api/worker/${workspaceId}/${workerId}`
+      : null;
+  const input = (
+    <>
+      {apiUrl && (
+        <div className="mb-3 flex items-center gap-2">
+          <code className="flex-1 break-all text-xs">{apiUrl}</code>
+          <SimpleTooltip content={t('Copy API URL')}>
+            <Button
+              aria-label={t('Copy API URL')}
+              variant="outline"
+              size="icon"
+              Icon={LuCopy}
+              className="h-8 w-8 shrink-0"
+              onClick={() => {
+                if (copy(apiUrl)) {
+                  toast.success(t('API endpoint URL copied to clipboard'));
+                } else {
+                  toast.error(t('Failed to copy URL'));
+                }
+              }}
+            />
+          </SimpleTooltip>
+        </div>
+      )}
+      <WorkerPayloadInput params={params} onChange={setParams} />
+    </>
+  );
   const preview = execute.data ? (
     <WorkerExecutionDetail execution={execute.data} />
   ) : (
