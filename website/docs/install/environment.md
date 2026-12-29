@@ -24,6 +24,7 @@ Tianji supports various environment variables to customize its behavior. You can
 | `DB_DEBUG` | Enable database debugging | `false` | `true` |
 | `ALPHA_MODE` | Enable alpha features | `false` | `true` |
 | `ENABLE_FUNCTION_WORKER` | Enable function worker | `false` | `true` |
+| `ENABLE_WORKER_HTTP_RATE_LIMIT` | Enable built-in per-IP and per-workspace rate and concurrency limits for public Worker HTTP endpoints | `false` | `true` |
 | `WORKER_EXECUTION_REQUEST_PAYLOAD_DISABLED_WORKER_IDS` | Comma-separated worker IDs whose execution request payloads are not persisted. Payloads are still passed to worker code. | - | `worker-id-1,worker-id-2` |
 | `REGISTER_AUTO_JOIN_WORKSPACE_ID` | Auto-join workspace ID for new users | - | `workspace-id-123` |
 
@@ -58,9 +59,9 @@ By default, authentication rate limits use the socket's remote IP and ignore for
 
 ### Worker test limits
 
-[Worker test limits](../worker/getting-started.md#test-before-saving) apply per user and workspace. [Public HTTP limits](../worker/getting-started.md#call-a-worker-over-http) apply separately per client IP and workspace. Both are independent of `DISABLE_AUTH_RATE`. Without `REDIS_URL`, each server process enforces its own limits. Set the same `REDIS_URL` on all replicas to share the limits. If configured Redis is unavailable, new Worker tests and HTTP runs fail with `503 Service Unavailable`.
+[Worker test limits](/docs/worker/getting-started#test-before-saving) apply per user and workspace. [Public HTTP limits](/docs/worker/getting-started#call-a-worker-over-http) are disabled by default and apply per client IP and workspace when `ENABLE_WORKER_HTTP_RATE_LIMIT=true`. Both are independent of `DISABLE_AUTH_RATE`. Without `REDIS_URL`, each server process enforces its own limits. Set the same `REDIS_URL` on all replicas to share the limits. If configured Redis is unavailable, enabled Worker tests and HTTP runs fail with `503 Service Unavailable`.
 
-Public Workers use the same `CLIENT_IP_HEADER` setting as [authentication rate limits](#authentication-rate-limits). Set it only when a trusted reverse proxy overwrites the header with a single client IP and callers cannot reach Tianji directly. Otherwise all callers behind a proxy share its quota. An unconfigured, missing, or invalid header falls back to the socket address.
+When `ENABLE_WORKER_HTTP_RATE_LIMIT=true`, public Workers use the same `CLIENT_IP_HEADER` setting as [authentication rate limits](#authentication-rate-limits). Set it only when a trusted reverse proxy overwrites the header with a single client IP and callers cannot reach Tianji directly. Otherwise all callers behind a proxy share its quota. An unconfigured, missing, or invalid header falls back to the socket address.
 
 ## Authentication
 

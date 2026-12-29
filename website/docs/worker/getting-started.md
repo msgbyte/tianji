@@ -173,9 +173,9 @@ For a webhook, enter the same endpoint URL in the sending service. Verify the se
 
 Only HTTP calls include `context.request`. It contains `method`, `url`, and lowercase `headers`. Tianji omits `Cookie`, `Set-Cookie`, `Authorization`, `Proxy-Authorization`, and `X-Api-Key`. Use a dedicated webhook header for sender verification.
 
-The endpoint accepts up to 10 MiB of JSON. Within a workspace, each client IP can start 60 executions per rolling minute with up to 5 running at once. The workspace allows 300 starts per minute and 15 concurrent runs. HTTP executions have a 30-second deadline and the same outbound network restrictions as editor tests. They use the saved Worker's environment and KV.
+The endpoint accepts up to 10 MiB of JSON. Built-in public HTTP rate and concurrency limits are disabled by default; set `ENABLE_WORKER_HTTP_RATE_LIMIT=true` to enforce 60 starts per rolling minute (5 concurrent) per client IP and 300 starts per minute (15 concurrent) per workspace. HTTP executions have a 30-second deadline and the same outbound network restrictions as editor tests. They use the saved Worker's environment and KV.
 
-Behind a reverse proxy, [configure `CLIENT_IP_HEADER`](../install/environment.md#worker-test-limits) so unrelated senders do not share the proxy's IP quota.
+When `ENABLE_WORKER_HTTP_RATE_LIMIT=true` behind a reverse proxy, [configure `CLIENT_IP_HEADER`](/docs/install/environment#worker-test-limits) so unrelated senders do not share the proxy's IP quota.
 
 ```js
 if (context.type === 'http' && context.request.method !== 'POST') {
@@ -353,7 +353,7 @@ Make sure the worker has a default export containing a `fetch` method, as shown 
 | `403` | The Worker is private. Confirm that public access is intended before changing visibility. |
 | `404` | Check `ENABLE_FUNCTION_WORKER` and the workspace and Worker IDs in the URL. |
 | `413` | The JSON body exceeds 10 MiB. |
-| `429` | The caller or workspace hit a rate or concurrency limit. Wait before retrying. |
+| `429` | `ENABLE_WORKER_HTTP_RATE_LIMIT=true` is enabled and the caller or workspace hit a rate or concurrency limit. Wait before retrying. |
 | `500` | Execution failed. Inspect the logs in **Executions**. |
 | `503` | Check connectivity to the configured Redis instance. |
 
