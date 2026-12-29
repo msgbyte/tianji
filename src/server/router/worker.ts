@@ -36,7 +36,7 @@ function workerHeaders(headers: IncomingHttpHeaders) {
 workerRouter.all(
   '/:workspaceId/:workerId',
   json({
-    limit: '1mb',
+    limit: '10mb',
     verify: (_req, res, buffer) => {
       (res as Response).locals.workerBodyBytes = buffer.length;
     },

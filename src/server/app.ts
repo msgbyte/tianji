@@ -72,7 +72,7 @@ app.disable('x-powered-by');
 app.use(['/api/ai', '/api/ai-router'], admitAIGatewayRequest);
 // Stream image uploads before JSON parsing consumes the request body.
 app.use('/api/ai', aiGatewayImageRouter);
-// Apply the public Worker's smaller body limit before the global JSON parser.
+// Parse public Worker JSON bodies before the global parser to measure byte size.
 app.use('/api/worker', workerRouter);
 export function shouldKeepRawBody(req: Pick<express.Request, 'originalUrl' | 'url'>): boolean {
   const requestPath = (req.originalUrl || req.url).split('?', 1)[0].toLowerCase();

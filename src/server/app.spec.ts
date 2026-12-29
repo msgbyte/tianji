@@ -333,14 +333,22 @@ describe('public Worker HTTP execution', () => {
     ).not.toHaveBeenCalled();
   });
 
-  test('rejects oversized JSON and disabled Workers without fetching code', async () => {
+  test('accepts multi-MiB JSON up to 10 MiB and rejects oversized JSON and disabled Workers without fetching code', async () => {
     await request(app)
       .post(url)
-      .send({ data: 'x'.repeat(1024 * 1024) })
+      .send({ data: 'x'.repeat(10 * 1024 * 1024) })
       .expect(413);
     env.enableFunctionWorker = false;
     await request(app).get(url).expect(404);
     expect(findWorker).not.toHaveBeenCalled();
+
+    env.enableFunctionWorker = true;
+    findWorker.mockResolvedValue({ ...saved, visibility: 'Private' });
+    await request(app)
+      .post(url)
+      .send({ data: 'x'.repeat(2 * 1024 * 1024) })
+      .expect(403);
+    expect(findWorker).toHaveBeenCalledOnce();
   });
 
   test('runs code, secrets and pinned modules from the same published snapshot', async () => {
