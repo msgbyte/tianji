@@ -1,5 +1,37 @@
 
 
+## [2.2.8](https://github.com/msgbyte/tianji/compare/v2.2.7...v2.2.8) (2026-12-29)
+
+### Features
+
+* add WxPusher simple push notifications ([#312](https://github.com/msgbyte/tianji/issues/312)) ([4cfa359](https://github.com/msgbyte/tianji/commit/4cfa35900cc2a3d135f4d7339060f67c5f13d717))
+* **server:** hide successful heartbeat access logs by default ([faa5725](https://github.com/msgbyte/tianji/commit/faa57256ceed3de0aa87d13348001ab5c180a93a))
+* **worker:** display last updated time for environment variables ([395dfc9](https://github.com/msgbyte/tianji/commit/395dfc9a81ad20bd8692c373262e822083217be8))
+* **worker:** return env variable updatedAt and skip unchanged updates ([3f65365](https://github.com/msgbyte/tianji/commit/3f65365478833c4e26f260e74ad29f1b32b5b64e))
+
+### Bug Fixes
+
+* **auth:** support dashboard requests behind reverse proxies ([e581c65](https://github.com/msgbyte/tianji/commit/e581c65ab9ef9c8be6b33c100d44dbc1375312fe))
+* **insights:** preserve warehouse TLS and query settings ([d8001a6](https://github.com/msgbyte/tianji/commit/d8001a63c79d48c6b34d6ebba0127ba8ec29365f))
+* **monitor:** allow authorized API clients to pause custom monitors ([70a1eb2](https://github.com/msgbyte/tianji/commit/70a1eb213150a7ddc405e52aa09513c83cc572cf))
+* **page:** preserve custom domain bindings across deep links and edits ([0438902](https://github.com/msgbyte/tianji/commit/04389023cc22aa7ae1b03d5d7007e4d567b139e0))
+* **page:** preserve legacy domains and resolve current bindings across instances ([e63a913](https://github.com/msgbyte/tianji/commit/e63a913eb746471b0269831cef61acfd0b1c1cba))
+* **sql:** block additional sensitive PostgreSQL and MySQL functions ([94d9378](https://github.com/msgbyte/tianji/commit/94d937811799c1b1cf5c91be41ca8fe82f6a055c))
+* **warehouse:** harden connection URIs against SSRF and driver option injection ([4baf5e4](https://github.com/msgbyte/tianji/commit/4baf5e4b567e94d759c46136f9ffb349b68024ef))
+* **warehouse:** omit plaintext connectionUri from database tRPC outputs ([2246bae](https://github.com/msgbyte/tianji/commit/2246baefbe052400c5246a1013a045f6e1224cd7))
+* **worker:** preserve publication state on edits and show the public URL ([7603667](https://github.com/msgbyte/tianji/commit/7603667dd9644d39b26aa618cc909a6e73943bcf))
+* **worker:** require explicit HTTP publication of the reviewed version ([05ed525](https://github.com/msgbyte/tianji/commit/05ed5259bf3b792afa196fae32ad03b132d604cc))
+* **worker:** restore HTTP execution for explicitly published workers ([44e4da4](https://github.com/msgbyte/tianji/commit/44e4da487b7c7f03af3559514731330cde2d5630))
+
+### Document
+
+* document verbose heartbeat access logs ([56d29de](https://github.com/msgbyte/tianji/commit/56d29ded3d3432bada1ef6b8537a112be388c768))
+* **worker:** document HTTP publishing and update CLI templates and skill ([ab1a73d](https://github.com/msgbyte/tianji/commit/ab1a73d0f8420c61d5282be50ae9b801646ab2fd))
+
+### Others
+
+* **docker:** add json-file log rotation for tianji service ([2f63682](https://github.com/msgbyte/tianji/commit/2f63682c3445955eada3ecd51f98663eea55002a))
+
 ## [2.2.7](https://github.com/msgbyte/tianji/compare/v2.2.6...v2.2.7) (2026-12-23)
 
 ### Bug Fixes
