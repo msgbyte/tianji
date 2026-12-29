@@ -360,6 +360,60 @@ describe('Worker visibility', () => {
     expect(mocks.setHttpVisibility).not.toHaveBeenCalled();
   });
 
+  test('publishes a private worker with an owner, secret env var, and cron enabled', async () => {
+    const user = userEvent.setup();
+    mocks.worker.visibility = 'Private';
+    mocks.worker.enableCron = true;
+    mocks.worker.cronExpression = '0 */5 * * * *' as any;
+    (mocks.worker as Record<string, unknown>).ownerId = 'userid123';
+    const originalEnvVars = [...mocks.environmentVariables];
+    mocks.environmentVariables.splice(0, mocks.environmentVariables.length, {
+      id: 'env-secret',
+      key: 'API_SECRET',
+      type: 'Secret' as any,
+      hasValue: true,
+      updatedAt: '2026-08-15T00:00:00.000Z',
+    } as any);
+
+    try {
+      render(<PageComponent />);
+      await user.click(screen.getByRole('switch', { name: 'Private Worker' }));
+      await user.click(screen.getByRole('button', { name: 'Update Worker' }));
+
+      await waitFor(() =>
+        expect(mocks.setHttpVisibility).toHaveBeenCalledWith({
+          workspaceId: 'workspace-a',
+          workerId: 'worker-a',
+          visibility: 'Public',
+          expectedUpdatedAt: mocks.worker.updatedAt,
+        })
+      );
+      expect(mocks.upsert).not.toHaveBeenCalled();
+    } finally {
+      mocks.worker.enableCron = false;
+      mocks.worker.cronExpression = null;
+      delete (mocks.worker as Record<string, unknown>).ownerId;
+      mocks.environmentVariables.splice(
+        0,
+        mocks.environmentVariables.length,
+        ...originalEnvVars
+      );
+    }
+  });
+
+  test('surfaces Zod validation errors on fields instead of rejecting silently', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(<WorkerEditForm onSubmit={onSubmit} />);
+
+    await user.click(screen.getByRole('button', { name: 'Create Worker' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Name is required')).toBeInTheDocument();
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   test.each(['card', 'split'] as const)('%s API URL access', async (variant) => {
     const user = userEvent.setup();
     const url = `${window.location.origin}/api/worker/workspace-a/worker-a`;

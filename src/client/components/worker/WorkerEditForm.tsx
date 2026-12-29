@@ -16,8 +16,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { useForm, type FieldErrors, type Resolver } from 'react-hook-form';
+import { get, set } from 'lodash-es';
 import React, { useEffect, useState } from 'react';
 import { CodeEditor } from '@/components/CodeEditor';
 import { FullscreenModal } from '@/components/ui/fullscreen-modal';
@@ -147,6 +147,37 @@ const defaultCode = `export default {
 
 export type WorkerEditFormValues = z.infer<typeof formSchema>;
 
+// @hookform/resolvers v3 checks ZodError.errors, which Zod v4 replaced with
+// ZodError.issues; parse with safeParse so validation errors render on fields
+// instead of rejecting form submission.
+const workerEditFormResolver: Resolver<WorkerEditFormValues> = async (
+  values
+) => {
+  const result = formSchema.safeParse(values);
+  if (result.success) {
+    return {
+      values: result.data,
+      errors: {},
+    };
+  }
+
+  const errors: FieldErrors<WorkerEditFormValues> = {};
+  for (const issue of result.error.issues) {
+    const path = issue.path.length > 0 ? issue.path.map(String) : ['root'];
+    if (!get(errors, path)) {
+      set(errors, path, {
+        type: issue.code,
+        message: issue.message,
+      });
+    }
+  }
+
+  return {
+    values: {},
+    errors,
+  };
+};
+
 interface WorkerEditFormProps {
   workerId?: string;
   defaultValues?: Partial<WorkerEditFormValues>;
@@ -187,7 +218,7 @@ export const WorkerEditForm: React.FC<WorkerEditFormProps> = React.memo(
       { enabled: hasAdminPermission }
     );
     const form = useForm<WorkerEditFormValues>({
-      resolver: zodResolver(formSchema),
+      resolver: workerEditFormResolver,
       defaultValues,
     });
     const { isDirty, dirtyFields } = form.formState;

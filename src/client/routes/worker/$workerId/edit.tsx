@@ -123,7 +123,7 @@ function PageComponent() {
             expectedUpdatedAt: worker.updatedAt,
             enableCron: worker.enableCron || false,
             cronExpression: worker.cronExpression || '',
-            ownerId: worker.ownerId ?? undefined,
+            ownerId: worker.ownerId || undefined,
             environmentVariables,
           }}
           onSubmit={handleSubmit}
