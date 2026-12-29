@@ -374,6 +374,7 @@ const restrictedRequestOptions: Record<string, true> = {
   timeout: true,
   auth: true,
   responseType: true,
+  validateStatus: true,
 };
 
 async function sanitizeRestrictedRequest(
@@ -415,6 +416,14 @@ async function sanitizeRestrictedRequest(
     !['json', 'text', 'arraybuffer'].includes(config.responseType)
   ) {
     throw new SsrfBlockedError('Unsupported Worker response type.');
+  }
+  if (
+    config.validateStatus !== undefined &&
+    config.validateStatus !== null
+  ) {
+    throw new SsrfBlockedError(
+      'Worker request validateStatus must be null when specified.'
+    );
   }
   const safe = await sanitizeAxiosRequestConfig(config, {
     allowPrivate: false,

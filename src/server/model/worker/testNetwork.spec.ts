@@ -104,6 +104,7 @@ describe('Worker test network isolation', () => {
     { httpVersion: 2 },
     { maxRedirects: 2 },
     { responseType: 'stream' },
+    { validateStatus: true },
     { baseURL: 'http://localhost/', allowAbsoluteUrls: false },
   ])('refuses transport overrides: %j', async (overrides) => {
     const result = await execWorker(
@@ -135,6 +136,39 @@ describe('Worker test network isolation', () => {
       maxContentLength: 1024 * 1024,
     });
     expect(config.signal?.aborted).toBe(true);
+  });
+
+  test('allows validateStatus: null in bounded HTTP requests and rejects non-null values', async () => {
+    const allowed = await execWorker(
+      `async function fetch() {
+      const response = await request({ url: 'https://1.1.1.1/check', validateStatus: null });
+      return response.status;
+    }`,
+      {
+        scope: { kind: 'worker', workspaceId: 'workspace', workerId: 'worker' },
+        context: { type: 'http' },
+      }
+    );
+    expect(allowed.status).toBe('Success');
+    expect(allowed.responsePayload).toBe(200);
+    expect(vi.mocked(axios.request).mock.calls[0][0]).toMatchObject({
+      url: 'https://1.1.1.1/check',
+      validateStatus: null,
+    });
+
+    vi.mocked(axios.request).mockClear();
+    const rejected = await execWorker(
+      `async function fetch() {
+      return request({ url: 'https://1.1.1.1/check', validateStatus: 'always' });
+    }`,
+      {
+        scope: { kind: 'worker', workspaceId: 'workspace', workerId: 'worker' },
+        context: { type: 'http' },
+      }
+    );
+    expect(rejected.status).toBe('Failed');
+    expect(rejected.error).toContain('validateStatus must be null');
+    expect(axios.request).not.toHaveBeenCalled();
   });
 
   test('caps total outbound requests within one execution', async () => {

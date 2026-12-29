@@ -30,6 +30,7 @@ interface AxiosConfig {
     | 'text'
     | 'stream';
   responseEncoding?: string;
+  validateStatus?: null;
   xsrfCookieName?: string;
   xsrfHeaderName?: string;
   maxContentLength?: number;
