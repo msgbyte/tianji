@@ -4,7 +4,10 @@ import { prisma } from '../_client.js';
 import { WorkerCronRunner } from './cronRunner.js';
 import { logger } from '../../utils/logger.js';
 import { delWorkerCache } from './index.js';
-import { workerPublication } from './visibility.js';
+import {
+  expectedUpdatedAtWhere,
+  workerPublication,
+} from './visibility.js';
 import {
   syncWorkerEnvironmentVariables,
   type WorkerEnvironmentVariableInput,
@@ -104,7 +107,11 @@ export class WorkerCronManager {
               where: {
                 id,
                 workspaceId,
-                updatedAt: httpAccess?.expectedUpdatedAt,
+                ...(httpAccess?.expectedUpdatedAt && {
+                  updatedAt: expectedUpdatedAtWhere(
+                    httpAccess.expectedUpdatedAt
+                  ),
+                }),
               },
               data: {
                 ...others,

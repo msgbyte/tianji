@@ -494,13 +494,24 @@ describe('workerRouter environment variables', () => {
     const caller = await createCaller();
     await caller.setHttpVisibility(input);
     expect(mocks.updateVisibility).toHaveBeenCalledWith({
-      where: { id: row.id, workspaceId, updatedAt: row.updatedAt },
+      where: {
+        id: row.id,
+        workspaceId,
+        updatedAt: {
+          gte: row.updatedAt,
+          lt: new Date(row.updatedAt.getTime() + 1),
+        },
+      },
       data: {
         visibility: 'Public',
         httpPublishedAt: expect.any(Date),
         updatedAt: expect.any(Date),
       },
     });
+    const [{ data: publicationData }] = mocks.updateVisibility.mock.calls[0];
+    expect(publicationData.updatedAt.getTime()).toBeGreaterThanOrEqual(
+      row.updatedAt.getTime() + 1
+    );
     await expect(caller.setHttpVisibility(input)).rejects.toMatchObject({
       code: 'CONFLICT',
     });
@@ -1127,16 +1138,21 @@ describe('dashboard-only code operations', () => {
     expect(mocks.upsertWorker).not.toHaveBeenCalled();
     expect(mocks.updateVisibility).not.toHaveBeenCalled();
     mocks.findWorker.mockResolvedValue(worker(workspaceId, workerId));
+    mocks.updateVisibility.mockResolvedValueOnce({ count: 1 });
     await request(app)
-      .post('/trpc/worker.testCode,worker.execute?batch=1')
+      .post(
+        '/trpc/worker.testCode,worker.execute,worker.setHttpVisibility?batch=1'
+      )
       .set(headers)
       .send({
         0: operations['worker.testCode'],
         1: operations['worker.execute'],
+        2: operations['worker.setHttpVisibility'],
       })
       .expect(200);
     expect(mocks.execStoredWorker).toHaveBeenCalledOnce();
     expect(mocks.execWorker).toHaveBeenCalledOnce();
+    expect(mocks.updateVisibility).toHaveBeenCalledOnce();
   });
 
   test('keeps the API key read path available but rejects an inactive manual run', async () => {

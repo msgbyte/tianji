@@ -14,6 +14,17 @@ export function withEffectiveVisibility<T extends WorkerVisibility>(worker: T) {
     : worker;
 }
 
+// FunctionWorker.updatedAt is PostgreSQL TIMESTAMPTZ(6) (microseconds), while
+// JavaScript Date and JSON only preserve milliseconds. Match the whole
+// millisecond bucket so sub-millisecond DB timestamps still match the reviewed
+// version, while any update in a later millisecond is rejected.
+export function expectedUpdatedAtWhere(expectedUpdatedAt: Date) {
+  return {
+    gte: expectedUpdatedAt,
+    lt: new Date(expectedUpdatedAt.getTime() + 1),
+  };
+}
+
 export function workerPublication(
   visibility: FunctionWorkerVisibility,
   expectedUpdatedAt?: Date

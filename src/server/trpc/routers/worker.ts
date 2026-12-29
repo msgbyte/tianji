@@ -16,6 +16,7 @@ import {
 import { createAuditLog } from '../../model/auditLog.js';
 import { execStoredWorker, execWorker } from '../../model/worker/index.js';
 import {
+  expectedUpdatedAtWhere,
   withEffectiveVisibility,
   workerPublication,
 } from '../../model/worker/visibility.js';
@@ -198,7 +199,11 @@ export const workerRouter = router({
       requireWorkerEnabled();
       const { workspaceId, workerId, visibility, expectedUpdatedAt } = input;
       const { count } = await prisma.functionWorker.updateMany({
-        where: { id: workerId, workspaceId, updatedAt: expectedUpdatedAt },
+        where: {
+          id: workerId,
+          workspaceId,
+          updatedAt: expectedUpdatedAtWhere(expectedUpdatedAt),
+        },
         data: workerPublication(visibility, expectedUpdatedAt),
       });
       if (!count) {

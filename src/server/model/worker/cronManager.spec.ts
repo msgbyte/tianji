@@ -456,7 +456,13 @@ describe('WorkerCronManager lifecycle synchronization', () => {
     const manager = new WorkerCronManager();
     mocks.prisma.functionWorker.findUnique.mockResolvedValue(oldWorker);
     mocks.prisma.functionWorker.update.mockImplementation(async ({ where }) => {
-      if (where.updatedAt?.getTime() === oldWorker.updatedAt.getTime()) {
+      const updatedAtFilter = where.updatedAt as
+        | { gte?: Date; lt?: Date }
+        | undefined;
+      if (
+        updatedAtFilter?.gte?.getTime() === oldWorker.updatedAt.getTime() &&
+        updatedAtFilter?.lt?.getTime() === oldWorker.updatedAt.getTime() + 1
+      ) {
         throw new Prisma.PrismaClientKnownRequestError('Worker changed', {
           clientVersion: Prisma.prismaVersion.client,
           code: 'P2025',
@@ -478,6 +484,45 @@ describe('WorkerCronManager lifecycle synchronization', () => {
     expect(mocks.syncWorkerEnvironmentVariables).not.toHaveBeenCalled();
     expect(mocks.prisma.functionWorkerRevision.create).not.toHaveBeenCalled();
     expect(mocks.workerCronBroadcast.publish).not.toHaveBeenCalled();
+  });
+
+  test('matches sub-millisecond updatedAt values when publishing with edits', async () => {
+    const manager = new WorkerCronManager();
+    // Simulate a PostgreSQL TIMESTAMPTZ(6) row with .456789s truncated to .456s in JS.
+    const truncatedMs = new Date('2026-12-28T10:00:00.456Z');
+    const storedMicros = truncatedMs.getTime() * 1000 + 789;
+    mocks.prisma.functionWorker.findUnique.mockResolvedValue({
+      ...oldWorker,
+      updatedAt: truncatedMs,
+    });
+    mocks.prisma.functionWorker.update.mockImplementation(
+      async ({ where, data }) => {
+        const filter = where.updatedAt as { gte?: Date; lt?: Date } | undefined;
+        const gteMicros = (filter?.gte?.getTime() ?? 0) * 1000;
+        const ltMicros = (filter?.lt?.getTime() ?? 0) * 1000;
+        if (!(storedMicros >= gteMicros && storedMicros < ltMicros)) {
+          throw new Prisma.PrismaClientKnownRequestError('Worker changed', {
+            clientVersion: Prisma.prismaVersion.client,
+            code: 'P2025',
+          });
+        }
+        return { ...oldWorker, ...data };
+      }
+    );
+
+    const published = await manager.upsert({
+      ...upsertInput,
+      id: oldWorker.id,
+      httpAccess: {
+        visibility: 'Public',
+        expectedUpdatedAt: truncatedMs,
+      },
+    });
+    expect(published.visibility).toBe('Public');
+    expect(published.httpPublishedAt).toBeInstanceOf(Date);
+    expect(published.updatedAt.getTime()).toBeGreaterThanOrEqual(
+      truncatedMs.getTime() + 1
+    );
   });
 
   test('creates a worker revision and immutable binding snapshot when bindings change', async () => {
