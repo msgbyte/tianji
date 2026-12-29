@@ -17,7 +17,6 @@ import { createAuditLog } from '../../model/auditLog.js';
 import { execStoredWorker, execWorker } from '../../model/worker/index.js';
 import {
   expectedUpdatedAtWhere,
-  withEffectiveVisibility,
   workerPublication,
 } from '../../model/worker/visibility.js';
 import { WorkspaceAuditLogType } from '@prisma/client';
@@ -129,7 +128,7 @@ export const workerRouter = router({
         },
       });
 
-      return workers.map(withEffectiveVisibility);
+      return workers;
     }),
 
   // Get specific worker by id
@@ -161,7 +160,7 @@ export const workerRouter = router({
         },
       });
 
-      return worker && withEffectiveVisibility(worker);
+      return worker;
     }),
 
   getEnvironmentVariables: workspaceProcedure
@@ -394,7 +393,7 @@ export const workerRouter = router({
         }${formatModuleBindingAudit(currentModuleBindings, nextModuleBindings)}${httpAccess ? ` (visibility: ${httpAccess.visibility})` : ''} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
-      return withEffectiveVisibility(worker);
+      return worker;
     }),
 
   // Delete worker
@@ -437,7 +436,7 @@ export const workerRouter = router({
         content: `Deleted worker: ${worker.name} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
-      return withEffectiveVisibility(deletedWorker);
+      return deletedWorker;
     }),
 
   // Toggle worker active status
@@ -476,7 +475,7 @@ export const workerRouter = router({
         content: `${active ? 'Activated' : 'Deactivated'} worker: ${updatedWorker.name} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
-      return withEffectiveVisibility(updatedWorker);
+      return updatedWorker;
     }),
 
   // Execute worker
@@ -938,7 +937,7 @@ export const workerRouter = router({
         content: `Rolled back worker: ${worker.name} to revision #${revision.revision} by ${ctx.user?.username}(${ctx.user?.id})`,
       });
 
-      return withEffectiveVisibility(updatedWorker);
+      return updatedWorker;
     }),
 
   getRevisions: workspaceProcedure

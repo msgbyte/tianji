@@ -433,7 +433,7 @@ describe('workerRouter environment variables', () => {
     }
   });
 
-  test('reports unconfirmed public defaults as private in listings and detail', async () => {
+  test('preserves legacy public visibility in listings and detail without exposing httpPublishedAt', async () => {
     const workspaceId = createId();
     const row = {
       ...worker(workspaceId),
@@ -446,7 +446,7 @@ describe('workerRouter environment variables', () => {
     mocks.findWorkers.mockResolvedValue([row]);
     const caller = await createCaller();
     const detail = await caller.get({ workspaceId, workerId: row.id });
-    expect(detail?.visibility).toBe('Private');
+    expect(detail?.visibility).toBe('Public');
     expect(detail).not.toHaveProperty('httpPublishedAt');
     expect(await caller.all({ workspaceId })).toEqual([detail]);
   });

@@ -58,7 +58,6 @@ workerRouter.all(
         select: {
           active: true,
           visibility: true,
-          httpPublishedAt: true,
         },
       });
       if (!worker) {

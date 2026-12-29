@@ -416,7 +416,7 @@ describe('WorkerCronManager lifecycle synchronization', () => {
     );
   });
 
-  test('requires explicit publication even for old rows and preserves deactivation on edits', async () => {
+  test('preserves visibility, publication metadata, and deactivation across edits', async () => {
     const manager = new WorkerCronManager();
     let row = {
       ...updatedWorker,

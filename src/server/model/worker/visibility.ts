@@ -1,17 +1,11 @@
 import type { FunctionWorker, FunctionWorkerVisibility } from '@prisma/client';
 
-type WorkerVisibility = Pick<FunctionWorker, 'visibility' | 'httpPublishedAt'>;
+type WorkerVisibility = Pick<FunctionWorker, 'visibility'>;
 
-// Older versions defaulted to Public even when HTTP was unavailable. Only an
-// explicit publication can distinguish an intended endpoint from that default.
+// Honor stored Public visibility, including legacy rows created before
+// httpPublishedAt was added, so upgrades preserve existing endpoints.
 export function isPublicWorker(worker: WorkerVisibility) {
-  return worker.visibility === 'Public' && worker.httpPublishedAt != null;
-}
-
-export function withEffectiveVisibility<T extends WorkerVisibility>(worker: T) {
-  return worker.visibility === 'Public' && !isPublicWorker(worker)
-    ? { ...worker, visibility: 'Private' as const }
-    : worker;
+  return worker.visibility === 'Public';
 }
 
 // FunctionWorker.updatedAt is PostgreSQL TIMESTAMPTZ(6) (microseconds), while

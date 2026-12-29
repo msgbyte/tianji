@@ -294,30 +294,32 @@ describe('public Worker HTTP execution', () => {
     }
   });
 
-  test('denies private, inactive, missing and unpublished Workers before loading secrets', async () => {
+  test('denies private, inactive and missing Workers before loading secrets', async () => {
     findWorker
       .mockResolvedValueOnce({ ...saved, visibility: 'Private' })
       .mockResolvedValueOnce({ ...saved, active: false })
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ ...saved, httpPublishedAt: null });
+      .mockResolvedValueOnce(null);
     await request(app).post(url).set('Authorization', 'Bearer key').expect(403);
     await request(app).post(url).expect(400);
     await request(app).post('/api/worker/other/worker').expect(404);
-    await request(app).post(url).expect(403);
     expect(
       prisma.functionWorkerEnvironmentVariable.findMany
     ).not.toHaveBeenCalled();
   });
 
-  test('keeps an old default private until published and checks each call after revocation', async () => {
-    findWorker.mockResolvedValueOnce({
+  test('executes legacy public Workers without httpPublishedAt and denies calls after revocation', async () => {
+    findWorker.mockResolvedValue({
       ...saved,
+      visibility: 'Public',
       httpPublishedAt: null,
       updatedAt: new Date('2025-12-01'),
     });
-    await request(app).get(url).expect(403);
     await request(app).get(url).expect(200);
-    findWorker.mockResolvedValue({ ...saved, visibility: 'Private' });
+    findWorker.mockResolvedValue({
+      ...saved,
+      visibility: 'Private',
+      httpPublishedAt: null,
+    });
     await request(app).get(url).expect(403);
   });
 

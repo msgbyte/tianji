@@ -618,7 +618,6 @@ export function loadPublishedWorker(workspaceId: string, workerId: string) {
         select: {
           active: true,
           visibility: true,
-          httpPublishedAt: true,
           code: true,
         },
       });
