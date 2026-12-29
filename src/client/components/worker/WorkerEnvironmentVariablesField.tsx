@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from '@i18next-toolkit/react';
+import dayjs from 'dayjs';
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 import { LuPlus, LuTrash2 } from 'react-icons/lu';
 import { Button } from '@/components/ui/button';
@@ -40,6 +41,7 @@ import type { WorkerEditFormValues } from './WorkerEditForm';
 type WorkerEnvironmentVariableFormValueBase = {
   id?: string;
   key: string;
+  updatedAt?: string;
 };
 
 export type WorkerEnvironmentVariableFormValue =
@@ -116,6 +118,7 @@ export function WorkerEnvironmentVariablesField() {
             key: variable.key,
             type: 'Text',
             value: importedValue as string,
+            ...(variable.updatedAt ? { updatedAt: variable.updatedAt } : {}),
           };
         });
 
@@ -149,13 +152,19 @@ export function WorkerEnvironmentVariablesField() {
       </CardHeader>
       <CardContent className="space-y-4">
         {fields.map((field, index) => {
-          const currentValue = values?.[index];
+          const currentValue = values?.[index] ?? field;
           const rowLabel =
             currentValue?.key || `${t('Environment variable')} ${index + 1}`;
           const rowName = `environmentVariables.${index}` as const;
           const valueName = `${rowName}.value` as const;
           const hasConfiguredSecret =
             currentValue?.type === 'Secret' && currentValue.hasValue === true;
+          const updatedAt = currentValue?.updatedAt
+            ? dayjs(currentValue.updatedAt)
+            : null;
+          const formattedUpdatedAt = updatedAt?.isValid()
+            ? updatedAt.format('YYYY-MM-DD HH:mm:ss')
+            : null;
 
           return (
             <div
@@ -175,6 +184,13 @@ export function WorkerEnvironmentVariablesField() {
                         autoComplete="off"
                       />
                     </FormControl>
+                    {formattedUpdatedAt && (
+                      <FormDescription>
+                        {t('Last updated at {{time}}', {
+                          time: formattedUpdatedAt,
+                        })}
+                      </FormDescription>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}
@@ -201,12 +217,18 @@ export function WorkerEnvironmentVariablesField() {
                                 key: currentRow.key,
                                 type: 'Text',
                                 value: '',
+                                ...(currentRow.updatedAt
+                                  ? { updatedAt: currentRow.updatedAt }
+                                  : {}),
                               }
                             : {
                                 id: currentRow.id,
                                 key: currentRow.key,
                                 type: 'Secret',
                                 value: '',
+                                ...(currentRow.updatedAt
+                                  ? { updatedAt: currentRow.updatedAt }
+                                  : {}),
                               };
                         form.setValue(
                           rowName,
@@ -260,15 +282,23 @@ export function WorkerEnvironmentVariablesField() {
                 )}
               />
 
-              <div className="flex items-end">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  Icon={LuTrash2}
-                  aria-label={`${t('Remove environment variable')} ${index + 1}`}
-                  onClick={() => remove(index)}
-                />
+              <div className="md:space-y-2">
+                <span
+                  aria-hidden="true"
+                  className="invisible hidden text-sm font-medium leading-none md:inline"
+                >
+                  &nbsp;
+                </span>
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    Icon={LuTrash2}
+                    aria-label={`${t('Remove environment variable')} ${index + 1}`}
+                    onClick={() => remove(index)}
+                  />
+                </div>
               </div>
             </div>
           );

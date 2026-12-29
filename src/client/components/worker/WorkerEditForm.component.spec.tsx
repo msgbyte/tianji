@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
       key: 'TOKEN',
       type: 'Text' as const,
       value: 'server-value',
+      updatedAt: '2026-08-15T00:00:00.000Z',
     },
   ],
   moduleBindings: [] as Array<{

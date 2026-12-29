@@ -1,5 +1,6 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
+import dayjs from 'dayjs';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useForm } from 'react-hook-form';
@@ -12,10 +13,17 @@ import {
   type WorkerEnvironmentVariableFormValue,
 } from './WorkerEnvironmentVariablesField';
 
-vi.mock('@i18next-toolkit/react', () => ({
-  t: (key: string) => key,
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
+vi.mock('@i18next-toolkit/react', () => {
+  const translate = (key: string, params?: Record<string, string>) =>
+    params
+      ? key.replace(/\{\{(\w+)\}\}/g, (_, name: string) => params[name] ?? '')
+      : key;
+
+  return {
+    t: translate,
+    useTranslation: () => ({ t: translate }),
+  };
+});
 
 vi.mock('@/components/ui/select', () => {
   const SelectValueChangeContext = React.createContext<{
@@ -267,5 +275,71 @@ describe('WorkerEnvironmentVariablesField', () => {
     expect(
       screen.queryByText('A secret value is configured')
     ).not.toBeInTheDocument();
+  });
+
+  test('displays last updated time for all saved variables and hides it for unsaved ones', async () => {
+    const user = userEvent.setup();
+    const textUpdatedAt = '2026-12-20T08:15:30.000Z';
+    const secretUpdatedAt = '2026-12-21T14:45:00.000Z';
+
+    renderEnvironmentFields([
+      {
+        id: 'text',
+        key: 'API_URL',
+        type: 'Text',
+        value: 'https://example.com',
+        updatedAt: textUpdatedAt,
+      },
+      {
+        id: 'secret',
+        key: 'TOKEN',
+        type: 'Secret',
+        hasValue: true,
+        updatedAt: secretUpdatedAt,
+      },
+    ]);
+
+    expect(
+      screen.getByText(
+        `Last updated at ${dayjs(textUpdatedAt).format('YYYY-MM-DD HH:mm:ss')}`
+      )
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        `Last updated at ${dayjs(secretUpdatedAt).format('YYYY-MM-DD HH:mm:ss')}`
+      )
+    ).toBeVisible();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Add Environment Variable' })
+    );
+    expect(screen.getAllByText(/^Last updated at /)).toHaveLength(2);
+  });
+
+  test('preserves updatedAt when switching variable type or overwriting via text import', async () => {
+    const user = userEvent.setup();
+    const updatedAt = '2026-12-22T12:00:00.000Z';
+    const expectedText = `Last updated at ${dayjs(updatedAt).format('YYYY-MM-DD HH:mm:ss')}`;
+
+    renderEnvironmentFields([
+      {
+        id: 'text',
+        key: 'TOKEN',
+        type: 'Text',
+        value: 'old-text',
+        updatedAt,
+      },
+    ]);
+
+    await user.click(screen.getByRole('option', { name: 'Secret' }));
+    expect(screen.getByText(expectedText)).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Import Text' }));
+    await user.type(
+      screen.getByLabelText('Environment variables text'),
+      'TOKEN=imported-value'
+    );
+    await user.click(screen.getByRole('button', { name: 'Import' }));
+    expect(screen.getByText(expectedText)).toBeVisible();
   });
 });

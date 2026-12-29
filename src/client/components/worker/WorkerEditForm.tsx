@@ -74,6 +74,7 @@ const environmentVariableSchema: z.ZodType<WorkerEnvironmentVariableFormValue> =
         key: environmentVariableKeySchema,
         type: z.literal('Text'),
         value: z.string(),
+        updatedAt: z.string().optional(),
       }),
       z.object({
         id: z.string().optional(),
@@ -81,6 +82,7 @@ const environmentVariableSchema: z.ZodType<WorkerEnvironmentVariableFormValue> =
         type: z.literal('Secret'),
         value: z.string().optional(),
         hasValue: z.boolean().optional(),
+        updatedAt: z.string().optional(),
       }),
     ])
     .superRefine((value, ctx) => {
