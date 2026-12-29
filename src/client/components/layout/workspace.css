@@ -80,6 +80,7 @@
 }
 .workspace-nav-scroll {
   scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
 }
 .workspace-sidebar[data-collapsed='true'] .workspace-nav {
   padding: 4px 10px;
@@ -137,6 +138,8 @@
 }
 .workspace-content {
   background: hsl(var(--background));
+  --workspace-page-padding-x: 32px;
+  --workspace-page-padding-bottom: 24px;
 }
 .workspace-shell .ui-button,
 .workspace-shell .ui-input,
@@ -247,20 +250,51 @@
 
 /* Page geometry follows the selected workspace prototype. */
 .workspace-content > .common-wrapper > .common-wrapper-header {
-  padding: 28px 32px 24px;
+  padding: 28px var(--workspace-page-padding-x) 24px;
 }
 .workspace-content > .common-wrapper > .common-wrapper-header:has(.common-header[data-compact='true']) {
   min-height: 0;
-  padding: 14px 32px 10px;
+  padding: 14px var(--workspace-page-padding-x) 10px;
 }
 .workspace-content > .common-wrapper > .common-wrapper-separator {
   display: none;
 }
 .workspace-content > .common-wrapper > .common-wrapper-body {
-  padding: 0 32px 24px;
+  padding: 0 var(--workspace-page-padding-x) var(--workspace-page-padding-bottom);
 }
-.workspace-content > .common-wrapper > .common-wrapper-body > [dir] {
+.workspace-content
+  > .common-wrapper
+  > .common-wrapper-body:has(> .ui-scroll-area),
+.workspace-content
+  > .common-wrapper
+  > .common-wrapper-body:has(> .common-list > .common-list-scroll) {
   padding: 0;
+}
+.workspace-content > .common-wrapper > .common-wrapper-body > .ui-scroll-area {
+  padding: 0;
+}
+.workspace-content
+  > .common-wrapper
+  > .common-wrapper-body
+  > .ui-scroll-area
+  > [data-radix-scroll-area-viewport]
+  > [data-radix-scroll-area-content],
+.workspace-content
+  > .common-wrapper
+  > .common-wrapper-body
+  > .common-list
+  > .common-list-scroll
+  > [data-radix-scroll-area-viewport]
+  > [data-radix-scroll-area-content] {
+  min-width: 0;
+  padding: 0 var(--workspace-page-padding-x) var(--workspace-page-padding-bottom);
+}
+.workspace-content
+  > .common-wrapper
+  > .common-wrapper-body
+  > .common-list
+  > :not(.common-list-scroll) {
+  padding-inline: var(--workspace-page-padding-x);
 }
 .workspace-content .common-header h1 {
   font-size: 24px;
@@ -522,14 +556,15 @@
   }
 }
 @media (max-width: 600px) {
+  .workspace-content {
+    --workspace-page-padding-x: 18px;
+    --workspace-page-padding-bottom: 20px;
+  }
   .workspace-content > .common-wrapper > .common-wrapper-header {
-    padding: 22px 18px 20px;
+    padding: 22px var(--workspace-page-padding-x) 20px;
   }
   .workspace-content > .common-wrapper > .common-wrapper-header:has(.common-header[data-compact='true']) {
-    padding: 10px 18px 8px;
-  }
-  .workspace-content > .common-wrapper > .common-wrapper-body {
-    padding: 0 18px 20px;
+    padding: 10px var(--workspace-page-padding-x) 8px;
   }
   .workspace-content .common-header h1 {
     font-size: 22px;
