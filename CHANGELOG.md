@@ -1,5 +1,15 @@
 
 
+## [2.2.12](https://github.com/msgbyte/tianji/compare/v2.2.11...v2.2.12) (2026-12-29)
+
+### Bug Fixes
+
+* **worker:** make public HTTP rate limit opt-in via env flag ([e560583](https://github.com/msgbyte/tianji/commit/e5605834f0039ea2b9a96da47783b27830a127fa))
+
+### Document
+
+* **worker:** document ENABLE_WORKER_HTTP_RATE_LIMIT option ([40bda80](https://github.com/msgbyte/tianji/commit/40bda809f26c04ea2e375013102c524411e9a2a7))
+
 ## [2.2.11](https://github.com/msgbyte/tianji/compare/v2.2.10...v2.2.11) (2026-12-29)
 
 ### Bug Fixes
