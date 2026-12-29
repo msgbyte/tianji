@@ -53,6 +53,7 @@ import { WorkerExecutionsTable } from '@/components/worker/WorkerExecutionsTable
 import { WorkerExecutionDetail } from '@/components/worker/WorkerExecutionDetail';
 import { WorkerExecutionPreview } from '@/components/worker/WorkerExecutionPreview';
 import { WorkerRevisionsSection } from '@/components/worker/WorkerRevisionsSection';
+import { WorkerVisibilityBadge } from '@/components/worker/WorkerVisibilityBadge';
 
 const LazyWorkerStatsSection = React.lazy(
   () => import('@/components/worker/WorkerStatsSection')
@@ -224,6 +225,7 @@ function PageComponent() {
               <Badge variant={worker.active ? 'default' : 'secondary'}>
                 {worker.active ? t('Active') : t('Inactive')}
               </Badge>
+              <WorkerVisibilityBadge visibility={worker.visibility} />
               {worker.enableCron && (
                 <Badge
                   variant="outline"

@@ -16,6 +16,7 @@ import { CodeEditor } from '@/components/CodeEditor';
 import { WorkerExecutionsTable } from '@/components/worker/WorkerExecutionsTable';
 import { WorkerExecutionDetail } from '@/components/worker/WorkerExecutionDetail';
 import { WorkerExecutionPreview } from '@/components/worker/WorkerExecutionPreview';
+import { WorkerVisibilityBadge } from '@/components/worker/WorkerVisibilityBadge';
 import { NavigationBlocker } from '@/components/NavigationBlocker';
 import { AppRouterOutput, defaultErrorHandler, trpc } from '@/api/trpc';
 import { useEvent } from '@/hooks/useEvent';
@@ -276,6 +277,7 @@ function PageComponent() {
                 <Badge variant={worker.active ? 'default' : 'secondary'}>
                   {worker.active ? t('Active') : t('Inactive')}
                 </Badge>
+                <WorkerVisibilityBadge visibility={worker.visibility} />
                 {worker.enableCron && (
                   <Badge variant="outline" className="flex items-center gap-1">
                     <LuActivity className="h-3 w-3" />
