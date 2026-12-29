@@ -3,18 +3,16 @@
  */
 
 import type {
+  BuiltInProviderType,
   ClientSafeProvider,
   LiteralUnion,
+  RedirectableProviderType,
   SignInAuthorizationParams,
   SignInOptions,
   SignInResponse,
   SignOutParams,
   SignOutResponse,
 } from './types';
-import type {
-  BuiltInProviderType,
-  RedirectableProviderType,
-} from '@auth/core/providers';
 import { Session } from '@auth/core/types';
 import axios from 'axios';
 

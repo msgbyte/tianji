@@ -1,5 +1,8 @@
 import type { Session } from '@auth/core/types';
-import type { BuiltInProviderType, ProviderType } from '@auth/core/providers';
+import type { BuiltInProviders, ProviderType } from '@auth/core/providers';
+
+export type BuiltInProviderType = keyof BuiltInProviders;
+export type RedirectableProviderType = 'email' | 'credentials';
 
 /**
  * Util type that matches some strings literally, but allows any other string as well.

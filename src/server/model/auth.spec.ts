@@ -1,6 +1,7 @@
 import { Auth, raw } from '@auth/core';
+import type { IncomingMessage } from 'http';
 import { expect, test, vi } from 'vitest';
-import { authConfig } from './auth.js';
+import { authConfig, getAuthSession } from './auth.js';
 
 vi.mock('../utils/env.js', () => ({
   env: {
@@ -17,7 +18,9 @@ vi.mock('./user.js', () => ({
   authUser: vi.fn(),
   createUserWithAuthjs: vi.fn(),
 }));
-vi.mock('../utils/logger.js', () => ({ logger: {} }));
+vi.mock('../utils/logger.js', () => ({
+  logger: { warn: vi.fn(), error: vi.fn() },
+}));
 
 test.each([
   ['https://github.com/login/oauth', { type: 'OAuthCallbackError' }],
@@ -46,4 +49,15 @@ test.each([
       logger: { error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     })
   ).rejects.toMatchObject(expectedError);
+});
+
+test('resolves session action URL with @auth/core config object', async () => {
+  const req = {
+    headers: {
+      host: 'tianji.example',
+      cookie: '',
+    },
+  } as unknown as IncomingMessage;
+
+  await expect(getAuthSession(req, true)).resolves.toBeNull();
 });

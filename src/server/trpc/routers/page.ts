@@ -127,31 +127,16 @@ export const pageRouter = router({
       })
     )
     .input(
-      z
-        .object({
-          slug: z.string(),
-          title: z.string(),
-          type: z.enum(['status', 'static']).default('static'),
-        })
-        .and(
-          z.union([
-            // Status page fields
-            z.object({
-              type: z.literal('status'),
-              description: z.string().optional(),
-              body: z.any().optional(),
-              monitorList: z.any().optional(),
-              domain: z.string().optional(),
-            }),
-            // Static page fields
-            z.object({
-              type: z.literal('static'),
-              description: z.string().optional(),
-              domain: z.string().optional(),
-              payload: z.any().optional(),
-            }),
-          ])
-        )
+      z.object({
+        slug: z.string(),
+        title: z.string(),
+        type: z.enum(['status', 'static']).default('static'),
+        description: z.string().optional(),
+        body: z.any().optional(),
+        monitorList: z.any().optional(),
+        domain: z.string().optional(),
+        payload: z.any().optional(),
+      })
     )
     .output(PageInfoSchema)
     .mutation(async ({ input, ctx }) => {

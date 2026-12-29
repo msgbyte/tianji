@@ -75,7 +75,7 @@ afterEach(() => {
 
 describe('runCodeInVM2', () => {
   test('uses a vm2 release with the current security patches', () => {
-    expect(compareVersions(getVm2Version(), '3.11.5')).toBeGreaterThanOrEqual(
+    expect(compareVersions(getVm2Version(), '3.12.2')).toBeGreaterThanOrEqual(
       0
     );
   });

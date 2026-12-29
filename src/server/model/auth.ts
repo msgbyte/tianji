@@ -81,7 +81,9 @@ export const authConfig: Omit<AuthConfig, 'raw'> = {
             text: `Sign in Tianji to ${host}\n${url}\n\n`,
             html: nodemailHtmlBody({ url, host, theme }),
           });
-          const failed = result.rejected.concat(result.pending).filter(Boolean);
+          const failed = (result.rejected ?? [])
+            .concat(result.pending ?? [])
+            .filter(Boolean);
           if (failed.length) {
             throw new Error(`Email (${failed.join(', ')}) could not be sent`);
           }
@@ -158,7 +160,7 @@ export async function getAuthSession(
     // @ts-expect-error
     new Headers(req.headers),
     process.env,
-    authConfig.basePath
+    authConfig
   );
 
   if (!req.headers.cookie) {

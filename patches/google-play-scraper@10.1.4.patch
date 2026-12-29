@@ -1,0 +1,85 @@
+diff --git a/lib/categories.js b/lib/categories.js
+index 2a9e9ab..4f7c96c 100644
+--- a/lib/categories.js
++++ b/lib/categories.js
+@@ -1,5 +1,4 @@
+ import request from './utils/request.js';
+-import * as cheerio from 'cheerio';
+ import { BASE_URL } from './constants.js';
+ 
+ const PLAYSTORE_URL = `${BASE_URL}/store/apps`;
+@@ -17,19 +16,19 @@ function categories (opts) {
+     );
+ 
+     request(options, opts.throttle)
+-      .then(cheerio.load)
+       .then(extractCategories)
+       .then(resolve)
+       .catch(reject);
+   });
+ }
+ 
+-function extractCategories ($) {
+-  const categoryIds = $('ul li a')
+-    .toArray()
+-    .map((el) => $(el).attr('href'))
+-    .filter((url) => url.startsWith(CATEGORY_URL_PREFIX) && !url.includes('?age='))
+-    .map((url) => url.substr(CATEGORY_URL_PREFIX.length));
++function extractCategories (html) {
++  const categoryIds = [];
++  const hrefRegex = /href=["'](\/store\/apps\/category\/[^"?']+)["']/g;
++  let match;
++  while ((match = hrefRegex.exec(html)) !== null) {
++    categoryIds.push(match[1].slice(CATEGORY_URL_PREFIX.length));
++  }
+   categoryIds.push('APPLICATION');
+ 
+   return categoryIds;
+diff --git a/lib/utils/mappingHelpers.js b/lib/utils/mappingHelpers.js
+index 03a173d..20f77ae 100644
+--- a/lib/utils/mappingHelpers.js
++++ b/lib/utils/mappingHelpers.js
+@@ -1,4 +1,3 @@
+-import * as cheerio from 'cheerio';
+ import * as R from 'ramda';
+ 
+ function descriptionHtmlLocalized (searchArray) {
+@@ -8,10 +7,36 @@ function descriptionHtmlLocalized (searchArray) {
+   return descriptionTranslation || descriptionOriginal || '';
+ }
+ 
++const HTML_ENTITIES = {
++  amp: '&',
++  lt: '<',
++  gt: '>',
++  quot: '"',
++  apos: "'",
++  nbsp: '\u00a0'
++};
++
++function decodeHtmlEntities (input) {
++  return input.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (match, entity) => {
++    if (entity[0] === '#') {
++      const code = entity[1] === 'x' || entity[1] === 'X'
++        ? parseInt(entity.slice(2), 16)
++        : parseInt(entity.slice(1), 10);
++      if (!Number.isNaN(code) && code >= 0 && code <= 0x10ffff) {
++        return String.fromCodePoint(code);
++      }
++      return match;
++    }
++    return HTML_ENTITIES[entity] ?? match;
++  });
++}
++
+ function descriptionText (description) {
+   // preserve the line breaks when converting to text
+-  const html = cheerio.load('<div>' + (description || '').replace(/<br>/g, '\r\n') + '</div>');
+-  return html('div').text();
++  const text = (description || '')
++    .replace(/<br\s*\/?>/gi, '\r\n')
++    .replace(/<[^>]*>/g, '');
++  return decodeHtmlEntities(text);
+ }
+ 
+ function priceText (priceText) {

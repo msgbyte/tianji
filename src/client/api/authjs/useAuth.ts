@@ -1,10 +1,9 @@
 import { useEvent } from '@/hooks/useEvent';
-import { signIn, SignInResponse, signOut } from './lib';
+import { BuiltInProviderType, signIn, SignInResponse, signOut } from './lib';
 import { useUserStore } from '@/store/user';
 import { toast } from 'sonner';
 import { trpc } from '../trpc';
 import { useTranslation } from '@i18next-toolkit/react';
-import { BuiltInProviderType } from '@auth/core/providers';
 
 export function useAuth() {
   const trpcUtils = trpc.useUtils();

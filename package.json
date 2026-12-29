@@ -52,12 +52,12 @@
   "dependencies": {
     "dayjs": "1.11.10",
     "eventemitter-strict": "^1.0.1",
-    "zod": "4.1.12"
+    "zod": "4.6.7"
   },
   "packageManager": "pnpm@10.27.0",
   "pnpm": {
     "overrides": {
-      "@auth/core": "0.34.3",
+      "@auth/core": "0.41.3",
       "react": "18.2.0",
       "react-dom": "18.2.0",
       "@types/node": "22.13.11",
@@ -67,7 +67,7 @@
       "esbuild": "0.28.1",
       "monaco-editor": "0.53.0",
       "postman-code-generators": "1.8.0",
-      "cross-spawn": "7.0.6",
+      "cross-spawn": "7.1.2",
       "@types/cross-spawn": "6.0.6",
       "tar-fs@2": "2.1.4",
       "tar-fs@3": "3.1.1",
@@ -75,10 +75,15 @@
       "form-data@3": "3.0.5",
       "form-data@4": "4.0.6",
       "basic-ftp": "5.3.1",
+      "body-parser@1": "1.20.9",
       "defu": "6.1.5",
+      "engine.io@6": "6.6.13",
       "glob@10": "10.5.0",
-      "h3": "1.15.6",
+      "google-play-scraper@10.1.4>cheerio": "-",
+      "h3": "1.15.11",
+      "http-cache-semantics": "4.3.0",
       "jws@3": "3.2.3",
+      "jws@4": "4.0.1",
       "lodash": "4.18.0",
       "minimatch@3": "3.1.4",
       "minimatch@5": "5.1.8",
@@ -86,18 +91,22 @@
       "path-to-regexp@0.1": "0.1.13",
       "picomatch@2": "2.3.2",
       "picomatch@4": "4.0.4",
+      "proxy-addr": "2.0.8",
+      "qs": "6.17.2",
+      "semver@7": "7.8.6",
       "shell-quote": "1.8.4",
-      "socket.io-parser": "4.2.6",
+      "socket.io-parser": "4.2.8",
       "tar@7": "7.5.11",
       "validator": "13.15.22",
       "ws@7": "7.5.11",
-      "ws@8": "8.21.0",
+      "ws@8": "8.23.4",
       "typescript": "5.7.2",
-      "zod": "4.1.12",
-      "zod-openapi": "5.4.3"
+      "zod": "4.6.7",
+      "zod-openapi": "5.4.6"
     },
     "patchedDependencies": {
       "@google/genai@2.22.0": "patches/@google__genai@2.22.0.patch",
+      "google-play-scraper@10.1.4": "patches/google-play-scraper@10.1.4.patch",
       "openai@4.87.3": "patches/openai@4.87.3.patch",
       "zod-prisma@0.5.4": "patches/zod-prisma@0.5.4.patch",
       "@docusaurus/plugin-sitemap@3.7.0": "patches/@docusaurus__plugin-sitemap.patch"
