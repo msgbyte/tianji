@@ -1,5 +1,15 @@
 
 
+## [2.2.11](https://github.com/msgbyte/tianji/compare/v2.2.10...v2.2.11) (2026-12-29)
+
+### Bug Fixes
+
+* **worker:** preserve public HTTP access for legacy workers ([9896804](https://github.com/msgbyte/tianji/commit/989680432349a3c26aa3e73dd1975897e9961802))
+
+### Document
+
+* **worker:** update upgrade notes for existing public endpoints ([569b26c](https://github.com/msgbyte/tianji/commit/569b26cb3106f39b134052cc8ddf0fce4eb76537))
+
 ## [2.2.10](https://github.com/msgbyte/tianji/compare/v2.2.9...v2.2.10) (2026-12-29)
 
 ### Bug Fixes
