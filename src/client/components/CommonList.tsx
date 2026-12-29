@@ -1,4 +1,5 @@
 import React, { ComponentProps } from 'react';
+import type { IFuseOptions } from 'fuse.js';
 import { ScrollArea } from './ui/scroll-area';
 import { cn } from '@/utils/style';
 import { Badge } from './ui/badge';
@@ -38,6 +39,7 @@ interface CommonListProps {
   hasSearch?: boolean;
   direction?: 'horizontal' | 'vertical';
   variant?: 'list' | 'table';
+  tagsLabel?: string;
   contentLabel?: string;
   numberLabel?: string;
   items: CommonListItem[];
@@ -45,6 +47,41 @@ interface CommonListProps {
   emptyDescription?: React.ReactNode;
   onCreate?: () => void;
 }
+
+function getReactNodeText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(getReactNodeText).filter(Boolean).join(' ');
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return getReactNodeText(node.props.children);
+  }
+  return '';
+}
+
+const COMMON_LIST_SEARCH_OPTIONS: IFuseOptions<CommonListItem> = {
+  keys: [
+    {
+      name: 'title',
+      weight: 1,
+    },
+    {
+      name: 'id',
+      weight: 0.6,
+    },
+    {
+      name: 'tags',
+      weight: 0.4,
+      getFn: (item) =>
+        item.tags
+          ?.map((tag) => getReactNodeText(tag).trim())
+          .filter(Boolean) ?? [],
+    },
+  ],
+};
+
 export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
   const { direction = 'vertical' } = props;
   const { location } = useRouterState();
@@ -53,22 +90,7 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
 
   const { searchText, setSearchText, searchResult } = useFuseSearch(
     props.items,
-    {
-      keys: [
-        {
-          name: 'title',
-          weight: 1,
-        },
-        {
-          name: 'id',
-          weight: 0.6,
-        },
-        {
-          name: 'tags',
-          weight: 0.4,
-        },
-      ],
-    }
+    COMMON_LIST_SEARCH_OPTIONS
   );
 
   const finalList = searchResult ?? props.items;
@@ -148,7 +170,11 @@ export const CommonList: React.FC<CommonListProps> = React.memo((props) => {
                   <TableHeader>
                     <TableRow>
                       <TableHead>{t('Name')}</TableHead>
-                      {hasTags && <TableHead>{t('Type / status')}</TableHead>}
+                      {hasTags && (
+                        <TableHead>
+                          {props.tagsLabel ?? t('Type / status')}
+                        </TableHead>
+                      )}
                       {hasContent && (
                         <TableHead>
                           {props.contentLabel ?? t('Details')}

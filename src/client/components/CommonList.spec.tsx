@@ -295,4 +295,48 @@ describe('CommonList scroll layout', () => {
       screen.queryByRole('button', { name: /New Channel/ })
     ).not.toBeInTheDocument();
   });
+
+  it('supports a custom tagsLabel header and searches text inside React element tags', async () => {
+    await renderCommonList({
+      variant: 'table',
+      hasSearch: true,
+      tagsLabel: 'Status',
+      items: [
+        {
+          id: 'worker-1',
+          title: 'Webhook Handler',
+          href: '/feed/worker-1',
+          tags: [
+            <span key="active">Active</span>,
+            <span key="visibility">Public</span>,
+          ],
+        },
+        {
+          id: 'worker-2',
+          title: 'Cron Cleanup',
+          href: '/feed/worker-2',
+          tags: [
+            <span key="active">Inactive</span>,
+            <span key="visibility">Private</span>,
+          ],
+        },
+      ],
+    });
+
+    expect(
+      screen.getByRole('columnheader', { name: 'Status' })
+    ).toBeInTheDocument();
+
+    const searchInput = screen.getByRole('textbox', {
+      name: 'Search resources',
+    });
+    fireEvent.change(searchInput, { target: { value: 'Public' } });
+
+    expect(
+      screen.getByRole('link', { name: 'Webhook Handler' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Cron Cleanup' })
+    ).not.toBeInTheDocument();
+  });
 });
