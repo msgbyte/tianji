@@ -115,6 +115,7 @@ function PageComponent() {
     onError: defaultErrorHandler,
     onSuccess: () => {
       refetch();
+      trpcUtils.worker.all.invalidate({ workspaceId });
     },
   });
 
