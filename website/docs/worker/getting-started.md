@@ -132,15 +132,14 @@ Use a signed-in dashboard session to test, run manually, save, change visibility
 
 New Workers default to **Private**. With workspace write access, turn off **Private Worker**, keep the Worker **Active**, and save it. Copy the API URL from the Worker preview. Anyone with the URL can run the saved code without a Tianji session or API key.
 
-### Restore an existing endpoint after an upgrade
+### Upgrading existing endpoints
 
-Workers with a recorded publication keep their URLs. Earlier versions stored **Public** by default and did not record the dashboard selection or the trigger in execution history. Those records appear as **Private** and return `403` until a workspace writer, admin, or owner confirms access.
+Existing **Public** Workers keep their stored visibility and remain reachable at their original `/api/worker/<workspace-id>/<worker-id>` URLs after upgrading, including records created before publication timestamps were tracked.
 
-1. Reload the dashboard, especially if an editor was open during the upgrade. Review the saved code, environment, and webhook sender verification.
-2. To restore the original URL, turn off **Private Worker** and save. Changing only this switch leaves the code, secrets, module bindings, revision, and schedule untouched. If someone else changed the Worker, reload and review their changes before publishing.
-3. Check that the Worker is **Active** and test the URL with a safe payload. Ordinary saves and revision rollbacks preserve visibility and activation.
+1. Review existing **Public** Workers if you want to restrict any of them to **Private** (turn on **Private Worker** and save; changing only this switch leaves the code, secrets, module bindings, revision, and schedule untouched).
+2. Ordinary saves and revision rollbacks preserve visibility and activation.
 
-Before switching traffic back, check clients that used `Authorization` or `X-Api-Key`. Move sender verification to a dedicated webhook header on both sides. String responses are served as plain text. Public executions cannot reach private network addresses, even when other jobs can.
+Check existing clients that sent `Authorization` or `X-Api-Key`: those headers are stripped from `context.request.headers`, so move sender verification to a dedicated webhook header on both sides. String responses are served as plain text, and public HTTP executions cannot reach private network addresses even when other jobs can.
 
 ### Send a request
 
