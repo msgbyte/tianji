@@ -216,4 +216,47 @@ describe('WorkerRoute status and visibility display', () => {
     expect(within(collection).queryByText('Public')).not.toBeInTheDocument();
     expect(within(collection).queryByText('Private')).not.toBeInTheDocument();
   });
+
+  it('renders underline section tabs with counts and header action button on the collection page', async () => {
+    await renderWorkerRoute('/worker');
+
+    const collection = screen.getByTestId('worker-collection');
+    const tablist = within(collection).getByRole('tablist');
+    expect(tablist).toHaveClass('ui-tabs-list-underline');
+
+    const workersTab = within(tablist).getByRole('tab', {
+      name: /Workers/,
+    });
+    const modulesTab = within(tablist).getByRole('tab', {
+      name: /Modules/,
+    });
+    expect(workersTab).toHaveAttribute('data-state', 'active');
+    expect(within(workersTab).getByText('2')).toBeInTheDocument();
+    expect(modulesTab).toHaveAttribute('data-state', 'inactive');
+    expect(within(modulesTab).getByText('1')).toBeInTheDocument();
+
+    expect(
+      within(collection).getByRole('button', { name: 'Add Worker' })
+    ).toBeInTheDocument();
+
+    const drawer = screen.getByTestId('worker-drawer');
+    const drawerTablist = within(drawer).getByRole('tablist');
+    expect(drawerTablist).not.toHaveClass('ui-tabs-list-underline');
+    expect(
+      within(drawer).getByRole('button', { name: 'Add Worker' })
+    ).toBeInTheDocument();
+  });
+
+  it('updates header action button and active underline tab on the shared modules route', async () => {
+    await renderWorkerRoute('/worker/modules');
+
+    const collection = screen.getByTestId('worker-collection');
+    const tablist = within(collection).getByRole('tablist');
+    expect(
+      within(tablist).getByRole('tab', { name: /Modules/ })
+    ).toHaveAttribute('data-state', 'active');
+    expect(
+      within(collection).getByRole('button', { name: 'Create Shared Module' })
+    ).toBeInTheDocument();
+  });
 });
