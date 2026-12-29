@@ -37,8 +37,8 @@ a {
 
 /* Scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-corner {
@@ -46,25 +46,18 @@ a {
 }
 
 ::-webkit-scrollbar-thumb {
-  @apply bg-black bg-opacity-10 dark:bg-white dark:bg-opacity-10;
-  border-color: transparent;
+  background-color: hsl(var(--border));
+  border: 2px solid transparent;
   background-clip: padding-box;
-  border-width: 2px;
-  border-style: solid;
-  border-radius: 4px;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-black bg-opacity-20 dark:bg-white dark:bg-opacity-20;
+  background-color: hsl(var(--muted-foreground) / 0.4);
 }
 
 ::-webkit-scrollbar-track {
-  @apply bg-black bg-opacity-5;
-  border-color: transparent;
-  background-clip: padding-box;
-  border-width: 2px;
-  border-style: solid;
-  border-radius: 4px;
+  background-color: transparent;
 }
 
 @tailwind base;
