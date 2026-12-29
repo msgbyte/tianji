@@ -221,6 +221,9 @@ export const env = {
   enableFunctionWorkerTypescriptSupport: checkEnvTrusty(
     process.env.ENABLE_FUNCTION_WORKER_TYPESCRIPT_SUPPORT
   ),
+  enableWorkerHttpRateLimit: checkEnvTrusty(
+    process.env.ENABLE_WORKER_HTTP_RATE_LIMIT
+  ),
   registerAutoJoinWorkspaceId: process.env.REGISTER_AUTO_JOIN_WORKSPACE_ID, // dangerous, its will make user auto join workspace rather than create own after register.
   aiGatewayAllowPrivateUrl: checkEnvTrusty(process.env.AI_GATEWAY_ALLOW_PRIVATE_URL),
   aiGatewayCfImageConcurrency:

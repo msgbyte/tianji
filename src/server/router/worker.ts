@@ -69,11 +69,13 @@ workerRouter.all(
       if (!isPublicWorker(worker)) return fail(403, 'Worker is private');
       if (!worker.active) return fail(400, 'Worker is not active');
 
-      const release = await acquireWorkerHttp(
-        getRateLimitIp(req),
-        workspaceId,
-        createId()
-      );
+      const release = env.enableWorkerHttpRateLimit
+        ? await acquireWorkerHttp(
+            getRateLimitIp(req),
+            workspaceId,
+            createId()
+          )
+        : undefined;
       try {
         const snapshot = await loadPublishedWorker(workspaceId, workerId);
         if (!snapshot) return fail(403, 'Worker is no longer available');
@@ -104,7 +106,7 @@ workerRouter.all(
         }
         return res.json(result);
       } finally {
-        await release();
+        await release?.();
       }
     } catch (error) {
       if (error instanceof TRPCError) {

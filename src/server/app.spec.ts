@@ -183,10 +183,12 @@ describe('public Worker HTTP execution', () => {
   };
   const findWorker = vi.mocked(prisma.functionWorker.findUnique);
   const enabled = env.enableFunctionWorker;
+  const httpRateLimitEnabled = env.enableWorkerHttpRateLimit;
   const redis = env.cache.redisUrl;
 
   beforeEach(() => {
     env.enableFunctionWorker = true;
+    env.enableWorkerHttpRateLimit = false;
     env.cache.redisUrl = undefined;
     findWorker.mockReset().mockResolvedValue(saved);
     vi.mocked(prisma.functionWorkerEnvironmentVariable.findMany).mockClear();
@@ -194,6 +196,7 @@ describe('public Worker HTTP execution', () => {
 
   afterEach(() => {
     env.enableFunctionWorker = enabled;
+    env.enableWorkerHttpRateLimit = httpRateLimitEnabled;
     env.cache.redisUrl = redis;
   });
 
@@ -226,7 +229,8 @@ describe('public Worker HTTP execution', () => {
     await request(app).head(url).expect(200).expect('Content-Length', '4');
   });
 
-  test('applies the HTTP quota to the configured client IP behind a proxy', async () => {
+  test('applies the HTTP quota to the configured client IP behind a proxy when enabled', async () => {
+    env.enableWorkerHttpRateLimit = true;
     const ip = '192.0.2.120';
     const leases = await Promise.all(
       Array.from({ length: 5 }, (_, i) =>
@@ -243,6 +247,21 @@ describe('public Worker HTTP execution', () => {
       await request(app).get(url).set('X-Real-IP', '192.0.2.121').expect(200);
     } finally {
       vi.unstubAllEnvs();
+      await Promise.all(leases.map((release) => release()));
+    }
+  });
+
+  test('does not enforce HTTP rate or concurrency limits by default', async () => {
+    const ip = '192.0.2.125';
+    vi.spyOn(rateLimit, 'getRateLimitIp').mockReturnValue(ip);
+    const leases = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        acquireWorkerHttp(ip, 'workspace', String(i))
+      )
+    );
+    try {
+      await request(app).get(url).expect(200);
+    } finally {
       await Promise.all(leases.map((release) => release()));
     }
   });
@@ -415,7 +434,8 @@ describe('public Worker HTTP execution', () => {
     }
   });
 
-  test('refuses HTTP execution when slots are full or admission is unavailable', async () => {
+  test('refuses HTTP execution when rate limiting is enabled and slots are full or admission is unavailable', async () => {
+    env.enableWorkerHttpRateLimit = true;
     const ip = '192.0.2.37';
     vi.spyOn(rateLimit, 'getRateLimitIp').mockReturnValue(ip);
     const leases = await Promise.all(
