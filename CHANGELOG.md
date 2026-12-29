@@ -1,5 +1,19 @@
 
 
+## [2.2.9](https://github.com/msgbyte/tianji/compare/v2.2.8...v2.2.9) (2026-12-29)
+
+### Features
+
+* **client:** support custom tags label and searchable React tags in CommonList ([71fb375](https://github.com/msgbyte/tianji/commit/71fb375c43068c19486bf930d20d517718200842))
+* **worker:** display active status and visibility badges in worker list ([a005eb1](https://github.com/msgbyte/tianji/commit/a005eb18ed6da567c843206a8e4c1b52d66f45b7))
+* **worker:** display visibility badge in detail and editor headers ([0d38958](https://github.com/msgbyte/tianji/commit/0d38958d6a4a57f64ec0a29e4426022369d6ca9e))
+
+### Bug Fixes
+
+* **layout:** prevent workspace scrollbars from overlapping page content ([adafb35](https://github.com/msgbyte/tianji/commit/adafb35f761816fa5c8b1baf3146c671ce25ec6e))
+* **worker:** match sub-millisecond updatedAt when changing HTTP visibility ([32f32a7](https://github.com/msgbyte/tianji/commit/32f32a7a0bc4c94588f781e1e10483c20618e785))
+* **worker:** surface Zod v4 validation errors in worker edit form ([26223f9](https://github.com/msgbyte/tianji/commit/26223f97092c1d0dd6e978a51246e5447b7d3e5a))
+
 ## [2.2.8](https://github.com/msgbyte/tianji/compare/v2.2.7...v2.2.8) (2026-12-29)
 
 ### Features
