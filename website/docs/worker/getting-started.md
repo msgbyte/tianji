@@ -139,7 +139,7 @@ Existing **Public** Workers keep their stored visibility and remain reachable at
 1. Review existing **Public** Workers if you want to restrict any of them to **Private** (turn on **Private Worker** and save; changing only this switch leaves the code, secrets, module bindings, revision, and schedule untouched).
 2. Ordinary saves and revision rollbacks preserve visibility and activation.
 
-Check existing clients that sent `Authorization` or `X-Api-Key`: those headers are stripped from `context.request.headers`, so move sender verification to a dedicated webhook header on both sides. String responses are served as plain text, and public HTTP executions cannot reach private network addresses even when other jobs can.
+String responses are served as plain text, and public HTTP executions cannot reach private network addresses even when other jobs can.
 
 ### Send a request
 
@@ -171,7 +171,7 @@ For a webhook, enter the same endpoint URL in the sending service. Verify the se
 | `manual` | A user ran the saved worker from Tianji |
 | `test` | A user tested code in the editor |
 
-Only HTTP calls include `context.request`. It contains `method`, `url`, and lowercase `headers`. Tianji omits `Cookie`, `Set-Cookie`, `Authorization`, `Proxy-Authorization`, and `X-Api-Key`. Use a dedicated webhook header for sender verification.
+Only HTTP calls include `context.request`. It contains `method`, `url`, and lowercase `headers`. Tianji omits `Cookie`, `Set-Cookie`, and `Proxy-Authorization`, while forwarding explicit caller headers such as `Authorization` and `X-Api-Key` for webhook verification.
 
 The endpoint accepts up to 10 MiB of JSON. Built-in public HTTP rate and concurrency limits are disabled by default; set `ENABLE_WORKER_HTTP_RATE_LIMIT=true` to enforce 60 starts per rolling minute (5 concurrent) per client IP and 300 starts per minute (15 concurrent) per workspace. HTTP executions have a 30-second deadline and the same outbound network restrictions as editor tests. They use the saved Worker's environment and KV.
 
