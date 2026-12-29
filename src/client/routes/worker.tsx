@@ -29,14 +29,19 @@ export const Route = createFileRoute('/worker')({
 function PageComponent() {
   const workspaceId = useCurrentWorkspaceId();
   const { t } = useTranslation();
-  const { data: workers = [], isLoading: isWorkersLoading } =
+  const { data: workersData, isLoading: isWorkersLoading } =
     trpc.worker.all.useQuery({
       workspaceId,
     });
-  const { data: sharedModules = [], isLoading: isModulesLoading } =
+  const { data: sharedModulesData, isLoading: isModulesLoading } =
     trpc.sharedModule.all.useQuery({
       workspaceId,
     });
+  const workers = useMemo(() => workersData ?? [], [workersData]);
+  const sharedModules = useMemo(
+    () => sharedModulesData ?? [],
+    [sharedModulesData]
+  );
   const navigate = useNavigate();
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -128,84 +133,117 @@ function PageComponent() {
     <Layout
       listAsPage={isCollection}
       resources={items}
-      renderList={(inDrawer) => (
-        <CommonWrapper
-          headerPosition={inDrawer ? 'bottom' : 'top'}
-          header={
-            <div className="w-full min-w-0 space-y-4">
-              {isCollection && !inDrawer && (
+      renderList={(inDrawer) => {
+        const isPage = isCollection && !inDrawer;
+        const addLabel = isSharedModules
+          ? t('Create Shared Module')
+          : t('Add Worker');
+        const isAdding =
+          pathname === '/worker/add' || pathname === '/worker/modules/add';
+
+        return (
+          <CommonWrapper
+            headerPosition={inDrawer ? 'bottom' : 'top'}
+            header={
+              isPage ? (
                 <CommonHeader
                   title={t('Function')}
                   desc={t('Run functions and manage shared modules.')}
+                  actions={
+                    hasWritePermission && (
+                      <Button
+                        className={cn(isAdding && '!bg-muted')}
+                        variant="outline"
+                        Icon={LuPlus}
+                        onClick={handleClickAdd}
+                      >
+                        {addLabel}
+                      </Button>
+                    )
+                  }
                 />
-              )}
-              <div className="flex min-w-0 items-center gap-2">
-                <Tabs
-                  className="min-w-0 flex-1"
-                  value={isSharedModules ? 'modules' : 'workers'}
-                  onValueChange={handleSectionChange}
-                >
-                  <TabsList className="grid w-full grid-cols-2">
-                    <TabsTrigger className="min-w-0 px-2" value="workers">
-                      <span className="truncate">{t('Workers')}</span>
-                    </TabsTrigger>
-                    <TabsTrigger className="min-w-0 px-2" value="modules">
-                      <span className="truncate">{t('Modules')}</span>
-                    </TabsTrigger>
-                  </TabsList>
-                </Tabs>
-
-                {hasWritePermission && (
-                  <SimpleTooltip
-                    content={
-                      isSharedModules
-                        ? t('Create Shared Module')
-                        : t('Add Worker')
-                    }
+              ) : (
+                <div className="flex w-full min-w-0 items-center gap-2">
+                  <Tabs
+                    className="min-w-0 flex-1"
+                    value={isSharedModules ? 'modules' : 'workers'}
+                    onValueChange={handleSectionChange}
                   >
-                    <Button
-                      aria-label={
-                        isSharedModules
-                          ? t('Create Shared Module')
-                          : t('Add Worker')
-                      }
-                      className={cn(
-                        'shrink-0',
-                        (pathname === '/worker/add' ||
-                          pathname === '/worker/modules/add') &&
-                          '!bg-muted'
-                      )}
-                      variant="outline"
-                      size="icon"
-                      Icon={LuPlus}
-                      onClick={handleClickAdd}
-                    />
-                  </SimpleTooltip>
-                )}
-              </div>
-            </div>
-          }
-        >
-          <CommonList
-            variant={isCollection && !inDrawer ? 'table' : 'list'}
-            onCreate={hasWritePermission ? handleClickAdd : undefined}
-            tagsLabel={!isSharedModules ? t('Status') : undefined}
-            contentLabel={t('Recent invocations')}
-            numberLabel={isSharedModules ? t('Worker bindings') : undefined}
-            hasSearch={true}
-            items={items}
-            direction="horizontal"
-            isLoading={isSharedModules ? isModulesLoading : isWorkersLoading}
-            emptyDescription={
-              isSharedModules
-                ? t('No shared modules yet.')
-                : t(
-                    'No function workers yet. Create one to run JavaScript code in an isolated environment.'
-                  )
+                    <TabsList className="grid w-full grid-cols-2">
+                      <TabsTrigger className="min-w-0 px-2" value="workers">
+                        <span className="truncate">{t('Workers')}</span>
+                      </TabsTrigger>
+                      <TabsTrigger className="min-w-0 px-2" value="modules">
+                        <span className="truncate">{t('Modules')}</span>
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+
+                  {hasWritePermission && (
+                    <SimpleTooltip content={addLabel}>
+                      <Button
+                        aria-label={addLabel}
+                        className={cn('shrink-0', isAdding && '!bg-muted')}
+                        variant="outline"
+                        size="icon"
+                        Icon={LuPlus}
+                        onClick={handleClickAdd}
+                      />
+                    </SimpleTooltip>
+                  )}
+                </div>
+              )
             }
-          />
-        </CommonWrapper>
-      )}
+          >
+            <CommonList
+              variant={isPage ? 'table' : 'list'}
+              beforeContent={
+                isPage ? (
+                  <Tabs
+                    value={isSharedModules ? 'modules' : 'workers'}
+                    onValueChange={handleSectionChange}
+                    className="mb-5 w-full"
+                  >
+                    <TabsList variant="underline">
+                      <TabsTrigger value="workers" className="group">
+                        <span>{t('Workers')}</span>
+                        {workersData && (
+                          <span className="bg-muted text-muted-foreground group-data-[state=active]:bg-foreground/10 group-data-[state=active]:text-foreground ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums transition-colors">
+                            {workers.length}
+                          </span>
+                        )}
+                      </TabsTrigger>
+                      <TabsTrigger value="modules" className="group">
+                        <span>{t('Modules')}</span>
+                        {sharedModulesData && (
+                          <span className="bg-muted text-muted-foreground group-data-[state=active]:bg-foreground/10 group-data-[state=active]:text-foreground ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums transition-colors">
+                            {sharedModules.length}
+                          </span>
+                        )}
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                ) : undefined
+              }
+              onCreate={hasWritePermission ? handleClickAdd : undefined}
+              tagsLabel={!isSharedModules ? t('Status') : undefined}
+              contentLabel={t('Recent invocations')}
+              numberLabel={isSharedModules ? t('Worker bindings') : undefined}
+              hasSearch={true}
+              items={items}
+              direction="horizontal"
+              isLoading={isSharedModules ? isModulesLoading : isWorkersLoading}
+              emptyDescription={
+                isSharedModules
+                  ? t('No shared modules yet.')
+                  : t(
+                      'No function workers yet. Create one to run JavaScript code in an isolated environment.'
+                    )
+              }
+            />
+          </CommonWrapper>
+        );
+      }}
     />
   );
 }
