@@ -140,7 +140,7 @@ Workers with a recorded publication keep their URLs. Earlier versions stored **P
 2. To restore the original URL, turn off **Private Worker** and save. Changing only this switch leaves the code, secrets, module bindings, revision, and schedule untouched. If someone else changed the Worker, reload and review their changes before publishing.
 3. Check that the Worker is **Active** and test the URL with a safe payload. Ordinary saves and revision rollbacks preserve visibility and activation.
 
-Before switching traffic back, check clients that previously sent up to 10 MiB of JSON or used `Authorization` or `X-Api-Key`. The public route now accepts 1 MiB. Move sender verification to a dedicated webhook header on both sides. String responses are served as plain text. Public executions cannot reach private network addresses, even when other jobs can.
+Before switching traffic back, check clients that used `Authorization` or `X-Api-Key`. Move sender verification to a dedicated webhook header on both sides. String responses are served as plain text. Public executions cannot reach private network addresses, even when other jobs can.
 
 ### Send a request
 
@@ -174,7 +174,7 @@ For a webhook, enter the same endpoint URL in the sending service. Verify the se
 
 Only HTTP calls include `context.request`. It contains `method`, `url`, and lowercase `headers`. Tianji omits `Cookie`, `Set-Cookie`, `Authorization`, `Proxy-Authorization`, and `X-Api-Key`. Use a dedicated webhook header for sender verification.
 
-The endpoint accepts up to 1 MiB of JSON. Within a workspace, each client IP can start 60 executions per rolling minute with up to 5 running at once. The workspace allows 300 starts per minute and 15 concurrent runs. HTTP executions have a 30-second deadline and the same outbound network restrictions as editor tests. They use the saved Worker's environment and KV.
+The endpoint accepts up to 10 MiB of JSON. Within a workspace, each client IP can start 60 executions per rolling minute with up to 5 running at once. The workspace allows 300 starts per minute and 15 concurrent runs. HTTP executions have a 30-second deadline and the same outbound network restrictions as editor tests. They use the saved Worker's environment and KV.
 
 Behind a reverse proxy, [configure `CLIENT_IP_HEADER`](../install/environment.md#worker-test-limits) so unrelated senders do not share the proxy's IP quota.
 
@@ -353,7 +353,7 @@ Make sure the worker has a default export containing a `fetch` method, as shown 
 | `400` | The Worker is inactive. Check its active state. |
 | `403` | The Worker is private. Confirm that public access is intended before changing visibility. |
 | `404` | Check `ENABLE_FUNCTION_WORKER` and the workspace and Worker IDs in the URL. |
-| `413` | The JSON body exceeds 1 MiB. |
+| `413` | The JSON body exceeds 10 MiB. |
 | `429` | The caller or workspace hit a rate or concurrency limit. Wait before retrying. |
 | `500` | Execution failed. Inspect the logs in **Executions**. |
 | `503` | Check connectivity to the configured Redis instance. |
