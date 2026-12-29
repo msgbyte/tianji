@@ -1,5 +1,26 @@
 
 
+## [2.2.13](https://github.com/msgbyte/tianji/compare/v2.2.12...v2.2.13) (2026-12-29)
+
+### Features
+
+* **worker:** refine function list header and underline section tabs ([50e1824](https://github.com/msgbyte/tianji/commit/50e1824daed7bee28c3f58739ba0ec538181cc0f))
+
+### Bug Fixes
+
+* **deps:** remediate production runtime CVEs and adapt upgraded packages ([29409cd](https://github.com/msgbyte/tianji/commit/29409cdba207293448b2fbf54446d455efe9b4f1))
+* **docker:** upgrade Go reporter to 1.26.12 and refresh Alpine packages ([a465d60](https://github.com/msgbyte/tianji/commit/a465d600bd7fa172bb521341bae44426004f9884))
+* **worker:** allow validateStatus null in restricted sandbox requests ([a1a86d7](https://github.com/msgbyte/tianji/commit/a1a86d792daf816252bd87452f7f789f3041ea7d))
+* **worker:** forward Authorization and X-Api-Key headers to public HTTP workers ([64f349b](https://github.com/msgbyte/tianji/commit/64f349ba22bddc1a4dae94c7cb8e4a25607dfd28))
+
+### Document
+
+* **worker:** update public HTTP request header forwarding docs ([b154a6e](https://github.com/msgbyte/tianji/commit/b154a6e35a7a3ea49ce1946888f0c1667125659a))
+
+### Others
+
+* **server:** replace app-store-scraper with direct iTunes API client ([2dfdcae](https://github.com/msgbyte/tianji/commit/2dfdcaeb3a01efd00214d783ee9a45b673133e30))
+
 ## [2.2.12](https://github.com/msgbyte/tianji/compare/v2.2.11...v2.2.12) (2026-12-29)
 
 ### Bug Fixes
