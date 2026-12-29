@@ -1,5 +1,15 @@
 
 
+## [2.2.10](https://github.com/msgbyte/tianji/compare/v2.2.9...v2.2.10) (2026-12-29)
+
+### Bug Fixes
+
+* **worker:** restore 10mb JSON body limit for public HTTP route ([05e7f65](https://github.com/msgbyte/tianji/commit/05e7f65ff3a8ad7efd3a35907346b891f13e58d1))
+
+### Document
+
+* **worker:** update public HTTP JSON body limit to 10 MiB ([f92d6ca](https://github.com/msgbyte/tianji/commit/f92d6cadd3bd1540049dd681a52e5c5485bfcbea))
+
 ## [2.2.9](https://github.com/msgbyte/tianji/compare/v2.2.8...v2.2.9) (2026-12-29)
 
 ### Features
