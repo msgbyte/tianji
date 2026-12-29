@@ -266,7 +266,7 @@ describe('public Worker HTTP execution', () => {
     }
   });
 
-  test('merges body over query without accepting code, identities or credentials as execution options', async () => {
+  test('merges body over query, strips cookie/proxy headers, and forwards webhook auth headers', async () => {
     const payload = {
       name: 'body',
       type: 'test',
@@ -276,19 +276,26 @@ describe('public Worker HTTP execution', () => {
     };
     const result = await request(app)
       .post(`${url}?name=query&action=ping`)
-      .set('Cookie', 'session=caller-secret')
-      .set('Authorization', 'Bearer caller-secret')
-      .set('Proxy-Authorization', 'Basic caller-secret')
-      .set('X-Api-Key', 'caller-secret')
+      .set('Cookie', 'session=cookie-secret')
+      .set('Authorization', 'Bearer webhook-oidc-token')
+      .set('Proxy-Authorization', 'Basic proxy-secret')
+      .set('X-Api-Key', 'webhook-api-key')
       .set('X-Hub-Signature-256', 'event-signature')
       .send(payload)
       .expect(200);
     expect(result.body.payload).toEqual({ ...payload, action: 'ping' });
     expect(result.body.type).toBe('http');
     expect(result.body.request.headers).toMatchObject({
+      authorization: 'Bearer webhook-oidc-token',
+      'x-api-key': 'webhook-api-key',
       'x-hub-signature-256': 'event-signature',
     });
-    expect(result.text).not.toContain('caller-secret');
+    expect(result.body.request.headers).not.toHaveProperty('cookie');
+    expect(result.body.request.headers).not.toHaveProperty(
+      'proxy-authorization'
+    );
+    expect(result.text).not.toContain('cookie-secret');
+    expect(result.text).not.toContain('proxy-secret');
     expect(findWorker).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { workspaceId: 'workspace', id: 'worker' },

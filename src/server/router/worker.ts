@@ -14,13 +14,13 @@ import { logger } from '../utils/logger.js';
 
 export const workerRouter = Router();
 
-// A request to the app's own origin can carry the caller's Tianji session.
+// A browser request to the app's own origin automatically carries Tianji's
+// session cookies. Strip cookie and proxy credentials while preserving
+// explicit caller headers (such as Authorization / X-Api-Key) for webhooks.
 const credentialHeaders: Record<string, true> = {
-  authorization: true,
   'proxy-authorization': true,
   cookie: true,
   'set-cookie': true,
-  'x-api-key': true,
 };
 
 function workerHeaders(headers: IncomingHttpHeaders) {
