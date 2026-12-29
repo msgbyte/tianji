@@ -1,5 +1,5 @@
 # tianji reporter
-FROM golang:1.25.11-bookworm AS reporter
+FROM golang:1.26.12-bookworm AS reporter
 ENV PATH="/usr/local/go/bin:${PATH}"
 WORKDIR /app
 
@@ -63,6 +63,7 @@ COPY --from=base /usr/local/bin/node /usr/local/bin/node
 RUN addgroup -g 1000 node \
     && adduser -u 1000 -G node -s /bin/sh -D node \
     && ln -s /usr/local/bin/node /usr/local/bin/nodejs \
+    && apk upgrade --no-cache \
     && apk add --no-cache \
       ca-certificates \
       libstdc++ \
