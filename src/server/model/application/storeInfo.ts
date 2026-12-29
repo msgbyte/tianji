@@ -1,6 +1,5 @@
 import gplay from 'google-play-scraper';
-// @ts-ignore
-import appstore from 'app-store-scraper';
+import { fetchAppStoreApp, searchAppStoreApps } from './appStore.js';
 import { prisma } from '../_client.js';
 import { ApplicationStoreInfo } from '@prisma/client';
 
@@ -56,7 +55,7 @@ export async function upsertStoreInfo(
     }
   } else if (storeType === 'appstore') {
     try {
-      const res = await appstore.app({
+      const res = await fetchAppStoreApp({
         id: Number(storeId.replace('id', '')),
       });
 
@@ -115,7 +114,7 @@ export async function searchStoreApps(
   storeType: 'appstore' | 'googleplay'
 ) {
   if (storeType === 'appstore') {
-    const res = await appstore.search({
+    const res = await searchAppStoreApps({
       term: keyword,
       num: 20,
     });
