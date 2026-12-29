@@ -145,28 +145,34 @@ describe('worker environment runtime resolution', () => {
 });
 
 describe('worker environment variable contract', () => {
-  test('returns a Text value', () => {
+  test('returns a Text value and updatedAt timestamp', () => {
+    const updatedAt = new Date('2026-12-20T08:30:00.000Z');
+
     expect(
       toSafeWorkerEnvironmentVariable({
         id: 'env_text',
         key: 'API_URL',
         type: 'Text',
         value: 'https://example.com',
+        updatedAt,
       })
     ).toEqual({
       id: 'env_text',
       key: 'API_URL',
       type: 'Text',
       value: 'https://example.com',
+      updatedAt,
     });
   });
 
-  test('omits a Secret value from the response object', () => {
+  test('omits a Secret value from the response object while returning updatedAt', () => {
+    const updatedAt = new Date('2026-12-21T09:15:00.000Z');
     const result = toSafeWorkerEnvironmentVariable({
       id: 'env_secret',
       key: 'API_TOKEN',
       type: 'Secret',
       value: 'do-not-return',
+      updatedAt,
     });
 
     expect(result).toEqual({
@@ -174,24 +180,29 @@ describe('worker environment variable contract', () => {
       key: 'API_TOKEN',
       type: 'Secret',
       hasValue: true,
+      updatedAt,
     });
     expect(JSON.stringify(result)).not.toContain('do-not-return');
     expect(result).not.toHaveProperty('value');
   });
 
   test('reports an empty stored Secret as having a value', () => {
+    const updatedAt = new Date('2026-12-22T10:00:00.000Z');
+
     expect(
       toSafeWorkerEnvironmentVariable({
         id: 'env_empty_secret',
         key: 'EMPTY_TOKEN',
         type: 'Secret',
         value: '',
+        updatedAt,
       })
     ).toEqual({
       id: 'env_empty_secret',
       key: 'EMPTY_TOKEN',
       type: 'Secret',
       hasValue: true,
+      updatedAt,
     });
   });
 
@@ -235,7 +246,7 @@ describe('worker environment variable contract', () => {
 });
 
 describe('syncWorkerEnvironmentVariables', () => {
-  test('preserves an existing Secret when replacement value is omitted', async () => {
+  test('skips updating an unchanged Secret so its value and updatedAt are preserved', async () => {
     tx.functionWorkerEnvironmentVariable.findMany.mockResolvedValue([
       { id: 'env_secret', workerId: 'worker-a', key: 'TOKEN', type: 'Secret', value: 'old' },
     ]);
@@ -244,9 +255,74 @@ describe('syncWorkerEnvironmentVariables', () => {
       { id: 'env_secret', key: 'TOKEN', type: 'Secret' },
     ]);
 
+    expect(tx.functionWorkerEnvironmentVariable.update).not.toHaveBeenCalled();
+  });
+
+  test('skips updating an unchanged Text variable so its updatedAt is preserved', async () => {
+    tx.functionWorkerEnvironmentVariable.findMany.mockResolvedValue([
+      {
+        id: 'env_text',
+        workerId: 'worker-a',
+        key: 'API_URL',
+        type: 'Text',
+        value: 'https://example.com',
+      },
+    ]);
+
+    await syncWorkerEnvironmentVariables(tx, 'worker-a', [
+      {
+        id: 'env_text',
+        key: 'API_URL',
+        type: 'Text',
+        value: 'https://example.com',
+      },
+    ]);
+
+    expect(tx.functionWorkerEnvironmentVariable.update).not.toHaveBeenCalled();
+  });
+
+  test('updates a Text variable when its value changes', async () => {
+    tx.functionWorkerEnvironmentVariable.findMany.mockResolvedValue([
+      {
+        id: 'env_text',
+        workerId: 'worker-a',
+        key: 'API_URL',
+        type: 'Text',
+        value: 'https://old.example.com',
+      },
+    ]);
+
+    await syncWorkerEnvironmentVariables(tx, 'worker-a', [
+      {
+        id: 'env_text',
+        key: 'API_URL',
+        type: 'Text',
+        value: 'https://new.example.com',
+      },
+    ]);
+
     expect(tx.functionWorkerEnvironmentVariable.update).toHaveBeenCalledWith({
+      where: { id: 'env_text', workerId: 'worker-a' },
+      data: {
+        key: 'API_URL',
+        type: 'Text',
+        value: 'https://new.example.com',
+      },
+    });
+  });
+
+  test('preserves an existing Secret value when renaming with value omitted', async () => {
+    tx.functionWorkerEnvironmentVariable.findMany.mockResolvedValue([
+      { id: 'env_secret', workerId: 'worker-a', key: 'TOKEN', type: 'Secret', value: 'old' },
+    ]);
+
+    await syncWorkerEnvironmentVariables(tx, 'worker-a', [
+      { id: 'env_secret', key: 'RENAMED_TOKEN', type: 'Secret' },
+    ]);
+
+    expect(tx.functionWorkerEnvironmentVariable.update).toHaveBeenLastCalledWith({
       where: { id: 'env_secret', workerId: 'worker-a' },
-      data: { key: 'TOKEN', type: 'Secret' },
+      data: { key: 'RENAMED_TOKEN', type: 'Secret' },
     });
   });
 
@@ -262,6 +338,21 @@ describe('syncWorkerEnvironmentVariables', () => {
     expect(tx.functionWorkerEnvironmentVariable.update).toHaveBeenCalledWith({
       where: { id: 'env_secret', workerId: 'worker-a' },
       data: { key: 'TOKEN', type: 'Secret', value: 'new' },
+    });
+  });
+
+  test('still updates when an existing Secret is explicitly resubmitted with the same value', async () => {
+    tx.functionWorkerEnvironmentVariable.findMany.mockResolvedValue([
+      { id: 'env_secret', workerId: 'worker-a', key: 'TOKEN', type: 'Secret', value: 'same' },
+    ]);
+
+    await syncWorkerEnvironmentVariables(tx, 'worker-a', [
+      { id: 'env_secret', key: 'TOKEN', type: 'Secret', value: 'same' },
+    ]);
+
+    expect(tx.functionWorkerEnvironmentVariable.update).toHaveBeenCalledWith({
+      where: { id: 'env_secret', workerId: 'worker-a' },
+      data: { key: 'TOKEN', type: 'Secret', value: 'same' },
     });
   });
 

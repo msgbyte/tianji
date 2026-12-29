@@ -175,9 +175,11 @@ afterEach(() => {
 });
 
 describe('workerRouter environment variables', () => {
-  test('returns Text values and no Secret values', async () => {
+  test('returns Text values and no Secret values with updatedAt timestamps', async () => {
     const workspaceId = createId();
     const workerId = createId();
+    const textUpdatedAt = new Date('2026-12-20T08:00:00.000Z');
+    const secretUpdatedAt = new Date('2026-12-21T09:30:00.000Z');
     mocks.findWorker.mockResolvedValue({ id: workerId });
     mocks.findEnvironmentVariables.mockResolvedValue([
       {
@@ -185,8 +187,15 @@ describe('workerRouter environment variables', () => {
         key: 'API_URL',
         type: 'Text',
         value: 'https://example.com',
+        updatedAt: textUpdatedAt,
       },
-      { id: 'secret', key: 'TOKEN', type: 'Secret', value: 'never-return' },
+      {
+        id: 'secret',
+        key: 'TOKEN',
+        type: 'Secret',
+        value: 'never-return',
+        updatedAt: secretUpdatedAt,
+      },
     ]);
     const caller = await createCaller();
 
@@ -201,8 +210,15 @@ describe('workerRouter environment variables', () => {
         key: 'API_URL',
         type: 'Text',
         value: 'https://example.com',
+        updatedAt: textUpdatedAt,
       },
-      { id: 'secret', key: 'TOKEN', type: 'Secret', hasValue: true },
+      {
+        id: 'secret',
+        key: 'TOKEN',
+        type: 'Secret',
+        hasValue: true,
+        updatedAt: secretUpdatedAt,
+      },
     ]);
     expect(JSON.stringify(result)).not.toContain('never-return');
     expect(mocks.findWorker).toHaveBeenCalledWith({

@@ -56,8 +56,20 @@ export type WorkerEnvironmentVariableInput = z.infer<
 >;
 
 export type SafeWorkerEnvironmentVariable =
-  | { id: string; key: string; type: 'Text'; value: string }
-  | { id: string; key: string; type: 'Secret'; hasValue: boolean };
+  | {
+      id: string;
+      key: string;
+      type: 'Text';
+      value: string;
+      updatedAt: Date;
+    }
+  | {
+      id: string;
+      key: string;
+      type: 'Secret';
+      hasValue: boolean;
+      updatedAt: Date;
+    };
 
 export type ResolvedWorkerEnvironment = {
   environment: Record<string, string>;
@@ -70,6 +82,27 @@ type WorkerEnvironmentVariableRow = {
   type: 'Text' | 'Secret';
   value: string;
 };
+
+type WorkerEnvironmentVariableRecord = WorkerEnvironmentVariableRow & {
+  updatedAt: Date;
+};
+
+function hasWorkerEnvironmentVariableChanged(
+  existing: WorkerEnvironmentVariableRow,
+  input: WorkerEnvironmentVariableInput
+): boolean {
+  if (existing.key !== input.key || existing.type !== input.type) {
+    return true;
+  }
+
+  if (input.type === 'Secret') {
+    // Always persist explicit secret submissions rather than comparing against
+    // the stored secret value, avoiding a timestamp oracle for secret guessing.
+    return input.value !== undefined;
+  }
+
+  return existing.value !== input.value;
+}
 
 function validateWorkerEnvironmentInputs<
   T extends Pick<WorkerEnvironmentVariableRow, 'id' | 'type'>,
@@ -185,7 +218,7 @@ export async function resolveWorkerTestEnvironment(
 }
 
 export function toSafeWorkerEnvironmentVariable(
-  row: WorkerEnvironmentVariableRow
+  row: WorkerEnvironmentVariableRecord
 ): SafeWorkerEnvironmentVariable {
   if (row.type === 'Text') {
     return {
@@ -193,6 +226,7 @@ export function toSafeWorkerEnvironmentVariable(
       key: row.key,
       type: 'Text',
       value: row.value,
+      updatedAt: row.updatedAt,
     };
   }
 
@@ -201,6 +235,7 @@ export function toSafeWorkerEnvironmentVariable(
     key: row.key,
     type: 'Secret',
     hasValue: true,
+    updatedAt: row.updatedAt,
   };
 }
 
@@ -293,6 +328,11 @@ export async function syncWorkerEnvironmentVariables(
           value: input.value,
         },
       });
+      continue;
+    }
+
+    const existing = existingById.get(input.id) as WorkerEnvironmentVariableRow;
+    if (!hasWorkerEnvironmentVariableChanged(existing, input)) {
       continue;
     }
 
