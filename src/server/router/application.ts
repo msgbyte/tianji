@@ -8,7 +8,7 @@ import {
   findSession,
   saveApplicationSessionData,
 } from '../model/application/index.js';
-import { createToken } from '../utils/common.js';
+import { createToken, jwtSecret } from '../utils/common.js';
 import { isWorkspacePaused } from '../model/billing/workspace.js';
 import { promApplicationEventCounter } from '../utils/prometheus/client.js';
 import { isDatabaseUnavailableError, isPrismaError } from '../utils/dbUrl.js';
@@ -151,7 +151,7 @@ applicationRouter.post(
       }
 
       await processEvent(type, payload, session);
-      const token = createToken(session);
+      const token = createToken(session, jwtSecret, { expiresIn: '1d' });
       promApplicationEventCounter.inc({
         applicationId: payload.application,
         eventType: type,
@@ -242,7 +242,7 @@ applicationRouter.post(
       }
     }
 
-    const token = createToken(session);
+    const token = createToken(session, jwtSecret, { expiresIn: '1d' });
 
     res.json({
       token,
