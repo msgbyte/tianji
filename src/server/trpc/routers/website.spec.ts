@@ -1320,3 +1320,361 @@ describe('websiteRouter.visitorMapHud', () => {
     }
   });
 });
+
+describe('websiteRouter.workspaceOverview', () => {
+  test('aggregates current and previous stats, timeline, sparklines, online counts, and resetAt in PostgreSQL', async () => {
+    const workspace = await prisma.workspace.create({
+      data: { name: 'Workspace Overview PG' },
+    });
+    workspaceId = workspace.id;
+    const otherWorkspace = await prisma.workspace.create({
+      data: { name: 'Workspace Overview Foreign' },
+    });
+
+    try {
+      const now = new Date();
+      const endAt = now.valueOf();
+      const startAt = endAt - 3 * 60 * 60 * 1000;
+      const resetAt = new Date(endAt - 2 * 60 * 60 * 1000);
+
+      const siteA = await prisma.website.create({
+        data: {
+          name: 'Site Alpha',
+          domain: 'alpha.example.com',
+          workspaceId: workspace.id,
+        },
+      });
+      const siteB = await prisma.website.create({
+        data: {
+          name: 'Site Beta',
+          domain: 'beta.example.com',
+          workspaceId: workspace.id,
+          resetAt,
+        },
+      });
+      const siteEmpty = await prisma.website.create({
+        data: {
+          name: 'Site Quiet',
+          domain: 'quiet.example.com',
+          workspaceId: workspace.id,
+        },
+      });
+      const deletedSite = await prisma.website.create({
+        data: {
+          name: 'Site Deleted',
+          domain: 'deleted.example.com',
+          workspaceId: workspace.id,
+          deletedAt: now,
+        },
+      });
+      const foreignSite = await prisma.website.create({
+        data: {
+          name: 'Foreign Site',
+          domain: 'foreign.example.com',
+          workspaceId: otherWorkspace.id,
+        },
+      });
+
+      const aSess1 = randomUUID();
+      const aSess2 = randomUUID();
+      const aPrevSess = randomUUID();
+      const bSess1 = randomUUID();
+      const deletedSess = randomUUID();
+      const foreignSess = randomUUID();
+
+      await prisma.websiteSession.createMany({
+        data: [
+          { id: aSess1, websiteId: siteA.id, hostname: 'alpha.example.com' },
+          { id: aSess2, websiteId: siteA.id, hostname: 'alpha.example.com' },
+          { id: aPrevSess, websiteId: siteA.id, hostname: 'alpha.example.com' },
+          { id: bSess1, websiteId: siteB.id, hostname: 'beta.example.com' },
+          {
+            id: deletedSess,
+            websiteId: deletedSite.id,
+            hostname: 'deleted.example.com',
+          },
+          {
+            id: foreignSess,
+            websiteId: foreignSite.id,
+            hostname: 'foreign.example.com',
+          },
+        ],
+      });
+
+      await prisma.websiteEvent.createMany({
+        data: [
+          // Site A current: 2 pageviews in same hour for aSess1 (non-bounce) + 1 pageview for aSess2 (bounce & online)
+          {
+            id: createId(),
+            websiteId: siteA.id,
+            sessionId: aSess1,
+            urlPath: '/home',
+            eventType: EVENT_TYPE.pageView,
+            eventName: null,
+            createdAt: new Date(endAt - 65 * 60 * 1000),
+          },
+          {
+            id: createId(),
+            websiteId: siteA.id,
+            sessionId: aSess1,
+            urlPath: '/pricing',
+            eventType: EVENT_TYPE.pageView,
+            eventName: null,
+            createdAt: new Date(endAt - 64 * 60 * 1000),
+          },
+          {
+            id: createId(),
+            websiteId: siteA.id,
+            sessionId: aSess2,
+            urlPath: '/docs',
+            eventType: EVENT_TYPE.pageView,
+            eventName: null,
+            createdAt: new Date(endAt - 60 * 1000),
+          },
+          // Custom event should not be counted in pageviews/visitors
+          {
+            id: createId(),
+            websiteId: siteA.id,
+            sessionId: aSess2,
+            urlPath: '/docs',
+            eventType: EVENT_TYPE.customEvent,
+            eventName: 'signup',
+            createdAt: new Date(endAt - 30 * 1000),
+          },
+          // Site A previous period: 1 pageview, 1 visitor, 1 bounce
+          {
+            id: createId(),
+            websiteId: siteA.id,
+            sessionId: aPrevSess,
+            urlPath: '/home',
+            eventType: EVENT_TYPE.pageView,
+            eventName: null,
+            createdAt: new Date(startAt - 60 * 60 * 1000),
+          },
+          // Site B: one event BEFORE resetAt (must be excluded), one AFTER resetAt
+          {
+            id: createId(),
+            websiteId: siteB.id,
+            sessionId: bSess1,
+            urlPath: '/before-reset',
+            eventType: EVENT_TYPE.pageView,
+            eventName: null,
+            createdAt: new Date(endAt - 150 * 60 * 1000),
+          },
+          {
+            id: createId(),
+            websiteId: siteB.id,
+            sessionId: bSess1,
+            urlPath: '/after-reset',
+            eventType: EVENT_TYPE.pageView,
+            eventName: null,
+            createdAt: new Date(endAt - 2 * 60 * 1000),
+          },
+          // Deleted and foreign websites must be excluded
+          {
+            id: createId(),
+            websiteId: deletedSite.id,
+            sessionId: deletedSess,
+            urlPath: '/deleted',
+            eventType: EVENT_TYPE.pageView,
+            eventName: null,
+            createdAt: new Date(endAt - 60 * 1000),
+          },
+          {
+            id: createId(),
+            websiteId: foreignSite.id,
+            sessionId: foreignSess,
+            urlPath: '/foreign',
+            eventType: EVENT_TYPE.pageView,
+            eventName: null,
+            createdAt: new Date(endAt - 60 * 1000),
+          },
+        ],
+      });
+
+      const caller = await createCaller();
+      const result = await caller.workspaceOverview({
+        workspaceId: workspace.id,
+        startAt,
+        endAt,
+        unit: 'hour',
+        timezone: 'UTC',
+      });
+
+      expect(result.summary).toEqual({
+        pageviews: { value: 4, prev: 1 },
+        visitors: { value: 3, prev: 1 },
+        bounces: { value: 2, prev: 1 },
+        onlineCount: 2,
+        onlineWebsiteCount: 2,
+        activeWebsiteCount: 2,
+        totalWebsiteCount: 3,
+      });
+
+      expect(result.websites[siteA.id]).toMatchObject({
+        pageviews: 3,
+        prevPageviews: 1,
+        visitors: 2,
+        prevVisitors: 1,
+        bounces: 1,
+        onlineCount: 1,
+      });
+      expect(result.websites[siteB.id]).toMatchObject({
+        pageviews: 1,
+        prevPageviews: 0,
+        visitors: 1,
+        prevVisitors: 0,
+        bounces: 1,
+        onlineCount: 1,
+      });
+      expect(result.websites[siteEmpty.id]).toMatchObject({
+        pageviews: 0,
+        prevPageviews: 0,
+        visitors: 0,
+        prevVisitors: 0,
+        bounces: 0,
+        onlineCount: 0,
+      });
+      expect(result.websites[deletedSite.id]).toBeUndefined();
+      expect(result.websites[foreignSite.id]).toBeUndefined();
+
+      expect(result.timeline.length).toBeGreaterThanOrEqual(3);
+      expect(
+        result.timeline.reduce((sum, item) => sum + item.pageviews, 0)
+      ).toBe(4);
+      expect(result.websites[siteA.id].series).toHaveLength(
+        result.timeline.length
+      );
+      expect(result.websites[siteEmpty.id].series).toEqual(
+        new Array(result.timeline.length).fill(0)
+      );
+    } finally {
+      await prisma.workspace.delete({ where: { id: otherWorkspace.id } });
+    }
+  });
+
+  test('prefers ClickHouse when healthy and falls back to PostgreSQL on ClickHouse error', async () => {
+    const workspace = await prisma.workspace.create({
+      data: { name: 'Workspace Overview CH' },
+    });
+    workspaceId = workspace.id;
+    const website = await prisma.website.create({
+      data: {
+        name: 'CH Site',
+        domain: 'ch.example.com',
+        workspaceId: workspace.id,
+      },
+    });
+    const session = await prisma.websiteSession.create({
+      data: {
+        id: randomUUID(),
+        websiteId: website.id,
+        hostname: 'ch.example.com',
+      },
+    });
+    const startAt = new Date('2026-07-01T00:00:00Z').valueOf();
+    const endAt = new Date('2026-07-01T02:00:00Z').valueOf();
+    await prisma.websiteEvent.create({
+      data: {
+        id: createId(),
+        websiteId: website.id,
+        sessionId: session.id,
+        urlPath: '/pg-event',
+        eventType: EVENT_TYPE.pageView,
+        eventName: null,
+        createdAt: new Date('2026-07-01T01:15:00Z'),
+      },
+    });
+
+    mocks.isClickhouseHealthy.mockReturnValue(true);
+    mocks.clickhouseQuery
+      .mockResolvedValueOnce({
+        json: async () => ({
+          data: [
+            { websiteId: website.id, pageviews: '12', visitors: '5', bounces: '2' },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        json: async () => ({
+          data: [
+            { websiteId: website.id, pageviews: '6', visitors: '3', bounces: '1' },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        json: async () => ({
+          data: [
+            {
+              websiteId: website.id,
+              date: '2026-07-01 01:00:00',
+              pageviews: '12',
+              visitors: '5',
+            },
+          ],
+        }),
+      });
+
+    const caller = await createCaller();
+    const chResult = await caller.workspaceOverview({
+      workspaceId: workspace.id,
+      startAt,
+      endAt,
+      unit: 'hour',
+      timezone: 'UTC',
+    });
+
+    expect(chResult.summary.pageviews).toEqual({ value: 12, prev: 6 });
+    expect(chResult.summary.visitors).toEqual({ value: 5, prev: 3 });
+    expect(chResult.timeline).toEqual([
+      { date: '2026-07-01 00:00:00', pageviews: 0, visitors: 0 },
+      { date: '2026-07-01 01:00:00', pageviews: 12, visitors: 5 },
+      { date: '2026-07-01 02:00:00', pageviews: 0, visitors: 0 },
+    ]);
+    expect(chResult.websites[website.id].series).toEqual([0, 5, 0]);
+
+    // ClickHouse failure falls back cleanly to PostgreSQL
+    mocks.clickhouseQuery.mockRejectedValue(new Error('CH unavailable'));
+    const fallbackResult = await caller.workspaceOverview({
+      workspaceId: workspace.id,
+      startAt,
+      endAt,
+      unit: 'hour',
+      timezone: 'UTC',
+    });
+
+    expect(mocks.forceClickhouseHealthCheck).toHaveBeenCalled();
+    expect(fallbackResult.summary.pageviews).toEqual({ value: 1, prev: 0 });
+    expect(fallbackResult.summary.visitors).toEqual({ value: 1, prev: 0 });
+  });
+
+  test('returns empty summary for workspace with no websites and rejects inverted range', async () => {
+    const workspace = await prisma.workspace.create({
+      data: { name: 'Workspace Overview Empty' },
+    });
+    workspaceId = workspace.id;
+    const caller = await createCaller();
+
+    const startAt = new Date('2026-07-01T00:00:00Z').valueOf();
+    const endAt = new Date('2026-07-01T02:00:00Z').valueOf();
+
+    const empty = await caller.workspaceOverview({
+      workspaceId: workspace.id,
+      startAt,
+      endAt,
+      unit: 'hour',
+      timezone: 'UTC',
+    });
+    expect(empty.summary.totalWebsiteCount).toBe(0);
+    expect(empty.websites).toEqual({});
+    expect(empty.timeline).toHaveLength(3);
+
+    await expect(
+      caller.workspaceOverview({
+        workspaceId: workspace.id,
+        startAt: endAt,
+        endAt: startAt,
+      })
+    ).rejects.toThrow();
+  });
+});

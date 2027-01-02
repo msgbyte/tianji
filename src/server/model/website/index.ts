@@ -19,6 +19,12 @@ import {
 } from '../../utils/const.js';
 import type { DynamicData } from '../../utils/types.js';
 import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc.js';
+import timezonePlugin from 'dayjs/plugin/timezone.js';
+import { DateUnit, formatDate } from '@tianji/shared';
+
+dayjs.extend(utc);
+dayjs.extend(timezonePlugin);
 import {
   WebsiteQueryFilters,
   getDateQuery,
@@ -591,6 +597,525 @@ export async function getWorkspaceWebsiteVisitorCounts(
 
     return prev;
   }, {});
+}
+
+export interface WorkspaceWebsiteOverviewItem {
+  pageviews: number;
+  prevPageviews: number;
+  visitors: number;
+  prevVisitors: number;
+  bounces: number;
+  onlineCount: number;
+  series: number[];
+}
+
+export interface WorkspaceWebsitesOverviewResult {
+  summary: {
+    pageviews: { value: number; prev: number };
+    visitors: { value: number; prev: number };
+    bounces: { value: number; prev: number };
+    onlineCount: number;
+    onlineWebsiteCount: number;
+    activeWebsiteCount: number;
+    totalWebsiteCount: number;
+  };
+  timeline: {
+    date: string;
+    pageviews: number;
+    visitors: number;
+  }[];
+  websites: Record<string, WorkspaceWebsiteOverviewItem>;
+}
+
+const CLICKHOUSE_OVERVIEW_DATE_FORMATS: Record<DateUnit, string> = {
+  minute: '%Y-%m-%d %H:%M:00',
+  hour: '%Y-%m-%d %H:00:00',
+  day: '%Y-%m-%d',
+  month: '%Y-%m-01',
+  year: '%Y-01-01',
+};
+
+const DAYJS_BUCKET_FORMATS: Record<DateUnit, string> = {
+  minute: 'YYYY-MM-DD HH:mm:00',
+  hour: 'YYYY-MM-DD HH:00:00',
+  day: 'YYYY-MM-DD',
+  month: 'YYYY-MM-01',
+  year: 'YYYY-01-01',
+};
+
+function resolveSafeTimezone(timezone?: string): string {
+  const candidate = timezone?.trim();
+  if (!candidate) {
+    return 'UTC';
+  }
+  if (candidate.toLowerCase() === 'utc') {
+    return 'UTC';
+  }
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: candidate });
+    return candidate;
+  } catch {
+    return 'UTC';
+  }
+}
+
+function buildDateBuckets(
+  startDate: Date,
+  endDate: Date,
+  unit: DateUnit,
+  timezone: string
+): { key: string; date: string }[] {
+  const startBucket = dayjs(startDate).tz(timezone).startOf(unit);
+  const endBucket = dayjs(endDate).tz(timezone).startOf(unit);
+  const keyFormat = DAYJS_BUCKET_FORMATS[unit];
+  const buckets: { key: string; date: string }[] = [];
+  const seen = new Set<string>();
+  const MAX_BUCKETS = 400;
+
+  for (let i = 0; i < MAX_BUCKETS; i++) {
+    const current = startBucket.add(i, unit).tz(timezone);
+    if (i > 0 && current.isAfter(endBucket)) {
+      break;
+    }
+    const key = current.format(keyFormat);
+    if (!seen.has(key)) {
+      seen.add(key);
+      buckets.push({
+        key,
+        date: formatDate(current, timezone),
+      });
+    }
+    if (!current.isBefore(endBucket)) {
+      break;
+    }
+  }
+
+  return buckets;
+}
+
+function buildClickHouseBucketExpr(unit: DateUnit): string {
+  const format = CLICKHOUSE_OVERVIEW_DATE_FORMATS[unit];
+  switch (unit) {
+    case 'minute':
+      return `formatDateTime(toStartOfMinute(createdAt, {timezone:String}), '${format}')`;
+    case 'hour':
+      return `formatDateTime(toStartOfHour(createdAt, {timezone:String}), '${format}')`;
+    case 'day':
+      return `formatDateTime(toStartOfDay(createdAt, {timezone:String}), '${format}')`;
+    case 'month':
+      return `formatDateTime(toStartOfMonth(createdAt, {timezone:String}), '${format}')`;
+    case 'year':
+      return `formatDateTime(toStartOfYear(createdAt, {timezone:String}), '${format}')`;
+  }
+}
+
+interface OverviewStatRow {
+  websiteId: string;
+  pageviews: number | string | bigint;
+  visitors: number | string | bigint;
+  bounces: number | string | bigint;
+}
+
+interface OverviewTimelineRow {
+  websiteId: string;
+  date: string;
+  pageviews: number | string | bigint;
+  visitors: number | string | bigint;
+}
+
+async function getWorkspaceWebsitesOnlineCounts(
+  workspaceId: string
+): Promise<Record<string, number>> {
+  const onlineStartAt = dayjs().subtract(5, 'minutes').toDate();
+
+  const rows = await prisma.$queryRaw<
+    { websiteId: string; onlineCount: bigint }[]
+  >`
+    select
+      "WebsiteEvent"."websiteId",
+      count(distinct coalesce("WebsiteEvent"."distinctId", "WebsiteEvent"."sessionId")) as "onlineCount"
+    from "WebsiteEvent"
+    join "Website"
+      on "WebsiteEvent"."websiteId" = "Website"."id"
+    where "Website"."workspaceId" = ${workspaceId}
+      and "Website"."deletedAt" is null
+      and ("Website"."resetAt" is null or "WebsiteEvent"."createdAt" >= "Website"."resetAt")
+      and "WebsiteEvent"."createdAt" >= ${onlineStartAt}
+    group by "WebsiteEvent"."websiteId"
+  `;
+
+  return rows.reduce<Record<string, number>>((acc, row) => {
+    if (row.websiteId) {
+      acc[row.websiteId] = Number(row.onlineCount) || 0;
+    }
+    return acc;
+  }, {});
+}
+
+export async function getWorkspaceWebsitesOverview(
+  workspaceId: string,
+  options: {
+    startDate: Date;
+    endDate: Date;
+    unit: DateUnit;
+    timezone?: string;
+  }
+): Promise<WorkspaceWebsitesOverviewResult> {
+  const { startDate, endDate, unit } = options;
+  const timezone = resolveSafeTimezone(options.timezone);
+  const buckets = buildDateBuckets(startDate, endDate, unit, timezone);
+
+  const websites = await prisma.website.findMany({
+    where: {
+      workspaceId,
+      deletedAt: null,
+    },
+    select: {
+      id: true,
+      resetAt: true,
+    },
+  });
+
+  if (websites.length === 0) {
+    return {
+      summary: {
+        pageviews: { value: 0, prev: 0 },
+        visitors: { value: 0, prev: 0 },
+        bounces: { value: 0, prev: 0 },
+        onlineCount: 0,
+        onlineWebsiteCount: 0,
+        activeWebsiteCount: 0,
+        totalWebsiteCount: 0,
+      },
+      timeline: buckets.map((bucket) => ({
+        date: bucket.date,
+        pageviews: 0,
+        visitors: 0,
+      })),
+      websites: {},
+    };
+  }
+
+  const diffMs = Math.max(0, endDate.getTime() - startDate.getTime());
+  const prevEndDate =
+    diffMs > 0 ? new Date(startDate.getTime() - 1) : new Date(startDate);
+  const prevStartDate = new Date(prevEndDate.getTime() - diffMs);
+  const websiteIds = websites.map((w) => w.id);
+
+  const onlinePromise = getWorkspaceWebsitesOnlineCounts(workspaceId);
+  // Prevent unhandled rejection if stats/timeline queries reject before onlinePromise is awaited.
+  onlinePromise.catch(() => {});
+
+  let currentStatsRows: OverviewStatRow[] | null = null;
+  let prevStatsRows: OverviewStatRow[] | null = null;
+  let timelineRows: OverviewTimelineRow[] | null = null;
+
+  if (clickhouseHealthManager.isClickHouseHealthy()) {
+    try {
+      const resetParams: Record<string, string> = {};
+      const resetPredicates: string[] = [];
+      websites.forEach((website, idx) => {
+        if (website.resetAt) {
+          const idParam = `resetId${idx}`;
+          const atParam = `resetAt${idx}`;
+          resetParams[idParam] = website.id;
+          resetParams[atParam] = dayjs(website.resetAt)
+            .utc()
+            .format('YYYY-MM-DD HH:mm:ss.SSS');
+          resetPredicates.push(
+            `(websiteId = {${idParam}:String} and createdAt < toDateTime64({${atParam}:String}, 3, 'UTC'))`
+          );
+        }
+      });
+      const resetClause =
+        resetPredicates.length > 0
+          ? `and not (${resetPredicates.join(' or ')})`
+          : '';
+      const bucketExpr = buildClickHouseBucketExpr(unit);
+
+      const buildChStatsQuery = (startParam: string, endParam: string) => `
+        with filtered_events as (
+          select
+            websiteId,
+            sessionId,
+            coalesce(distinctId, sessionId) as distinctId,
+            createdAt
+          from WebsiteEvent
+          where websiteId in {websiteIds:Array(String)}
+            and eventType = {eventType:UInt64}
+            and eventName is null
+            and createdAt between toDateTime64({${startParam}:String}, 3, 'UTC') and toDateTime64({${endParam}:String}, 3, 'UTC')
+            ${resetClause}
+        ), session_buckets as (
+          select
+            websiteId,
+            sessionId,
+            toStartOfHour(createdAt) as bucket,
+            count(*) as c
+          from filtered_events
+          group by websiteId, sessionId, bucket
+        ), website_visitors as (
+          select
+            websiteId,
+            uniqExact(distinctId) as visitors
+          from filtered_events
+          group by websiteId
+        )
+        select
+          sb.websiteId as websiteId,
+          sum(sb.c) as pageviews,
+          any(wv.visitors) as visitors,
+          sum(if(sb.c = 1, 1, 0)) as bounces
+        from session_buckets sb
+        inner join website_visitors wv
+          on sb.websiteId = wv.websiteId
+        group by sb.websiteId
+      `;
+
+      const chTimelineQuery = `
+        select
+          websiteId,
+          ${bucketExpr} as date,
+          count(*) as pageviews,
+          uniqExact(coalesce(distinctId, sessionId)) as visitors
+        from WebsiteEvent
+        where websiteId in {websiteIds:Array(String)}
+          and eventType = {eventType:UInt64}
+          and eventName is null
+          and createdAt between toDateTime64({start:String}, 3, 'UTC') and toDateTime64({end:String}, 3, 'UTC')
+          ${resetClause}
+        group by websiteId, date
+      `;
+
+      const sharedParams = {
+        websiteIds,
+        eventType: EVENT_TYPE.pageView,
+        start: dayjs(startDate).utc().format('YYYY-MM-DD HH:mm:ss.SSS'),
+        end: dayjs(endDate).utc().format('YYYY-MM-DD HH:mm:ss.SSS'),
+        prevStart: dayjs(prevStartDate).utc().format('YYYY-MM-DD HH:mm:ss.SSS'),
+        prevEnd: dayjs(prevEndDate).utc().format('YYYY-MM-DD HH:mm:ss.SSS'),
+        timezone,
+        ...resetParams,
+      };
+
+      const [currRes, prevRes, tlRes] = await Promise.all([
+        clickhouse.query({
+          query: buildChStatsQuery('start', 'end'),
+          query_params: sharedParams,
+        }),
+        clickhouse.query({
+          query: buildChStatsQuery('prevStart', 'prevEnd'),
+          query_params: sharedParams,
+        }),
+        clickhouse.query({
+          query: chTimelineQuery,
+          query_params: sharedParams,
+        }),
+      ]);
+
+      const [currJson, prevJson, tlJson] = await Promise.all([
+        currRes.json<OverviewStatRow>(),
+        prevRes.json<OverviewStatRow>(),
+        tlRes.json<OverviewTimelineRow>(),
+      ]);
+
+      currentStatsRows = currJson?.data ?? [];
+      prevStatsRows = prevJson?.data ?? [];
+      timelineRows = tlJson?.data ?? [];
+    } catch (error) {
+      logger.warn(
+        `ClickHouse getWorkspaceWebsitesOverview failed, falling back to PostgreSQL: ${error}`
+      );
+      clickhouseHealthManager.forceHealthCheck().catch(() => {});
+    }
+  }
+
+  if (!currentStatsRows || !prevStatsRows || !timelineRows) {
+    const queryPgStats = (from: Date, to: Date) =>
+      prisma.$queryRaw<OverviewStatRow[]>`
+        with filtered_events as (
+          select
+            "WebsiteEvent"."websiteId",
+            "WebsiteEvent"."sessionId",
+            coalesce("WebsiteEvent"."distinctId", "WebsiteEvent"."sessionId") as "distinctId",
+            "WebsiteEvent"."createdAt"
+          from "WebsiteEvent"
+          join "Website"
+            on "WebsiteEvent"."websiteId" = "Website"."id"
+          where "Website"."workspaceId" = ${workspaceId}
+            and "Website"."deletedAt" is null
+            and ("Website"."resetAt" is null or "WebsiteEvent"."createdAt" >= "Website"."resetAt")
+            and "WebsiteEvent"."eventType" = ${EVENT_TYPE.pageView}
+            and "WebsiteEvent"."eventName" is null
+            and "WebsiteEvent"."createdAt" between ${from}::timestamptz and ${to}::timestamptz
+        ), session_buckets as (
+          select
+            "websiteId",
+            "sessionId",
+            ${getDateQuery('"createdAt"', 'hour')} as "bucket",
+            count(*) as c
+          from filtered_events
+          group by 1, 2, 3
+        ), website_visitors as (
+          select
+            "websiteId",
+            count(distinct "distinctId") as "visitors"
+          from filtered_events
+          group by 1
+        )
+        select
+          sb."websiteId" as "websiteId",
+          sum(sb.c) as "pageviews",
+          max(wv."visitors") as "visitors",
+          sum(case when sb.c = 1 then 1 else 0 end) as "bounces"
+        from session_buckets sb
+        join website_visitors wv
+          on sb."websiteId" = wv."websiteId"
+        group by sb."websiteId"
+      `;
+
+    const queryPgTimeline = prisma.$queryRaw<OverviewTimelineRow[]>`
+      select
+        "WebsiteEvent"."websiteId" as "websiteId",
+        ${getDateQuery('"WebsiteEvent"."createdAt"', unit, timezone)} as "date",
+        count(*) as "pageviews",
+        count(distinct coalesce("WebsiteEvent"."distinctId", "WebsiteEvent"."sessionId")) as "visitors"
+      from "WebsiteEvent"
+      join "Website"
+        on "WebsiteEvent"."websiteId" = "Website"."id"
+      where "Website"."workspaceId" = ${workspaceId}
+        and "Website"."deletedAt" is null
+        and ("Website"."resetAt" is null or "WebsiteEvent"."createdAt" >= "Website"."resetAt")
+        and "WebsiteEvent"."eventType" = ${EVENT_TYPE.pageView}
+        and "WebsiteEvent"."eventName" is null
+        and "WebsiteEvent"."createdAt" between ${startDate}::timestamptz and ${endDate}::timestamptz
+      group by 1, 2
+    `;
+
+    [currentStatsRows, prevStatsRows, timelineRows] = await Promise.all([
+      queryPgStats(startDate, endDate),
+      queryPgStats(prevStartDate, prevEndDate),
+      queryPgTimeline,
+    ]);
+  }
+
+  const onlineMap = await onlinePromise;
+
+  const currentMap = new Map<
+    string,
+    { pageviews: number; visitors: number; bounces: number }
+  >();
+  for (const row of currentStatsRows) {
+    currentMap.set(row.websiteId, {
+      pageviews: Number(row.pageviews) || 0,
+      visitors: Number(row.visitors) || 0,
+      bounces: Number(row.bounces) || 0,
+    });
+  }
+
+  const prevMap = new Map<
+    string,
+    { pageviews: number; visitors: number; bounces: number }
+  >();
+  for (const row of prevStatsRows) {
+    prevMap.set(row.websiteId, {
+      pageviews: Number(row.pageviews) || 0,
+      visitors: Number(row.visitors) || 0,
+      bounces: Number(row.bounces) || 0,
+    });
+  }
+
+  const bucketIndexByKey = new Map<string, number>(
+    buckets.map((bucket, idx) => [bucket.key, idx])
+  );
+  const timeline = buckets.map((bucket) => ({
+    date: bucket.date,
+    pageviews: 0,
+    visitors: 0,
+  }));
+  const perWebsiteSeries = new Map<string, number[]>();
+  for (const id of websiteIds) {
+    perWebsiteSeries.set(id, new Array(buckets.length).fill(0));
+  }
+
+  for (const row of timelineRows) {
+    const idx = bucketIndexByKey.get(String(row.date));
+    if (idx === undefined) {
+      continue;
+    }
+    const pv = Number(row.pageviews) || 0;
+    const uv = Number(row.visitors) || 0;
+    timeline[idx].pageviews += pv;
+    timeline[idx].visitors += uv;
+    const siteSeries = perWebsiteSeries.get(row.websiteId);
+    if (siteSeries) {
+      siteSeries[idx] += uv;
+    }
+  }
+
+  let totalPageviews = 0;
+  let totalPrevPageviews = 0;
+  let totalVisitors = 0;
+  let totalPrevVisitors = 0;
+  let totalBounces = 0;
+  let totalPrevBounces = 0;
+  let totalOnline = 0;
+  let onlineWebsiteCount = 0;
+  let activeWebsiteCount = 0;
+
+  const websiteSummaryMap: Record<string, WorkspaceWebsiteOverviewItem> = {};
+
+  for (const id of websiteIds) {
+    const curr = currentMap.get(id) ?? {
+      pageviews: 0,
+      visitors: 0,
+      bounces: 0,
+    };
+    const prev = prevMap.get(id) ?? {
+      pageviews: 0,
+      visitors: 0,
+      bounces: 0,
+    };
+    const onlineCount = onlineMap[id] ?? 0;
+
+    totalPageviews += curr.pageviews;
+    totalPrevPageviews += prev.pageviews;
+    totalVisitors += curr.visitors;
+    totalPrevVisitors += prev.visitors;
+    totalBounces += curr.bounces;
+    totalPrevBounces += prev.bounces;
+    totalOnline += onlineCount;
+    if (onlineCount > 0) {
+      onlineWebsiteCount += 1;
+    }
+    if (curr.visitors > 0 || curr.pageviews > 0) {
+      activeWebsiteCount += 1;
+    }
+
+    websiteSummaryMap[id] = {
+      pageviews: curr.pageviews,
+      prevPageviews: prev.pageviews,
+      visitors: curr.visitors,
+      prevVisitors: prev.visitors,
+      bounces: curr.bounces,
+      onlineCount,
+      series: perWebsiteSeries.get(id) ?? [],
+    };
+  }
+
+  return {
+    summary: {
+      pageviews: { value: totalPageviews, prev: totalPrevPageviews },
+      visitors: { value: totalVisitors, prev: totalPrevVisitors },
+      bounces: { value: totalBounces, prev: totalPrevBounces },
+      onlineCount: totalOnline,
+      onlineWebsiteCount,
+      activeWebsiteCount,
+      totalWebsiteCount: websiteIds.length,
+    },
+    timeline,
+    websites: websiteSummaryMap,
+  };
 }
 
 function buildClickHouseWebsiteSessionJoin(includeOsVersion = false): string {

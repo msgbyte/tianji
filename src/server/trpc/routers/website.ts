@@ -14,6 +14,7 @@ import {
   getWorkspaceWebsiteRetention,
   getWorkspaceWebsiteStats,
   getWorkspaceWebsiteVisitorCounts,
+  getWorkspaceWebsitesOverview,
   delWebsiteCache,
 } from '../../model/website/index.js';
 import { prisma } from '../../model/_client.js';
@@ -24,7 +25,8 @@ import {
   OPENAPI_TAG,
   SESSION_COLUMNS,
 } from '../../utils/const.js';
-import { parseDateRange } from '../../utils/common.js';
+import { getAllowedUnits, parseDateRange } from '../../utils/common.js';
+import { DateUnit, getMinimumUnit } from '@tianji/shared';
 import {
   getWebsiteSessionMetrics,
   getWebsitePageviewMetrics,
@@ -80,6 +82,43 @@ const websiteRetentionSchema = z.object({
   date: z.string(),
   cohortSize: z.number(),
   retention: z.array(z.number().nullable()).length(31),
+});
+const workspaceOverviewUnitSchema = z.enum([
+  'minute',
+  'hour',
+  'day',
+  'month',
+  'year',
+]);
+const workspaceWebsitesOverviewSchema = z.object({
+  summary: z.object({
+    pageviews: z.object({ value: z.number(), prev: z.number() }),
+    visitors: z.object({ value: z.number(), prev: z.number() }),
+    bounces: z.object({ value: z.number(), prev: z.number() }),
+    onlineCount: z.number(),
+    onlineWebsiteCount: z.number(),
+    activeWebsiteCount: z.number(),
+    totalWebsiteCount: z.number(),
+  }),
+  timeline: z.array(
+    z.object({
+      date: z.string(),
+      pageviews: z.number(),
+      visitors: z.number(),
+    })
+  ),
+  websites: z.record(
+    z.string(),
+    z.object({
+      pageviews: z.number(),
+      prevPageviews: z.number(),
+      visitors: z.number(),
+      prevVisitors: z.number(),
+      bounces: z.number(),
+      onlineCount: z.number(),
+      series: z.array(z.number()),
+    })
+  ),
 });
 
 async function requireWorkspaceWebsite(
@@ -170,6 +209,47 @@ export const websiteRouter = router({
       const startAt = dayjs().subtract(1, 'day').toDate();
 
       return getWorkspaceWebsiteVisitorCounts(workspaceId, startAt);
+    }),
+  workspaceOverview: workspaceProcedure
+    .meta({
+      openapi: {
+        method: 'GET',
+        path: '/workspace/{workspaceId}/website/workspaceOverview',
+        tags: [OPENAPI_TAG.WEBSITE],
+        protect: true,
+        summary: 'Get aggregated workspace website overview',
+      },
+    })
+    .input(
+      z.object({
+        startAt: z.number().finite(),
+        endAt: z.number().finite(),
+        unit: workspaceOverviewUnitSchema.optional(),
+        timezone: z.string().optional(),
+      })
+    )
+    .output(workspaceWebsitesOverviewSchema)
+    .query(async ({ ctx, input }) => {
+      const { workspaceId, startAt, endAt, timezone = ctx.timezone } = input;
+      if (endAt < startAt) {
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'endAt must be greater than or equal to startAt',
+        });
+      }
+      const startDate = new Date(startAt);
+      const endDate = new Date(endAt);
+      const minUnit = getMinimumUnit(startDate, endDate);
+      const allowedUnits = getAllowedUnits(startDate, endDate);
+      const unit: DateUnit =
+        input.unit && allowedUnits.includes(input.unit) ? input.unit : minUnit;
+
+      return getWorkspaceWebsitesOverview(workspaceId, {
+        startDate,
+        endDate,
+        unit,
+        timezone,
+      });
     }),
   info: workspaceProcedure
     .meta(
