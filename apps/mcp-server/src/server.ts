@@ -1,12 +1,16 @@
+import { createRequire } from 'node:module';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { initOpenapiSDK, openApiClient } from 'tianji-client-sdk';
 import { z } from 'zod';
 import { toErrorResult } from './utils/error.js';
 
+const require = createRequire(import.meta.url);
+const { version } = require('../package.json') as { version: string };
+
 export function createServer(): McpServer {
   const server = new McpServer({
     name: 'Tianji MCP Server',
-    version: '0.1.0',
+    version,
   });
 
   const tianjiBaseUrl = process.env.TIANJI_BASE_URL;
