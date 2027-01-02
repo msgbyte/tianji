@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { initOpenapiSDK, openApiClient } from 'tianji-client-sdk';
 import { z } from 'zod';
 import { fetchAllPaginatedData } from './utils/pagination.js';
+import { toErrorResult } from './utils/error.js';
 
 export function createServer(): McpServer {
   const server = new McpServer({
@@ -89,14 +90,7 @@ export function createServer(): McpServer {
         };
       } catch (error) {
         console.error('Failed to get survey results:', error);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: Failed to get survey results',
-            },
-          ],
-        };
+        return toErrorResult('Failed to get survey results', error);
       }
     }
   );
@@ -137,14 +131,7 @@ export function createServer(): McpServer {
         };
       } catch (error) {
         console.error('Failed to get survey information:', error);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: Failed to get survey info',
-            },
-          ],
-        };
+        return toErrorResult('Failed to get survey info', error);
       }
     }
   );
@@ -183,14 +170,7 @@ export function createServer(): McpServer {
         };
       } catch (error) {
         console.error('Failed to get survey list:', error);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: Failed to get survey list',
-            },
-          ],
-        };
+        return toErrorResult('Failed to get survey list', error);
       }
     }
   );
@@ -229,14 +209,7 @@ export function createServer(): McpServer {
         };
       } catch (error) {
         console.error('Failed to get website list:', error);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: Failed to get website list',
-            },
-          ],
-        };
+        return toErrorResult('Failed to get website list', error);
       }
     }
   );
@@ -277,14 +250,7 @@ export function createServer(): McpServer {
         };
       } catch (error) {
         console.error('Failed to get website information:', error);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: Failed to get website info',
-            },
-          ],
-        };
+        return toErrorResult('Failed to get website info', error);
       }
     }
   );
@@ -339,14 +305,7 @@ export function createServer(): McpServer {
         };
       } catch (error) {
         console.error('Failed to get website statistics:', error);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: Failed to get website statistics',
-            },
-          ],
-        };
+        return toErrorResult('Failed to get website statistics', error);
       }
     }
   );
@@ -402,14 +361,7 @@ export function createServer(): McpServer {
         };
       } catch (error) {
         console.error('Failed to get website pageviews:', error);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: Failed to get website pageview data',
-            },
-          ],
-        };
+        return toErrorResult('Failed to get website pageview data', error);
       }
     }
   );
@@ -476,14 +428,7 @@ export function createServer(): McpServer {
         };
       } catch (error) {
         console.error('Failed to get website metrics:', error);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: Failed to get website metrics data',
-            },
-          ],
-        };
+        return toErrorResult('Failed to get website metrics data', error);
       }
     }
   );
