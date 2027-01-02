@@ -84,7 +84,11 @@ export function useMonitorAction(workspaceId: string, monitorId: string) {
           workspaceId,
           monitorId,
         });
-        await trpcUtils.monitor.all.refetch();
+        await Promise.all([
+          trpcUtils.monitor.all.refetch(),
+          trpcUtils.website.all.invalidate({ workspaceId }),
+          trpcUtils.website.info.invalidate(),
+        ]);
 
         navigate({
           to: '/monitor',
