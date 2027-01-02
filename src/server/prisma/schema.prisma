@@ -298,7 +298,7 @@ model Website {
   deletedAt   DateTime? @db.Timestamptz(6)
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onUpdate: Cascade, onDelete: Cascade)
-  monitor   Monitor?  @relation(fields: [monitorId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+  monitor   Monitor?  @relation(fields: [monitorId], references: [id], onUpdate: Cascade, onDelete: SetNull)
 
   sessions    WebsiteSession[]
   eventData   WebsiteEventData[]
