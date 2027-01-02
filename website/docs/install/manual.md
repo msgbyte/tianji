@@ -83,6 +83,28 @@ pm2 restart tianji
 
 # Frequently Asked Questions
 
+## Build runs out of memory
+
+The frontend build needs about 4 GB of memory, so `pnpm build` can fail on small hosts with `JavaScript heap out of memory`. Newer releases ship the built frontend as `tianji-static.tar.gz`, so you can skip that step:
+
+```bash
+cd tianji
+pnpm build:server
+pnpm build:geo
+
+# Download the prebuilt frontend for the same version and check it
+curl -fsSLO https://github.com/msgbyte/tianji/releases/download/<version>/tianji-static.tar.gz
+curl -fsSLO https://github.com/msgbyte/tianji/releases/download/<version>/tianji-static.tar.gz.sha256
+sha256sum -c tianji-static.tar.gz.sha256
+
+# Replace src/server/public with it
+rm -rf src/server/public
+tar -xzf tianji-static.tar.gz
+rm tianji-static.tar.gz tianji-static.tar.gz.sha256
+```
+
+Use the same `<version>` tag you checked out. Use this in place of `pnpm build` when updating too.
+
 ## Install `isolated-vm` failed
 
 If you are using python 3.12, its will report error like this:

@@ -48,3 +48,32 @@ jobs:
           binary_name: "tianji-reporter"
           compress_assets: "OFF"
           asset_name: "tianji-reporter-${{ matrix.goos }}-${{ matrix.goarch }}-alpine"
+  build-static-frontend:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.27.0
+          run_install: false
+      - name: Install client dependencies
+        run: pnpm install --filter @tianji/client... --config.dedupe-peer-dependents=false --frozen-lockfile
+      - name: Build static frontend
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm build:tracker && pnpm build:client
+      - name: Upload static frontend
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tar -czf tianji-static.tar.gz src/server/public
+          sha256sum tianji-static.tar.gz > tianji-static.tar.gz.sha256
+          gh release upload "$TAG" tianji-static.tar.gz tianji-static.tar.gz.sha256 --clobber
