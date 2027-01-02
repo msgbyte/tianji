@@ -1,5 +1,17 @@
 
 
+## [2.2.14](https://github.com/msgbyte/tianji/compare/v2.2.13...v2.2.14) (2027-01-02)
+
+### Features
+
+* **website:** add workspace-wide website overview aggregation endpoint ([492a282](https://github.com/msgbyte/tianji/commit/492a282c48a77acdd58e84bbad06eb57fdf109d8))
+* **website:** redesign website overview with bento summary and sortable list ([6fdbf63](https://github.com/msgbyte/tianji/commit/6fdbf630a560f33023d4abe6175e382f2a411855))
+
+### Bug Fixes
+
+* **monitor:** invalidate website queries after deleting a monitor ([f07cddb](https://github.com/msgbyte/tianji/commit/f07cddb0657d87ce0599bc1fa0138619c66e1627))
+* **prisma:** set Website.monitorId foreign key to ON DELETE SET NULL ([dc65995](https://github.com/msgbyte/tianji/commit/dc659955dc3c181f01677e2770fb1aae4e328fef))
+
 ## [2.2.13](https://github.com/msgbyte/tianji/compare/v2.2.12...v2.2.13) (2026-12-29)
 
 ### Features
