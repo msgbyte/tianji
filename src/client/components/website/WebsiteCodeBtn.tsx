@@ -15,13 +15,16 @@ import { CodeExample } from '@/components/CodeExample';
 
 interface WebsiteCodeBtnProps {
   websiteId: string;
+  iconOnly?: boolean;
+  ariaLabel?: string;
 }
 export const WebsiteCodeBtn: React.FC<WebsiteCodeBtnProps> = React.memo(
   (props) => {
+    const { websiteId, iconOnly = false, ariaLabel } = props;
     const { t } = useTranslation();
     const { customTrackerScriptName = 'tracker.js' } = useGlobalConfig();
 
-    const trackScript = `<script async defer src="${location.origin}/${customTrackerScriptName}" data-website-id="${props.websiteId}"></script>`;
+    const trackScript = `<script async defer src="${location.origin}/${customTrackerScriptName}" data-website-id="${websiteId}"></script>`;
     const prompt = `${t(`Integrate Tianji website analytics into this project.
 
 - Detect the framework and add the script once in the shared head or root layout
@@ -37,11 +40,28 @@ ${trackScript}`;
     return (
       <Dialog>
         <DialogTrigger asChild>
-          <Button variant="outline" Icon={LuCodeXml}>
-            {t('Usage')}
-          </Button>
+          {iconOnly ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:text-foreground h-7 w-7"
+              aria-label={ariaLabel ?? t('Usage')}
+              title={ariaLabel ?? t('Usage')}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <LuCodeXml className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          ) : (
+            <Button variant="outline" Icon={LuCodeXml}>
+              {t('Usage')}
+            </Button>
+          )}
         </DialogTrigger>
-        <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col overflow-y-auto">
+        <DialogContent
+          className="flex max-h-[90vh] max-w-3xl flex-col overflow-y-auto"
+          onClick={(event) => event.stopPropagation()}
+        >
           <DialogHeader>
             <DialogTitle>{t('Usage')}</DialogTitle>
             <DialogDescription>

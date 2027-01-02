@@ -1,36 +1,26 @@
 import { routeAuthBeforeLoad } from '@/utils/route';
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from '@i18next-toolkit/react';
 import { Button } from '@/components/ui/button';
 import { useCurrentWorkspaceId, useHasWritePermission } from '@/store/user';
 import { trpc } from '@/api/trpc';
 import { CommonWrapper } from '@/components/CommonWrapper';
 import { Empty } from 'antd';
-import { LuGlobe, LuPlus } from 'react-icons/lu';
+import { LuPlus, LuRefreshCw } from 'react-icons/lu';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { CommonHeader } from '@/components/CommonHeader';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { Spinner } from '@/components/ui/spinner';
-import { WebsiteOnlineCount } from '@/components/website/WebsiteOnlineCount';
-import { MonitorHealthBar } from '@/components/monitor/MonitorHealthBar';
+import { DateFilter } from '@/components/DateFilter';
+import { useGlobalRangeDate } from '@/hooks/useGlobalRangeDate';
+import { getUserTimezone } from '@/api/model/user';
+import { useEventWithLoading } from '@/hooks/useEvent';
 import { formatNumber } from '@/utils/common';
+import { WebsiteOverviewBento } from '@/components/website/WebsiteOverviewBento';
+import { WebsiteOverviewList } from '@/components/website/WebsiteOverviewList';
+import type { DistributionMetric } from '@/components/website/websiteOverviewUtils';
 import { useState } from 'react';
-import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { WebsiteOverview } from '@/components/website/WebsiteOverview';
+import { flushSync } from 'react-dom';
+import { toast } from 'sonner';
 
 export const Route = createFileRoute('/website/overview')({
   beforeLoad: routeAuthBeforeLoad,
@@ -41,22 +31,59 @@ function WebsiteOverviewComponent() {
   const { t } = useTranslation();
   const workspaceId = useCurrentWorkspaceId();
   const hasWritePermission = useHasWritePermission();
+  const navigate = useNavigate();
+  const trpcUtils = trpc.useUtils();
+  const { startDate, endDate, unit, refresh } = useGlobalRangeDate();
+  const [distributionMetric, setDistributionMetric] =
+    useState<DistributionMetric>('visitors');
+
   const { data: websites = [], isLoading } = trpc.website.all.useQuery({
     workspaceId,
   });
   const { data: overviewData } = trpc.website.allOverview.useQuery({
     workspaceId,
   });
-  const navigate = useNavigate();
-  const [selectedId, setSelectedId] = useState('');
-  const [search, setSearch] = useState('');
-  const selectedWebsite =
-    websites.find((website) => website.id === selectedId) ?? websites[0];
-  const filteredWebsites = websites.filter((website) =>
-    `${website.name} ${website.domain ?? ''}`
-      .toLowerCase()
-      .includes(search.toLowerCase())
-  );
+  const { data: workspaceOverview, isLoading: isLoadingOverview } =
+    trpc.website.workspaceOverview.useQuery(
+      {
+        workspaceId,
+        startAt: startDate.valueOf(),
+        endAt: endDate.valueOf(),
+        unit,
+        timezone: getUserTimezone(),
+      },
+      {
+        enabled: websites.length > 0,
+      }
+    );
+
+  const [handleRefresh, isRefreshing] = useEventWithLoading(async () => {
+    flushSync(refresh);
+    const options = { throwOnError: true, cancelRefetch: false };
+
+    try {
+      await Promise.all([
+        trpcUtils.website.all.invalidate({ workspaceId }, undefined, options),
+        trpcUtils.website.allOverview.invalidate(
+          { workspaceId },
+          undefined,
+          options
+        ),
+        trpcUtils.website.workspaceOverview.invalidate(
+          { workspaceId },
+          undefined,
+          options
+        ),
+      ]);
+
+      toast.success(t('Refreshed'));
+    } catch {
+      toast.error(t('Failed to refresh'));
+    }
+  });
+
+  const onlineCount = workspaceOverview?.summary.onlineCount ?? 0;
+  const onlineWebsiteCount = workspaceOverview?.summary.onlineWebsiteCount ?? 0;
 
   return (
     <CommonWrapper
@@ -64,16 +91,55 @@ function WebsiteOverviewComponent() {
         <CommonHeader
           title={t('Website')}
           desc={t('Understand traffic across your websites.')}
+          meta={
+            onlineCount > 0 ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-emerald-700 dark:text-emerald-300">
+                <span className="relative flex h-2 w-2" aria-hidden="true">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                </span>
+                <span>
+                  {onlineWebsiteCount === 1
+                    ? t('{{num}} online across 1 website', {
+                        num: formatNumber(onlineCount),
+                      })
+                    : t('{{num}} online across {{sites}} websites', {
+                        num: formatNumber(onlineCount),
+                        sites: formatNumber(onlineWebsiteCount),
+                      })}
+                </span>
+              </span>
+            ) : undefined
+          }
           actions={
-            hasWritePermission && (
-              <Button
-                size="sm"
-                Icon={LuPlus}
-                onClick={() => navigate({ to: '/website/add' })}
-              >
-                {t('Add Website')}
-              </Button>
-            )
+            <div className="flex flex-wrap items-center gap-2">
+              {websites.length > 0 && (
+                <>
+                  <DateFilter className="h-8 text-xs" />
+                  <Button
+                    className="h-8 w-8"
+                    size="icon"
+                    variant="outline"
+                    aria-label={t('Refresh')}
+                    disabled={isRefreshing}
+                    onClick={handleRefresh}
+                  >
+                    <LuRefreshCw
+                      className={isRefreshing ? 'animate-spin' : ''}
+                    />
+                  </Button>
+                </>
+              )}
+              {hasWritePermission && (
+                <Button
+                  size="sm"
+                  Icon={LuPlus}
+                  onClick={() => navigate({ to: '/website/add' })}
+                >
+                  {t('Add Website')}
+                </Button>
+              )}
+            </div>
           }
         />
       }
@@ -109,131 +175,24 @@ function WebsiteOverviewComponent() {
             <Spinner size={24} />
           </div>
         )}
+
         {websites.length > 0 && (
           <div className="website-collection">
-            {selectedWebsite && (
-              <WebsiteOverview
-                website={selectedWebsite}
-                showDateFilter
-                actions={
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted-foreground">
-                      {t('Analytics for')}
-                    </span>
-                    <Select
-                      value={selectedWebsite.id}
-                      onValueChange={setSelectedId}
-                    >
-                      <SelectTrigger
-                        aria-label={t('Analytics website')}
-                        className="h-8 w-44"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {websites.map((website) => (
-                          <SelectItem key={website.id} value={website.id}>
-                            {website.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                }
-              />
-            )}
-            <div className="resource-section-heading">
-              <h2>
-                {t('All websites')}{' '}
-                <span className="text-muted-foreground ml-2 font-normal">
-                  {websites.length}
-                </span>
-              </h2>
-              <Input
-                aria-label={t('Search websites')}
-                placeholder={t('Search websites...')}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </div>
-            <div className="overflow-hidden rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('Website')}</TableHead>
-                    <TableHead className="whitespace-nowrap text-right">
-                      {t('Visitors in 24h')}
-                    </TableHead>
-                    <TableHead className="min-w-36">{t('Monitor')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredWebsites.map((website) => (
-                    <TableRow
-                      key={website.id}
-                      onClick={() =>
-                        navigate({
-                          to: '/website/$websiteId',
-                          params: { websiteId: website.id },
-                        })
-                      }
-                    >
-                      <TableCell className="py-4">
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                          <Link
-                            to="/website/$websiteId"
-                            params={{ websiteId: website.id }}
-                            className="inline-block max-w-64 truncate align-middle font-medium focus-visible:underline"
-                          >
-                            {website.name}
-                          </Link>
-                          <span className="text-muted-foreground text-xs">
-                            <WebsiteOnlineCount
-                              workspaceId={website.workspaceId}
-                              websiteId={website.id}
-                            />
-                          </span>
-                        </div>
-                        {website.domain && (
-                          <div className="text-muted-foreground mt-1 flex items-center gap-1.5 text-xs">
-                            <LuGlobe className="shrink-0" />
-                            <span className="max-w-64 truncate">
-                              {website.domain}
-                            </span>
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right font-medium">
-                        {overviewData
-                          ? formatNumber(overviewData[website.id] ?? 0)
-                          : '—'}
-                      </TableCell>
-                      <TableCell>
-                        {website.monitorId ? (
-                          <MonitorHealthBar
-                            workspaceId={website.workspaceId}
-                            monitorId={website.monitorId}
-                            size="small"
-                          />
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {filteredWebsites.length === 0 && (
-                    <TableRow>
-                      <TableCell
-                        colSpan={3}
-                        className="text-muted-foreground h-28 text-center"
-                      >
-                        {t('No results found.')}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+            <WebsiteOverviewBento
+              websites={websites}
+              data={workspaceOverview}
+              fallbackVisitors={overviewData}
+              unit={unit}
+              isLoading={isLoadingOverview}
+              distributionMetric={distributionMetric}
+              onDistributionMetricChange={setDistributionMetric}
+            />
+            <WebsiteOverviewList
+              websites={websites}
+              data={workspaceOverview}
+              fallbackVisitors={overviewData}
+              distributionMetric={distributionMetric}
+            />
           </div>
         )}
       </ScrollArea>
