@@ -92,14 +92,14 @@ cd tianji
 pnpm build:server
 pnpm build:geo
 
-# Download the prebuilt frontend for the same version and check it
-curl -fsSLO https://github.com/msgbyte/tianji/releases/download/<version>/tianji-static.tar.gz
-curl -fsSLO https://github.com/msgbyte/tianji/releases/download/<version>/tianji-static.tar.gz.sha256
-sha256sum -c tianji-static.tar.gz.sha256
-
-# Replace src/server/public with it
-rm -rf src/server/public
-tar -xzf tianji-static.tar.gz
+# Download the prebuilt frontend for the same version, check it,
+# and only then replace src/server/public with it
+base=https://github.com/msgbyte/tianji/releases/download/<version>
+curl -fsSLO "$base/tianji-static.tar.gz" &&
+curl -fsSLO "$base/tianji-static.tar.gz.sha256" &&
+sha256sum -c tianji-static.tar.gz.sha256 &&
+rm -rf src/server/public &&
+tar -xzf tianji-static.tar.gz &&
 rm tianji-static.tar.gz tianji-static.tar.gz.sha256
 ```
 
