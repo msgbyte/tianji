@@ -24,15 +24,17 @@ vi.mock('@/components/CommonWrapper', () => ({
 }));
 vi.mock('@/components/CommonHeader', () => ({ CommonHeader: () => null }));
 vi.mock('@/components/MetricCard', () => ({ MetricCard: () => null }));
-vi.mock('@/components/website/WebsiteOverview', () => ({
-  WebsiteOverview: () => null,
+vi.mock('@/components/DateFilter', () => ({ DateFilter: () => null }));
+vi.mock('@/components/website/WebsiteOverviewBento', () => ({
+  WebsiteOverviewBento: () => null,
 }));
-vi.mock('@/components/website/WebsiteOnlineCount', () => ({
-  WebsiteOnlineCount: () => null,
+vi.mock('@/components/website/WebsiteCodeBtn', () => ({
+  WebsiteCodeBtn: () => null,
 }));
 vi.mock('@/components/monitor/MonitorHealthBar', () => ({
   MonitorHealthBar: () => null,
 }));
+vi.mock('@/api/model/user', () => ({ getUserTimezone: () => 'UTC' }));
 vi.mock('@/api/trpc', () => {
   const resources = [0, 1].map((index) => ({
     id: `resource-${index}`,
@@ -46,8 +48,23 @@ vi.mock('@/api/trpc', () => {
     allOverview: {
       useQuery: () => ({ data: { 'resource-0': 42, 'resource-1': 84 } }),
     },
+    workspaceOverview: {
+      useQuery: () => ({ data: undefined, isLoading: false }),
+    },
   };
-  return { trpc: { website: queries, application: queries } };
+  return {
+    trpc: {
+      useUtils: () => ({
+        website: {
+          all: { invalidate: vi.fn() },
+          allOverview: { invalidate: vi.fn() },
+          workspaceOverview: { invalidate: vi.fn() },
+        },
+      }),
+      website: queries,
+      application: queries,
+    },
+  };
 });
 
 async function renderOverview(resource: 'website' | 'application') {
